@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 fn main() {
+    println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=assets/icons/icon.ico");
     println!("cargo:rerun-if-changed=assets/icons/128x128.png");
 
@@ -9,6 +10,13 @@ fn main() {
         let manifest_dir = PathBuf::from(
             std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"),
         );
+
+        let ver = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_string());
+        let core_ver = ver.split(['-', '+']).next().unwrap_or("0.0.0");
+        let mut ver_parts = core_ver.split('.');
+        let maj: u32 = ver_parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let min: u32 = ver_parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let pat: u32 = ver_parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
 
         let manifest_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -47,8 +55,8 @@ fn main() {
 1 ICON "{icon}"
 
 1 VERSIONINFO
-FILEVERSION 4,1,1,0
-PRODUCTVERSION 4,1,1,0
+FILEVERSION {maj},{min},{pat},0
+PRODUCTVERSION {maj},{min},{pat},0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -60,12 +68,12 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Ultra Gaming Mode Team"
-      VALUE "FileDescription", "Ultra Gaming Mode v4.1.1"
-      VALUE "FileVersion", "4.1.1"
+      VALUE "FileDescription", "Ultra Gaming Mode v{ver}"
+      VALUE "FileVersion", "{ver}"
       VALUE "InternalName", "UltraGamingMode"
       VALUE "OriginalFilename", "UltraGamingMode.exe"
       VALUE "ProductName", "Ultra Gaming Mode"
-      VALUE "ProductVersion", "4.1.1"
+      VALUE "ProductVersion", "{ver}"
     END
   END
   BLOCK "VarFileInfo"
@@ -74,7 +82,11 @@ BEGIN
   END
 END
 "#,
-            icon = escaped_icon
+            icon = escaped_icon,
+            maj = maj,
+            min = min,
+            pat = pat,
+            ver = ver,
         );
 
         let rc_path = out_dir.join("app.rc");

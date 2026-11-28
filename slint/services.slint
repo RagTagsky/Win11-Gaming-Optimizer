@@ -31,6 +31,7 @@ export component ServicesView inherits Rectangle {
     in property <int> disabled-count: 0;
     in property <int> normal-count: 0;
     in property <int> running-count: 0;
+    in property <bool> is-loading: false;
 
     callback filter-changed(string);
     callback search-changed(string);
@@ -78,12 +79,14 @@ export component ServicesView inherits Rectangle {
                         Rectangle {
                             height: 32px;
                             border-radius: 7px;
+                            opacity: root.is-loading ? 0.55 : 1.0;
                             background: ref-ta.pressed ? ThemeTokens.bg-active : (ref-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
                             border-color: ref-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle;
 
                             ref-ta := TouchArea {
-                                mouse-cursor: pointer;
+                                enabled: !root.is-loading;
+                                mouse-cursor: !root.is-loading ? pointer : default;
                                 accessible-role: button;
                                 accessible-label: "Обновить список служб";
                                 clicked => {
@@ -95,7 +98,7 @@ export component ServicesView inherits Rectangle {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 Text {
-                                    text: "Обновить";
+                                    text: root.is-loading ? "Обновление…" : "Обновить";
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: ThemeTokens.text-primary;
@@ -405,7 +408,7 @@ export component ServicesView inherits Rectangle {
                             spacing: 4px;
 
                             Text {
-                                text: "Службы по текущему фильтру не найдены";
+                                text: root.is-loading ? "Загрузка служб Windows…" : "Службы по текущему фильтру не найдены";
                                 font-size: 13px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-secondary;
@@ -413,7 +416,7 @@ export component ServicesView inherits Rectangle {
                             }
 
                             Text {
-                                text: "Очистите строку поиска или переключите фильтр списка.";
+                                text: root.is-loading ? "Подождите пару секунд, читаем конфигурацию диспетчера служб." : "Очистите строку поиска или переключите фильтр списка.";
                                 font-size: 11.5px;
                                 color: ThemeTokens.text-muted;
                                 horizontal-alignment: center;

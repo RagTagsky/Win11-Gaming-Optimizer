@@ -27,6 +27,7 @@ export component ProcessesView inherits Rectangle {
     in property <int> running-count: 0;
     in property <int> os-core-count: 0;
     in-out property <string> new-process-name: "";
+    in property <bool> is-loading: false;
 
     callback filter-changed(string);
     callback search-changed(string);
@@ -93,10 +94,12 @@ export component ProcessesView inherits Rectangle {
                             Rectangle {
                                 height: 32px;
                                 border-radius: 7px;
+                                opacity: root.new-process-name != "" ? 1.0 : 0.55;
                                 background: add-ta.pressed ? ThemeTokens.accent-solid-active : (add-ta.has-hover ? ThemeTokens.accent-solid-hover : ThemeTokens.accent-solid);
 
                                 add-ta := TouchArea {
-                                    mouse-cursor: pointer;
+                                    enabled: root.new-process-name != "";
+                                    mouse-cursor: root.new-process-name != "" ? pointer : default;
                                     accessible-role: button;
                                     accessible-label: "Добавить процесс в список отключения";
                                     clicked => {
@@ -122,12 +125,14 @@ export component ProcessesView inherits Rectangle {
                             Rectangle {
                                 height: 32px;
                                 border-radius: 7px;
+                                opacity: root.is-loading ? 0.55 : 1.0;
                                 background: ref-ta.pressed ? ThemeTokens.bg-active : (ref-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                                 border-width: 1px;
                                 border-color: ref-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle;
 
                                 ref-ta := TouchArea {
-                                    mouse-cursor: pointer;
+                                    enabled: !root.is-loading;
+                                    mouse-cursor: !root.is-loading ? pointer : default;
                                     accessible-role: button;
                                     accessible-label: "Обновить список процессов";
                                     clicked => {
@@ -139,7 +144,7 @@ export component ProcessesView inherits Rectangle {
                                     padding-left: 12px;
                                     padding-right: 12px;
                                     Text {
-                                        text: "Обновить";
+                                        text: root.is-loading ? "Обновление…" : "Обновить";
                                         font-size: 12px;
                                         font-weight: 600;
                                         color: ThemeTokens.text-primary;
@@ -389,7 +394,7 @@ export component ProcessesView inherits Rectangle {
                             spacing: 4px;
 
                             Text {
-                                text: "Процессы по текущему фильтру не найдены";
+                                text: root.is-loading ? "Сканирование процессов…" : "Процессы по текущему фильтру не найдены";
                                 font-size: 13px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-secondary;
@@ -397,7 +402,7 @@ export component ProcessesView inherits Rectangle {
                             }
 
                             Text {
-                                text: "Очистите строку поиска или выберите другой режим фильтрации.";
+                                text: root.is-loading ? "Подождите пару секунд, опрашиваем запущенные программы." : "Очистите строку поиска или выберите другой режим фильтрации.";
                                 font-size: 11.5px;
                                 color: ThemeTokens.text-muted;
                                 horizontal-alignment: center;

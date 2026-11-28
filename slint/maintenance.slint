@@ -9,6 +9,7 @@ export component MaintenanceView inherits Rectangle {
     callback run-safe-repair(string);
     callback request-critical-repair(string);
     callback dismiss-status();
+    callback open-backups-folder();
 
     background: transparent;
 
@@ -22,22 +23,59 @@ export component MaintenanceView inherits Rectangle {
 
             // Header Card
             SurfaceCard {
-                VerticalLayout {
+                HorizontalLayout {
                     padding: 16px;
-                    spacing: 3px;
+                    spacing: 12px;
 
-                    Text {
-                        text: "Обслуживание и восстановление";
-                        font-size: 14.5px;
-                        font-weight: 600;
-                        color: ThemeTokens.text-primary;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+
+                        Text {
+                            text: "Обслуживание и восстановление";
+                            font-size: 14.5px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                        }
+
+                        Text {
+                            text: "Инструменты очистки памяти, диагностики целостности и безопасного сброса системных подсистем Windows 11.";
+                            font-size: 12px;
+                            color: ThemeTokens.text-secondary;
+                            wrap: word-wrap;
+                        }
                     }
 
-                    Text {
-                        text: "Инструменты очистки памяти, диагностики целостности и безопасного сброса системных подсистем Windows 11.";
-                        font-size: 12px;
-                        color: ThemeTokens.text-secondary;
-                        wrap: word-wrap;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 32px;
+                            border-radius: 7px;
+                            background: bkp-ta.pressed ? ThemeTokens.bg-active : (bkp-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
+                            border-width: 1px;
+                            border-color: bkp-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle;
+
+                            bkp-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                accessible-role: button;
+                                accessible-label: "Открыть папку логов и резервных копий";
+                                clicked => {
+                                    root.open-backups-folder();
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    text: "Папка логов";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: ThemeTokens.text-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                     }
                 }
             }

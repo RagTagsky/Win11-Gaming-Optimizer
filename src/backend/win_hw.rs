@@ -264,6 +264,10 @@ extern "system" {
     ) -> isize;
     fn SetEvent(hEvent: isize) -> i32;
     fn WaitForSingleObject(hHandle: isize, dwMilliseconds: u32) -> u32;
+    fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> isize;
+    fn GlobalLock(h_mem: isize) -> *mut u16;
+    fn GlobalUnlock(h_mem: isize) -> i32;
+    fn GlobalFree(h_mem: isize) -> isize;
 }
 
 #[link(name = "version")]
@@ -292,6 +296,10 @@ extern "system" {
         lpCaption: *const u16,
         uType: u32,
     ) -> i32;
+    fn OpenClipboard(h_wnd_new_owner: isize) -> i32;
+    fn CloseClipboard() -> i32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(u_format: u32, h_mem: isize) -> isize;
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -1489,4 +1497,55 @@ pub fn wait_wake_event_ms(handle: isize, timeout_ms: u32) -> bool {
         return false;
     }
     unsafe { WaitForSingleObject(handle, timeout_ms) == 0 }
+}
+
+pub fn set_clipboard_unicode_text(text: &str) -> Result<(), String> {
+    const GMEM_MOVEABLE: u32 = 0x0002;
+    const CF_UNICODETEXT: u32 = 13;
+
+    unsafe {
+        let mut opened = false;
+        for attempt in 0..5 {
+            if OpenClipboard(0) != 0 {
+                opened = true;
+                break;
+            }
+            if attempt < 4 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        }
+        if !opened {
+            return Err("Не удалось открыть буфер обмена Windows.".to_string());
+        }
+
+        let _ = EmptyClipboard();
+        let utf16 = text
+            .encode_utf16()
+            .chain(std::iter::once(0u16))
+            .collect::<Vec<u16>>();
+        let h_mem = GlobalAlloc(GMEM_MOVEABLE, utf16.len() * std::mem::size_of::<u16>());
+        if h_mem == 0 {
+            let _ = CloseClipboard();
+            return Err("Не удалось выделить память для буфера обмена Windows.".to_string());
+        }
+
+        let ptr = GlobalLock(h_mem);
+        if ptr.is_null() {
+            let _ = GlobalFree(h_mem);
+            let _ = CloseClipboard();
+            return Err("Не удалось заблокировать память буфера обмена Windows.".to_string());
+        }
+
+        std::ptr::copy_nonoverlapping(utf16.as_ptr(), ptr, utf16.len());
+        let _ = GlobalUnlock(h_mem);
+
+        if SetClipboardData(CF_UNICODETEXT, h_mem) == 0 {
+            let _ = GlobalFree(h_mem);
+            let _ = CloseClipboard();
+            return Err("Не удалось записать данные в буфер обмена Windows.".to_string());
+        }
+
+        let _ = CloseClipboard();
+        Ok(())
+    }
 }

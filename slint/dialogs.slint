@@ -12,6 +12,7 @@ export component LogConsole inherits Rectangle {
     in property <int> log-count: 0;
     in-out property <bool> expanded: false;
 
+    callback copy-logs();
     callback clear-logs();
 
     height: root.expanded ? 176px : 36px;
@@ -35,7 +36,7 @@ export component LogConsole inherits Rectangle {
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
-                spacing: 10px;
+                spacing: 6px;
 
                 VerticalLayout {
                     alignment: center;
@@ -117,6 +118,40 @@ export component LogConsole inherits Rectangle {
                 }
 
                 Rectangle { horizontal-stretch: 1; }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 24px;
+                        border-radius: 6px;
+                        opacity: root.log-count > 0 ? 1.0 : 0.5;
+                        background: cpy-ta.pressed ? ThemeTokens.bg-active : (cpy-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-surface);
+                        border-width: 1px;
+                        border-color: cpy-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle;
+
+                        cpy-ta := TouchArea {
+                            enabled: root.log-count > 0;
+                            mouse-cursor: root.log-count > 0 ? pointer : default;
+                            accessible-role: button;
+                            accessible-label: "Скопировать журнал событий";
+                            clicked => {
+                                root.copy-logs();
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: "Копировать";
+                                font-size: 11px;
+                                font-weight: 500;
+                                color: root.log-count > 0 ? ThemeTokens.text-secondary : ThemeTokens.text-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
 
                 VerticalLayout {
                     alignment: center;

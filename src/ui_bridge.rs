@@ -673,6 +673,11 @@ pub fn run_native_app() {
 
     let window = MainWindow::new().expect("Не удалось инициализировать нативное окно Slint");
     window.set_app_version(SharedString::from(APP_VERSION));
+    window.set_latest_version(SharedString::from(APP_VERSION));
+    window.set_update_status_text(SharedString::from(format!(
+        "Установлена актуальная версия v{}.",
+        APP_VERSION
+    )));
     apply_fonts_to_window(&window);
     apply_theme_to_window(&window, theme_prefs.theme);
     apply_tuning_to_window(&window, &initial_tuning);
@@ -881,6 +886,9 @@ pub fn run_native_app() {
                 }
                 st.loading_processes = true;
             }
+            if let Some(w) = weak.upgrade() {
+                w.set_loading_processes(true);
+            }
             let weak_bg = weak.clone();
             let state_bg = state.clone();
             std::thread::spawn(move || {
@@ -889,6 +897,7 @@ pub fn run_native_app() {
                     let mut st = state_bg.lock().unwrap();
                     st.loading_processes = false;
                     if let Some(w) = weak_bg.upgrade() {
+                        w.set_loading_processes(false);
                         match res {
                             Ok(snap) => {
                                 st.processes_snap = Some(snap);
@@ -914,6 +923,9 @@ pub fn run_native_app() {
                 }
                 st.loading_services = true;
             }
+            if let Some(w) = weak.upgrade() {
+                w.set_loading_services(true);
+            }
             let weak_bg = weak.clone();
             let state_bg = state.clone();
             std::thread::spawn(move || {
@@ -922,6 +934,7 @@ pub fn run_native_app() {
                     let mut st = state_bg.lock().unwrap();
                     st.loading_services = false;
                     if let Some(w) = weak_bg.upgrade() {
+                        w.set_loading_services(false);
                         match res {
                             Ok(lists) => {
                                 st.services_lists = Some(lists);
@@ -1145,8 +1158,14 @@ pub fn run_native_app() {
                         let mut st = state_bg.lock().unwrap();
                         match res {
                             Ok(info) => {
+                                let preview = if info.has_update {
+                                    backend::format_release_notes_preview(&info.release_notes)
+                                } else {
+                                    String::new()
+                                };
                                 w.set_latest_version(SharedString::from(&info.latest_version));
                                 w.set_has_update(info.has_update);
+                                w.set_update_release_notes(SharedString::from(preview));
                                 w.set_update_is_error(false);
                                 let msg = if info.has_update {
                                     format!(
@@ -1165,6 +1184,7 @@ pub fn run_native_app() {
                             }
                             Err(e) => {
                                 w.set_update_is_error(true);
+                                w.set_update_release_notes(SharedString::default());
                                 w.set_update_status_text(SharedString::from(&e));
                                 st.push_log(&w, "warn", e);
                             }
@@ -1263,8 +1283,14 @@ pub fn run_native_app() {
                             return;
                         }
                         let mut st = state_auto.lock().unwrap();
+                        let preview = if info.has_update {
+                            backend::format_release_notes_preview(&info.release_notes)
+                        } else {
+                            String::new()
+                        };
                         w.set_latest_version(SharedString::from(&info.latest_version));
                         w.set_has_update(info.has_update);
+                        w.set_update_release_notes(SharedString::from(preview));
                         if info.has_update {
                             w.set_update_is_error(false);
                             let msg = format!(
@@ -1780,6 +1806,53 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        window.on_open_backups_folder(move || {
+            let Some(w) = weak.upgrade() else { return };
+            match backend::open_backups_folder_sync() {
+                Ok(()) => state.lock().unwrap().push_log(
+                    &w,
+                    "info",
+                    "Открыта папка логов и резервных копий (Backups).",
+                ),
+                Err(e) => state.lock().unwrap().push_log(&w, "error", e),
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_copy_logs(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let formatted = {
+                let st = state.lock().unwrap();
+                if st.logs.is_empty() {
+                    return;
+                }
+                st.logs
+                    .iter()
+                    .map(|l| {
+                        format!(
+                            "[{}] [{}] {}",
+                            l.timestamp,
+                            l.level.as_str().to_ascii_uppercase(),
+                            l.message
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\r\n")
+            };
+            match backend::copy_text_to_clipboard_sync(&formatted) {
+                Ok(()) => state
+                    .lock()
+                    .unwrap()
+                    .push_log(&w, "info", "Журнал событий скопирован в буфер обмена."),
+                Err(e) => state.lock().unwrap().push_log(&w, "error", e),
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
         window.on_clear_logs(move || {
             if let Some(w) = weak.upgrade() {
                 let mut st = state.lock().unwrap();
@@ -1830,6 +1903,7 @@ pub fn run_native_app() {
                             if let Some(w) = weak.upgrade() {
                                 let _ = w.show();
                                 w.window().set_minimized(false);
+                                w.invoke_focus_root();
                                 let theme_id = w.global::<ThemeTokens>().get_active_theme_id();
                                 let theme = crate::themes::get_theme(theme_id.as_str());
                                 sync_window_dwm_chrome(&w, theme);
@@ -2078,6 +2152,7 @@ pub fn run_native_app() {
 
     if !start_in_tray {
         let _ = window.show();
+        window.invoke_focus_root();
         sync_window_dwm_chrome(&window, get_theme_by_id(theme_prefs.theme));
     }
 

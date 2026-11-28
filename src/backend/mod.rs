@@ -92,4 +92,41 @@ mod tests {
         assert!(verify_sha256_manifest(&manifest, "UltraGamingMode.exe", payload).is_ok());
         assert!(verify_sha256_manifest(&manifest, "UltraGamingMode.exe", b"MZ_tampered").is_err());
     }
+
+    #[test]
+    fn test_release_notes_preview_strips_checksums_and_caps_lines() {
+        assert_eq!(format_release_notes_preview(""), "");
+        assert_eq!(format_release_notes_preview("  \n---\n\t"), "");
+
+        let raw_hdr = "\n---\n- Ускорен отклик интерфейса\n- Улучшена очистка кэша\n\n### Файлы и SHA-256\n- deadbeef  UltraGamingMode.exe\n";
+        assert_eq!(
+            format_release_notes_preview(raw_hdr),
+            "- Ускорен отклик интерфейса\n- Улучшена очистка кэша"
+        );
+
+        let raw_sums = "- Исправлен трей\nСуммы в SHA256SUMS.txt\n- Скрытый пункт";
+        assert_eq!(format_release_notes_preview(raw_sums), "- Исправлен трей");
+
+        let capped = "- Пункт 1\n- Пункт 2\n- Пункт 3\n- Пункт 4";
+        assert_eq!(
+            format_release_notes_preview(capped),
+            "- Пункт 1\n- Пункт 2\n- Пункт 3"
+        );
+    }
+
+    #[test]
+    fn test_backups_dir_and_semver_invariant() {
+        let core = APP_VERSION.split(['-', '+']).next().unwrap_or("");
+        let raw_parts: Vec<&str> = core.split('.').collect();
+        assert_eq!(raw_parts.len(), 3);
+        for p in raw_parts {
+            p.parse::<u32>().expect("numeric semver u32 component");
+        }
+        assert!(get_workspace_root().join("Backups").ends_with("Backups"));
+        assert_eq!(format_release_notes_preview("## Заголовок релиза\n- Пункт"), "");
+        assert_eq!(
+            format_release_notes_preview("- Изменение 1\n# Секция\n- Изменение 2"),
+            "- Изменение 1"
+        );
+    }
 }

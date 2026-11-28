@@ -27,6 +27,25 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
     }
 }
 
+pub fn format_release_notes_preview(raw_notes: &str) -> String {
+    let mut preview = Vec::with_capacity(3);
+    for raw_line in raw_notes.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line == "---" {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if line.starts_with('#') || lower.contains("sha-256") || lower.contains("sha256sums") {
+            break;
+        }
+        preview.push(line);
+        if preview.len() == 3 {
+            break;
+        }
+    }
+    preview.join("\n")
+}
+
 pub fn is_allowed_github_url(url: &str) -> bool {
     let trimmed = url.trim();
     if trimmed.is_empty()

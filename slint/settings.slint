@@ -397,13 +397,15 @@ export component SettingsView inherits Rectangle {
                         Rectangle {
                             height: 30px;
                             border-radius: 7px;
+                            opacity: root.autostart-enabled ? 1.0 : 0.45;
                             background: root.autostart-start-in-tray ? ThemeTokens.accent-soft : (tray-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
                             border-color: root.autostart-start-in-tray ? ThemeTokens.accent-border : (tray-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
 
 
                             tray-ta := TouchArea {
-                                mouse-cursor: pointer;
+                                enabled: root.autostart-enabled;
+                                mouse-cursor: root.autostart-enabled ? pointer : default;
                                 accessible-role: button;
                                 accessible-label: "При входе запускать сразу в трей";
                                 clicked => {
@@ -427,13 +429,15 @@ export component SettingsView inherits Rectangle {
                         Rectangle {
                             height: 30px;
                             border-radius: 7px;
+                            opacity: root.autostart-enabled ? 1.0 : 0.45;
                             background: !root.autostart-start-in-tray ? ThemeTokens.accent-soft : (win-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
                             border-color: !root.autostart-start-in-tray ? ThemeTokens.accent-border : (win-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
 
 
                             win-ta := TouchArea {
-                                mouse-cursor: pointer;
+                                enabled: root.autostart-enabled;
+                                mouse-cursor: root.autostart-enabled ? pointer : default;
                                 accessible-role: button;
                                 accessible-label: "При входе открывать окно";
                                 clicked => {

@@ -820,3 +820,35 @@ pub fn reboot_pc_sync() -> Result<ActionResult, String> {
         log_entries: Vec::new(),
     })
 }
+
+pub fn copy_text_to_clipboard_sync(text: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        crate::backend::win_hw::set_clipboard_unicode_text(text)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = text;
+        Err("Буфер обмена Windows недоступен на этой платформе.".to_string())
+    }
+}
+
+pub fn open_backups_folder_sync() -> Result<(), String> {
+    let backups_dir = get_workspace_root().join("Backups");
+    std::fs::create_dir_all(&backups_dir).map_err(|e| {
+        format!(
+            "Не удалось подготовить папку логов ({}): {}",
+            backups_dir.display(),
+            e
+        )
+    })?;
+    let explorer = std::env::var_os("SystemRoot")
+        .filter(|s| !s.is_empty())
+        .map(|root| PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+    Command::new(explorer)
+        .arg(&backups_dir)
+        .spawn()
+        .map_err(|e| format!("Не удалось открыть папку логов в Проводнике: {}", e))?;
+    Ok(())
+}
