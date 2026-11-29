@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Advanced Windows gaming optimizations: Power schemes, MMCSS/Network registry tweaks, and RAM cleaning.
 .DESCRIPTION
@@ -1744,7 +1744,96 @@ function Clear-AmdShaderCache {
     $totalFreedMb = [math]::Round($totalFreedBytes / 1MB, 2)
     Write-Host "`n[SUCCESS] Shader cache purge complete. Cleaned $totalPurgedFiles files, freed $totalFreedMb MB." -ForegroundColor Green
     Write-Host "  [i] Shaders will cleanly recompile in-game without stutter or corruption." -ForegroundColor Gray
-    return $totalFreedMb
+
+    $extraClean = Clear-StaleTempAndDriverCache
+    $combinedMb = [math]::Round(($totalFreedMb + $extraClean.TempFreedMB), 2)
+    return $combinedMb
+}
+
+function Clear-StaleTempAndDriverCache {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [int]$MinTempAgeHours = 24
+    )
+
+    $cutoff = (Get-Date).AddHours(-[Math]::Abs($MinTempAgeHours))
+    $tempDirs = @(
+        $env:TEMP,
+        (Join-Path $env:SystemRoot "Temp"),
+        (Join-Path $env:SystemRoot "ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache")
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+
+    $tempFilesRemoved = 0
+    $tempBytesFreed   = [int64]0
+
+    foreach ($tDir in $tempDirs) {
+        if (-not (Test-Path -LiteralPath $tDir)) { continue }
+        $staleFiles = @(Get-ChildItem -LiteralPath $tDir -Recurse -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff })
+        foreach ($sf in $staleFiles) {
+            $len = [int64]$sf.Length
+            try {
+                Remove-Item -LiteralPath $sf.FullName -Force -ErrorAction Stop
+                $tempFilesRemoved++
+                $tempBytesFreed += $len
+            } catch {
+                # Locked or active file — skip silently
+            }
+        }
+    }
+
+    $tempFreedMb = [math]::Round($tempBytesFreed / 1MB, 2)
+    if ($tempFilesRemoved -gt 0) {
+        Write-Host "  [+] Cleaned $tempFilesRemoved stale temp/DeliveryOptimization files (> $MinTempAgeHours h old, $tempFreedMb MB freed)." -ForegroundColor Green
+    }
+
+    # Remove inactive old GPU driver packages from DriverStore (never touches active display INFs, never uses /force)
+    $staleDriversRemoved = 0
+    $isAdmin = $false
+    try {
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator
+        )
+    } catch {}
+
+    if ($isAdmin) {
+        try {
+            $displayGuid = "{4d36e968-e325-11ce-bfc1-08002be10318}"
+            $activeInfs = @(Get-ChildItem -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Class\$displayGuid" -ErrorAction SilentlyContinue |
+                ForEach-Object { (Get-ItemProperty -Path $_.PSPath -Name "InfPath" -ErrorAction SilentlyContinue).InfPath } |
+                Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                ForEach-Object { $_.Trim().ToLowerInvariant() } |
+                Select-Object -Unique)
+
+            if ($activeInfs.Count -gt 0) {
+                $rawPnp = (pnputil.exe /enum-drivers 2>&1) -join "`n"
+                $blocks = $rawPnp -split "(?:\r?\n){2,}"
+                foreach ($blk in $blocks) {
+                    if ($blk -match [regex]::Escape($displayGuid) -and $blk -match "(?i)\b(oem\d+\.inf)\b") {
+                        $candInf = $Matches[1].ToLowerInvariant()
+                        if ($activeInfs -notcontains $candInf) {
+                            $delOut = (pnputil.exe /delete-driver $candInf 2>&1) -join " "
+                            if ($LASTEXITCODE -eq 0) {
+                                $staleDriversRemoved++
+                                Write-Host "  [+] Removed inactive old GPU driver package from DriverStore: $candInf" -ForegroundColor Green
+                            } else {
+                                Write-Verbose "Skipped DriverStore package $candInf`: $delOut"
+                            }
+                        }
+                    }
+                }
+            }
+        } catch {
+            Write-Verbose "DriverStore cleanup notice: $($_.Exception.Message)"
+        }
+    }
+
+    return @{
+        TempFilesRemoved    = $tempFilesRemoved
+        TempFreedMB         = $tempFreedMb
+        StaleDriversRemoved = $staleDriversRemoved
+    }
 }
 
 Set-Alias -Name Clear-GpuShaderCache -Value Clear-AmdShaderCache -ErrorAction SilentlyContinue
@@ -3679,7 +3768,73 @@ function Repair-LegacyOptimizerLeftovers {
 
 # ==============================================================================
 # ── Windows 11 Deep Debloat & Background Telemetry Suppression ───────────────
+# Declarative table schema (1:1 portable to Rust RegistryTweakSpec)
 # ==============================================================================
+
+function Get-Windows11DebloatRegistryTargets {
+    [CmdletBinding()]
+    param()
+
+    return @(
+        # 1. GameDVR & Background Recording
+        @{ Id = "GameDVR_Enabled";              Scope = "HKCU"; Path = "HKCU:\System\GameConfigStore";                                                                                      Name = "GameDVR_Enabled";                    Apply = 0; DefaultRestore = 1;     Category = "GameBar" }
+        @{ Id = "AppCaptureEnabled";            Scope = "HKCU"; Path = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR";                                                           Name = "AppCaptureEnabled";                  Apply = 0; DefaultRestore = 1;     Category = "GameBar" }
+        @{ Id = "AllowGameDVR";                 Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR";                                                                 Name = "AllowGameDVR";                       Apply = 0; DefaultRestore = $null; Category = "GameBar" }
+        @{ Id = "PresenceWriterActivation";     Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter"; Name = "ActivationType"; Apply = 0; DefaultRestore = 1; Category = "GameBar" }
+
+        # 2. Microsoft Edge Startup Boost & Background Mode
+        @{ Id = "EdgeStartupBoost";             Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Edge";                                                                            Name = "StartupBoostEnabled";                Apply = 0; DefaultRestore = $null; Category = "EdgeBoost" }
+        @{ Id = "EdgeBackgroundMode";           Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Edge";                                                                            Name = "BackgroundModeEnabled";              Apply = 0; DefaultRestore = $null; Category = "EdgeBoost" }
+
+        # 3. Windows Copilot, Recall AI & 24H2 AI Injections (Click to Do, Notepad AI, Paint AI)
+        @{ Id = "TurnOffWindowsCopilot";        Scope = "HKCU"; Path = "HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot";                                                          Name = "TurnOffWindowsCopilot";              Apply = 1; DefaultRestore = $null; Category = "AI" }
+        @{ Id = "TurnOffWindowsCopilotMachine"; Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot";                                                          Name = "TurnOffWindowsCopilot";              Apply = 1; DefaultRestore = $null; Category = "AI" }
+        @{ Id = "DisableAIDataAnalysis";        Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI";                                                               Name = "DisableAIDataAnalysis";              Apply = 1; DefaultRestore = $null; Category = "AI" }
+        @{ Id = "ClickToDoEnabled";             Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";                                                 Name = "ClickToDoEnabled";                   Apply = 0; DefaultRestore = $null; Category = "AI" }
+        @{ Id = "DisableNotepadAI";             Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\WindowsNotepad";                                                                            Name = "DisableAIFeatures";                  Apply = 1; DefaultRestore = $null; Category = "AI" }
+        @{ Id = "DisablePaintCocreator";        Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Paint";                                                                   Name = "DisableCocreator";                   Apply = 1; DefaultRestore = $null; Category = "AI" }
+        @{ Id = "DisablePaintImageCreator";     Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Paint";                                                                   Name = "DisableImageCreator";                Apply = 1; DefaultRestore = $null; Category = "AI" }
+
+        # 4. Widgets & News Feeds
+        @{ Id = "TaskbarDa";                    Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";                                                 Name = "TaskbarDa";                          Apply = 0; DefaultRestore = 1;     Category = "Widgets" }
+        @{ Id = "AllowNewsAndInterests";        Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Dsh";                                                                             Name = "AllowNewsAndInterests";              Apply = 0; DefaultRestore = $null; Category = "Widgets" }
+
+        # 5. Start Menu Bing Web Search & Suggestions
+        @{ Id = "BingSearchEnabled";            Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search";                                                            Name = "BingSearchEnabled";                  Apply = 0; DefaultRestore = $null; Category = "BingSearch" }
+        @{ Id = "DisableSearchBoxSuggestions";  Scope = "HKCU"; Path = "HKCU:\Software\Policies\Microsoft\Windows\Explorer";                                                                Name = "DisableSearchBoxSuggestions";        Apply = 1; DefaultRestore = $null; Category = "BingSearch" }
+
+        # 6. OEM / Peripheral Auto-Install Bloat Block (WPBT, Device Metadata, Store Consumer Features)
+        @{ Id = "DisableWPBTExecution";             Scope = "HKLM"; Path = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager";                                                        Name = "DisableWPBTExecution";               Apply = 1; DefaultRestore = $null; Category = "OemBloat" }
+        @{ Id = "PreventDeviceMetadataFromNetwork"; Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata";                                               Name = "PreventDeviceMetadataFromNetwork";   Apply = 1; DefaultRestore = 0;     Category = "OemBloat" }
+        @{ Id = "DisableWindowsConsumerFeatures";   Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent";                                                        Name = "DisableWindowsConsumerFeatures";     Apply = 1; DefaultRestore = $null; Category = "OemBloat" }
+
+        # 7. Windows Update P2P Delivery Optimization Suppression
+        @{ Id = "DODownloadMode";               Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization";                                                    Name = "DODownloadMode";                     Apply = 0; DefaultRestore = $null; Category = "DeliveryOpt" }
+
+        # 8. Activity History & ContentDeliveryManager Background Ads/Tips
+        @{ Id = "PublishUserActivities";        Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System";                                                                  Name = "PublishUserActivities";              Apply = 0; DefaultRestore = $null; Category = "TelemetryAds" }
+        @{ Id = "UploadUserActivities";         Scope = "HKLM"; Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System";                                                                  Name = "UploadUserActivities";               Apply = 0; DefaultRestore = $null; Category = "TelemetryAds" }
+        @{ Id = "SilentInstalledAppsEnabled";   Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";                                            Name = "SilentInstalledAppsEnabled";         Apply = 0; DefaultRestore = $null; Category = "TelemetryAds" }
+        @{ Id = "SystemPaneSuggestionsEnabled"; Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";                                            Name = "SystemPaneSuggestionsEnabled";       Apply = 0; DefaultRestore = $null; Category = "TelemetryAds" }
+        @{ Id = "SoftLandingEnabled";           Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";                                            Name = "SoftLandingEnabled";                 Apply = 0; DefaultRestore = $null; Category = "TelemetryAds" }
+        @{ Id = "SubscribedContent338393";      Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";                                            Name = "SubscribedContent-338393Enabled";    Apply = 0; DefaultRestore = $null; Category = "TelemetryAds" }
+        @{ Id = "SubscribedContent353694";      Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";                                            Name = "SubscribedContent-353694Enabled";    Apply = 0; DefaultRestore = $null; Category = "TelemetryAds" }
+        @{ Id = "SubscribedContent353696";      Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";                                            Name = "SubscribedContent-353696Enabled";    Apply = 0; DefaultRestore = $null; Category = "TelemetryAds" }
+
+        # 9. Taskbar Right-Click "End Task" Quick Kill
+        @{ Id = "TaskbarEndTask";               Scope = "HKCU"; Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings";                        Name = "TaskbarEndTask";                     Apply = 1; DefaultRestore = $null; Category = "ShellQoL" }
+    )
+}
+
+function Get-DebloatStandaloneSnapshotPath {
+    [CmdletBinding()]
+    param()
+    $bDir = Join-Path $PSScriptRoot "..\Backups"
+    if (-not (Test-Path -LiteralPath $bDir)) {
+        New-Item -ItemType Directory -Path $bDir -Force -ErrorAction SilentlyContinue | Out-Null
+    }
+    return (Join-Path $bDir "debloat_snapshot.json")
+}
 
 function Get-Windows11DebloatConfig {
     [CmdletBinding()]
@@ -3689,66 +3844,26 @@ function Get-Windows11DebloatConfig {
     try { $isSystem = [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem } catch {}
 
     $config = @{
-        GameDVR_Enabled              = $null
-        AppCaptureEnabled            = $null
-        TurnOffWindowsCopilot        = $null
-        TaskbarDa                    = $null
-        BingSearchEnabled            = $null
-        DisableSearchBoxSuggestions  = $null
-        AllowGameDVR                 = $null
-        PresenceWriterActivation     = $null
-        EdgeStartupBoost             = $null
-        EdgeBackgroundMode           = $null
-        DisableAIDataAnalysis        = $null
-        TurnOffWindowsCopilotMachine = $null
-        WSAIFabricSvcStart           = $null
-        AllowNewsAndInterests        = $null
+        WSAIFabricSvcStart = $null
+    }
+    $targets = @(Get-Windows11DebloatRegistryTargets)
+    foreach ($t in $targets) {
+        $config[$t.Id] = $null
     }
 
     try {
-        if (-not $isSystem) {
-            $p = Get-ItemProperty -Path "HKCU:\System\GameConfigStore" -ErrorAction SilentlyContinue
-            if ($null -ne $p -and $p.PSObject.Properties["GameDVR_Enabled"]) { $config.GameDVR_Enabled = [int]$p.GameDVR_Enabled }
-
-            $p = Get-ItemProperty -Path "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR" -ErrorAction SilentlyContinue
-            if ($null -ne $p -and $p.PSObject.Properties["AppCaptureEnabled"]) { $config.AppCaptureEnabled = [int]$p.AppCaptureEnabled }
-
-            $p = Get-ItemProperty -Path "HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot" -ErrorAction SilentlyContinue
-            if ($null -ne $p -and $p.PSObject.Properties["TurnOffWindowsCopilot"]) { $config.TurnOffWindowsCopilot = [int]$p.TurnOffWindowsCopilot }
-
-            $p = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -ErrorAction SilentlyContinue
-            if ($null -ne $p -and $p.PSObject.Properties["TaskbarDa"]) { $config.TaskbarDa = [int]$p.TaskbarDa }
-
-            $p = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" -ErrorAction SilentlyContinue
-            if ($null -ne $p -and $p.PSObject.Properties["BingSearchEnabled"]) { $config.BingSearchEnabled = [int]$p.BingSearchEnabled }
-
-            $p = Get-ItemProperty -Path "HKCU:\Software\Policies\Microsoft\Windows\Explorer" -ErrorAction SilentlyContinue
-            if ($null -ne $p -and $p.PSObject.Properties["DisableSearchBoxSuggestions"]) { $config.DisableSearchBoxSuggestions = [int]$p.DisableSearchBoxSuggestions }
+        foreach ($t in $targets) {
+            if ($isSystem -and $t.Scope -eq "HKCU") { continue }
+            $p = Get-ItemProperty -Path $t.Path -Name $t.Name -ErrorAction SilentlyContinue
+            if ($null -ne $p -and $p.PSObject.Properties[$t.Name]) {
+                $config[$t.Id] = [int]$p.($t.Name)
+            }
         }
 
-        $p = Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR" -ErrorAction SilentlyContinue
-        if ($null -ne $p -and $p.PSObject.Properties["AllowGameDVR"]) { $config.AllowGameDVR = [int]$p.AllowGameDVR }
-
-        $p = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter" -ErrorAction SilentlyContinue
-        if ($null -ne $p -and $p.PSObject.Properties["ActivationType"]) { $config.PresenceWriterActivation = [int]$p.ActivationType }
-
-        $p = Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -ErrorAction SilentlyContinue
-        if ($null -ne $p) {
-            if ($p.PSObject.Properties["StartupBoostEnabled"]) { $config.EdgeStartupBoost = [int]$p.StartupBoostEnabled }
-            if ($p.PSObject.Properties["BackgroundModeEnabled"]) { $config.EdgeBackgroundMode = [int]$p.BackgroundModeEnabled }
+        $p = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WSAIFabricSvc" -Name "Start" -ErrorAction SilentlyContinue
+        if ($null -ne $p -and $p.PSObject.Properties["Start"]) {
+            $config.WSAIFabricSvcStart = [int]$p.Start
         }
-
-        $p = Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" -ErrorAction SilentlyContinue
-        if ($null -ne $p -and $p.PSObject.Properties["DisableAIDataAnalysis"]) { $config.DisableAIDataAnalysis = [int]$p.DisableAIDataAnalysis }
-
-        $p = Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot" -ErrorAction SilentlyContinue
-        if ($null -ne $p -and $p.PSObject.Properties["TurnOffWindowsCopilot"]) { $config.TurnOffWindowsCopilotMachine = [int]$p.TurnOffWindowsCopilot }
-
-        $p = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WSAIFabricSvc" -ErrorAction SilentlyContinue
-        if ($null -ne $p -and $p.PSObject.Properties["Start"]) { $config.WSAIFabricSvcStart = [int]$p.Start }
-
-        $p = Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Dsh" -ErrorAction SilentlyContinue
-        if ($null -ne $p -and $p.PSObject.Properties["AllowNewsAndInterests"]) { $config.AllowNewsAndInterests = [int]$p.AllowNewsAndInterests }
     } catch {
         Write-Verbose "Get-Windows11DebloatConfig notice: $($_.Exception.Message)"
     }
@@ -3785,6 +3900,19 @@ function Set-Windows11DebloatOptimizations {
     $isSystem = $false
     try { $isSystem = [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem } catch {}
 
+    # Persist standalone pre-debloat snapshot on first run so RestoreDebloat has exact original values
+    $snapPath = Get-DebloatStandaloneSnapshotPath
+    if (-not (Test-Path -LiteralPath $snapPath)) {
+        try {
+            $preSnap = Get-Windows11DebloatConfig
+            $jsonText = $preSnap | ConvertTo-Json -Depth 4
+            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($snapPath, $jsonText, $utf8NoBom)
+        } catch {
+            Write-Verbose "Standalone debloat snapshot notice: $($_.Exception.Message)"
+        }
+    }
+
     $effectiveWhitelist = $Whitelist
     if ($null -eq $effectiveWhitelist) {
         $wlFile = Join-Path $PSScriptRoot "..\Config\services_whitelist.json"
@@ -3804,56 +3932,48 @@ function Set-Windows11DebloatOptimizations {
         }
     }
 
-    # 1. GameDVR & Background Recording
-    if ($All -or $DisableGameBar) {
+    $enabledCategories = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($All -or $DisableGameBar)    { [void]$enabledCategories.Add("GameBar") }
+    if ($All -or $DisableEdgeBoost)  { [void]$enabledCategories.Add("EdgeBoost") }
+    if ($All -or $DisableAI)         { [void]$enabledCategories.Add("AI") }
+    if (($All -or $DisableWidgets) -and -not $SkipWidgets) { [void]$enabledCategories.Add("Widgets") }
+    if ($All -or $DisableBingSearch) { [void]$enabledCategories.Add("BingSearch") }
+    if ($All) {
+        [void]$enabledCategories.Add("OemBloat")
+        [void]$enabledCategories.Add("DeliveryOpt")
+        [void]$enabledCategories.Add("TelemetryAds")
+        [void]$enabledCategories.Add("ShellQoL")
+    }
+
+    foreach ($t in @(Get-Windows11DebloatRegistryTargets)) {
+        if (-not $enabledCategories.Contains($t.Category)) { continue }
+        if ($isSystem -and $t.Scope -eq "HKCU") { continue }
         try {
-            if (-not $isSystem) {
-                if (-not (Test-Path "HKCU:\System\GameConfigStore")) { New-Item -Path "HKCU:\System\GameConfigStore" -Force | Out-Null }
-                Set-ItemProperty -Path "HKCU:\System\GameConfigStore" -Name "GameDVR_Enabled" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-
-                if (-not (Test-Path "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR")) { New-Item -Path "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR" -Force | Out-Null }
-                Set-ItemProperty -Path "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR" -Name "AppCaptureEnabled" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $t.Path)) {
+                New-Item -Path $t.Path -Force -ErrorAction SilentlyContinue | Out-Null
             }
-
-            if (-not (Test-Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR")) { New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR" -Force | Out-Null }
-            Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR" -Name "AllowGameDVR" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-
-            if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter")) {
-                New-Item -Path "HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter" -Force | Out-Null
-            }
-            Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter" -Name "ActivationType" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-            Write-Host "  [+] Xbox Game Bar DVR & background recording suppressed." -ForegroundColor Green
+            Set-ItemProperty -Path $t.Path -Name $t.Name -Value ([int]$t.Apply) -Type DWord -Force -ErrorAction SilentlyContinue
         } catch {
-            Write-Warning "Failed to disable GameDVR: $($_.Exception.Message)"
+            Write-Verbose "Debloat target $($t.Id) notice: $($_.Exception.Message)"
         }
     }
 
-    # 2. Edge Startup Boost & Background Extensions
-    if ($All -or $DisableEdgeBoost) {
+    if ($enabledCategories.Contains("GameBar")) {
+        Write-Host "  [+] Xbox Game Bar DVR & background recording suppressed." -ForegroundColor Green
+    }
+
+    if ($enabledCategories.Contains("EdgeBoost")) {
         try {
-            foreach ($k in @("HKLM:\SOFTWARE\Policies\Microsoft\Edge", "HKLM:\SOFTWARE\Policies\Microsoft\Edge\Recommended")) {
-                if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
-                Set-ItemProperty -Path $k -Name "StartupBoostEnabled" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-                Set-ItemProperty -Path $k -Name "BackgroundModeEnabled" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-            }
+            $recEdge = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\Recommended"
+            if (-not (Test-Path -LiteralPath $recEdge)) { New-Item -Path $recEdge -Force -ErrorAction SilentlyContinue | Out-Null }
+            Set-ItemProperty -Path $recEdge -Name "StartupBoostEnabled" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $recEdge -Name "BackgroundModeEnabled" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
             Write-Host "  [+] Microsoft Edge Startup Boost & background processes blocked." -ForegroundColor Green
-        } catch {
-            Write-Warning "Failed to disable Edge Startup Boost: $($_.Exception.Message)"
-        }
+        } catch {}
     }
 
-    # 3. Windows Copilot & Recall AI
-    if ($All -or $DisableAI) {
+    if ($enabledCategories.Contains("AI")) {
         try {
-            if (-not (Test-Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI")) { New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" -Force | Out-Null }
-            Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" -Name "DisableAIDataAnalysis" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-
-            $copilotKeys = if ($isSystem) { @("HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot") } else { @("HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot", "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot") }
-            foreach ($k in $copilotKeys) {
-                if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
-                Set-ItemProperty -Path $k -Name "TurnOffWindowsCopilot" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-            }
-
             $allowDisableWsai = if (Get-Command Test-ServiceShouldDisableInGaming -ErrorAction SilentlyContinue) {
                 Test-ServiceShouldDisableInGaming -ServiceName "WSAIFabricSvc" -Blacklist $effectiveBlacklist -Whitelist $effectiveWhitelist
             } else {
@@ -3865,43 +3985,30 @@ function Set-Windows11DebloatOptimizations {
             } elseif (-not $allowDisableWsai) {
                 Write-Host "  [v] Retained 'WSAIFabricSvc' per user service configuration." -ForegroundColor Green
             }
-            Write-Host "  [+] Windows Copilot & Recall AI telemetry background analysis disabled." -ForegroundColor Green
-        } catch {
-            Write-Warning "Failed to disable Windows AI: $($_.Exception.Message)"
-        }
+            Write-Host "  [+] Windows Copilot, Recall AI, Click to Do & Notepad/Paint AI disabled." -ForegroundColor Green
+        } catch {}
     }
 
-    # 4. Widgets & NewsFeeds
-    if (($All -or $DisableWidgets) -and -not $SkipWidgets) {
-        try {
-            if (-not (Test-Path "HKLM:\SOFTWARE\Policies\Microsoft\Dsh")) { New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Dsh" -Force | Out-Null }
-            Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Dsh" -Name "AllowNewsAndInterests" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-
-            if (-not $isSystem) {
-                if (-not (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced")) { New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Force | Out-Null }
-                Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name "TaskbarDa" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-            }
-            Write-Host "  [+] Windows 11 Widgets Board & News Feeds disabled." -ForegroundColor Green
-        } catch {
-            Write-Warning "Failed to disable Widgets: $($_.Exception.Message)"
-        }
+    if ($enabledCategories.Contains("Widgets")) {
+        Write-Host "  [+] Windows 11 Widgets Board & News Feeds disabled." -ForegroundColor Green
+    }
+    if ($enabledCategories.Contains("BingSearch") -and -not $isSystem) {
+        Write-Host "  [+] Bing search suggestions & ads in Start Menu removed." -ForegroundColor Green
+    }
+    if ($enabledCategories.Contains("OemBloat")) {
+        Write-Host "  [+] OEM WPBT, peripheral Device Metadata auto-installers & Store consumer bloat blocked." -ForegroundColor Green
+    }
+    if ($enabledCategories.Contains("DeliveryOpt")) {
+        Write-Host "  [+] Windows Update P2P Delivery Optimization background uploads disabled." -ForegroundColor Green
+    }
+    if ($enabledCategories.Contains("TelemetryAds")) {
+        Write-Host "  [+] Activity History telemetry, Settings 365 ads & ContentDelivery suggestions suppressed." -ForegroundColor Green
+    }
+    if ($enabledCategories.Contains("ShellQoL") -and -not $isSystem) {
+        Write-Host "  [+] Taskbar right-click 'End Task' shortcut enabled." -ForegroundColor Green
     }
 
-    # 5. Bing Search in Start Menu
-    if (($All -or $DisableBingSearch) -and -not $isSystem) {
-        try {
-            if (-not (Test-Path "HKCU:\Software\Policies\Microsoft\Windows\Explorer")) { New-Item -Path "HKCU:\Software\Policies\Microsoft\Windows\Explorer" -Force | Out-Null }
-            Set-ItemProperty -Path "HKCU:\Software\Policies\Microsoft\Windows\Explorer" -Name "DisableSearchBoxSuggestions" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-
-            if (-not (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search")) { New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" -Force | Out-Null }
-            Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" -Name "BingSearchEnabled" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-            Write-Host "  [+] Bing search suggestions & ads in Start Menu removed." -ForegroundColor Green
-        } catch {
-            Write-Warning "Failed to disable Bing Search: $($_.Exception.Message)"
-        }
-    }
-
-    # 6. Windows Security Event Auditing Suppression (auditpol)
+    # Windows Security Event Auditing Suppression (auditpol)
     try {
         auditpol.exe /set /category:* /success:disable /failure:disable 2>&1 | Out-Null
         Write-Host "  [+] Windows Security event auditing (auditpol) suppressed." -ForegroundColor Green
@@ -3926,34 +4033,27 @@ function Restore-Windows11DebloatOptimizations {
     $isSystem = $false
     try { $isSystem = [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem } catch {}
 
-    if (-not $DebloatConfig) {
-        $DebloatConfig = @{
-            GameDVR_Enabled              = 1
-            AppCaptureEnabled            = 1
-            TurnOffWindowsCopilot        = $null
-            TaskbarDa                    = 1
-            BingSearchEnabled            = $null
-            DisableSearchBoxSuggestions  = $null
-            AllowGameDVR                 = $null
-            PresenceWriterActivation     = 1
-            EdgeStartupBoost             = $null
-            EdgeBackgroundMode           = $null
-            DisableAIDataAnalysis        = $null
-            TurnOffWindowsCopilotMachine = $null
-            WSAIFabricSvcStart           = $null
-            AllowNewsAndInterests        = $null
+    $usedStandaloneSnap = $false
+    $snapPath = Get-DebloatStandaloneSnapshotPath
+    if (-not $DebloatConfig -and (Test-Path -LiteralPath $snapPath)) {
+        try {
+            $DebloatConfig = Get-Content -LiteralPath $snapPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $usedStandaloneSnap = $true
+        } catch {
+            $DebloatConfig = $null
         }
     }
 
     $getCfgVal = {
-        param([string]$Key)
+        param([string]$Key, $FallbackVal)
+        if (-not $DebloatConfig) { return $FallbackVal }
         if ($DebloatConfig -is [System.Collections.IDictionary]) {
             if ($DebloatConfig.Contains($Key)) { return $DebloatConfig[$Key] }
-            return $null
+            return $FallbackVal
         }
         $p = $DebloatConfig.PSObject.Properties[$Key]
         if ($p) { return $p.Value }
-        return $null
+        return $FallbackVal
     }
 
     $restoreDwordOrRemove = {
@@ -3967,55 +4067,22 @@ function Restore-Windows11DebloatOptimizations {
     }
 
     try {
-        # 1. Restore GameDVR & Taskbar / Search user hive settings
-        if (-not $isSystem) {
-            $gdvr = & $getCfgVal "GameDVR_Enabled"
-            if ($null -ne $gdvr) {
-                $gdvrPath = "HKCU:\System\GameConfigStore"
-                if (-not (Test-Path -LiteralPath $gdvrPath)) { New-Item -Path $gdvrPath -Force -ErrorAction SilentlyContinue | Out-Null }
-                Set-ItemProperty -Path $gdvrPath -Name "GameDVR_Enabled" -Value ([int]$gdvr) -Type DWord -Force -ErrorAction SilentlyContinue
+        foreach ($t in @(Get-Windows11DebloatRegistryTargets)) {
+            if ($t.Scope -eq "HKCU" -and $isSystem) { continue }
+            if ($t.Scope -eq "HKLM" -and $UserOnly) { continue }
+
+            $val = & $getCfgVal $t.Id $t.DefaultRestore
+            if ($null -eq $val -and $null -ne $t.DefaultRestore) {
+                $val = $t.DefaultRestore
             }
-
-            $appCap = & $getCfgVal "AppCaptureEnabled"
-            if ($null -ne $appCap) {
-                $appCapPath = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR"
-                if (-not (Test-Path -LiteralPath $appCapPath)) { New-Item -Path $appCapPath -Force -ErrorAction SilentlyContinue | Out-Null }
-                Set-ItemProperty -Path $appCapPath -Name "AppCaptureEnabled" -Value ([int]$appCap) -Type DWord -Force -ErrorAction SilentlyContinue
-            }
-
-            & $restoreDwordOrRemove "HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot" "TurnOffWindowsCopilot" (& $getCfgVal "TurnOffWindowsCopilot")
-
-            $taskbarDa = & $getCfgVal "TaskbarDa"
-            if ($null -eq $taskbarDa) { $taskbarDa = 1 }
-            $advPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
-            if (-not (Test-Path -LiteralPath $advPath)) { New-Item -Path $advPath -Force -ErrorAction SilentlyContinue | Out-Null }
-            Set-ItemProperty -Path $advPath -Name "TaskbarDa" -Value ([int]$taskbarDa) -Type DWord -Force -ErrorAction SilentlyContinue
-
-            & $restoreDwordOrRemove "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "BingSearchEnabled" (& $getCfgVal "BingSearchEnabled")
-            & $restoreDwordOrRemove "HKCU:\Software\Policies\Microsoft\Windows\Explorer" "DisableSearchBoxSuggestions" (& $getCfgVal "DisableSearchBoxSuggestions")
+            & $restoreDwordOrRemove $t.Path $t.Name $val
         }
 
         if (-not $UserOnly) {
-            # 2. Restore GameDVR policy & GameBar PresenceWriter activation
-            & $restoreDwordOrRemove "HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR" "AllowGameDVR" (& $getCfgVal "AllowGameDVR")
-
-            $presence = & $getCfgVal "PresenceWriterActivation"
-            if ($null -eq $presence) { $presence = 1 }
-            $presencePath = "HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter"
-            if (-not (Test-Path -LiteralPath $presencePath)) { New-Item -Path $presencePath -Force -ErrorAction SilentlyContinue | Out-Null }
-            Set-ItemProperty -Path $presencePath -Name "ActivationType" -Value ([int]$presence) -Type DWord -Force -ErrorAction SilentlyContinue
-
-            # 3. Restore Microsoft Edge policies
-            & $restoreDwordOrRemove "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "StartupBoostEnabled" (& $getCfgVal "EdgeStartupBoost")
-            & $restoreDwordOrRemove "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "BackgroundModeEnabled" (& $getCfgVal "EdgeBackgroundMode")
             Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge\Recommended" -Name "StartupBoostEnabled" -Force -ErrorAction SilentlyContinue
             Remove-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge\Recommended" -Name "BackgroundModeEnabled" -Force -ErrorAction SilentlyContinue
 
-            # 4. Restore Windows AI policies & WSAIFabricSvc startup
-            & $restoreDwordOrRemove "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" "DisableAIDataAnalysis" (& $getCfgVal "DisableAIDataAnalysis")
-            & $restoreDwordOrRemove "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot" "TurnOffWindowsCopilot" (& $getCfgVal "TurnOffWindowsCopilotMachine")
-
-            $wsaiStart = & $getCfgVal "WSAIFabricSvcStart"
+            $wsaiStart = & $getCfgVal "WSAIFabricSvcStart" $null
             $wsaiRegPath = "HKLM:\SYSTEM\CurrentControlSet\Services\WSAIFabricSvc"
             if ($null -ne $wsaiStart -and (Test-Path -LiteralPath $wsaiRegPath)) {
                 Set-ItemProperty -Path $wsaiRegPath -Name "Start" -Value ([int]$wsaiStart) -Type DWord -Force -ErrorAction SilentlyContinue
@@ -4023,11 +4090,11 @@ function Restore-Windows11DebloatOptimizations {
                 Set-Service -Name "WSAIFabricSvc" -StartupType Manual -ErrorAction SilentlyContinue
             }
 
-            # 5. Restore Widgets / News & Interests policy
-            & $restoreDwordOrRemove "HKLM:\SOFTWARE\Policies\Microsoft\Dsh" "AllowNewsAndInterests" (& $getCfgVal "AllowNewsAndInterests")
-
-            # 6. Restore basic Security Event Auditing
             auditpol.exe /set /subcategory:"Logon" /success:enable /failure:enable 2>&1 | Out-Null
+
+            if ($usedStandaloneSnap -and -not $isSystem) {
+                Remove-Item -LiteralPath $snapPath -Force -ErrorAction SilentlyContinue
+            }
         }
 
         Write-Host "  [+] Windows 11 components and debloat settings reverted to original state." -ForegroundColor Green

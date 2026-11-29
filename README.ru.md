@@ -1,12 +1,12 @@
 <div align="center">
 
 # ⚡ Ultra Gaming Mode для Windows 11
-### *Нативное Rust + Slint приложение · Плавность AAA · Портативное универсальное издание (v4.1.2)*
+### *Нативное Rust + Slint приложение · Плавность AAA · Портативное универсальное издание (v4.1.3)*
 
 **Высокоточный оптимизатор задержек ввода (input latency), фреймтайма и аппаратных прерываний с нулевым риском для Windows 10 и 11.**  
 Построен на **нативном Rust + Slint 1.19.0 GUI** (безрамочное окно `960×680`, Windows DWM Dark Mode и скругление рамки, `Segoe UI Variable Text` + `Cascadia Code`, без WebView2) и нативном движке **Win32 / PowerShell AAA** — с **дизайн-пакетом из 8 тем (5 тёмных + 3 светлых)**, единым игровым конвейером AAA и аккуратным русским интерфейсом, двухрежимным управлением службами и процессами с подсказками безопасности, нативным системным треем (`tray-icon`), портативным запуском **`UltraGamingMode.exe`**, автофиксацией таймера `0.500 мс`, умной фоновой автоочисткой ОЗУ, защитой **Zapret / WinDivert / `winws`** и 100% отказоустойчивым сторожем `HKLM\RunOnce`.
 
-[![Версия](https://img.shields.io/badge/Релиз-v4.1.2-2563EB?style=for-the-badge&labelColor=0F172A)](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest)
+[![Версия](https://img.shields.io/badge/Релиз-v4.1.3-2563EB?style=for-the-badge&labelColor=0F172A)](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest)
 [![Платформа](https://img.shields.io/badge/Windows-11%20%7C%2010%20(x64)-2563EB?style=for-the-badge&logo=windows&logoColor=white&labelColor=0F172A)](https://www.microsoft.com/windows)
 [![Стек](https://img.shields.io/badge/GUI-Rust%20%2B%20Slint-3B82F6?style=for-the-badge&logo=rust&logoColor=white&labelColor=0F172A)](#вариант-а-нативное-десктопное-приложение-gui-v400---рекомендуется)
 [![Сторож](https://img.shields.io/badge/Fail--Safe-HKLM%20RunOnce-10B981?style=for-the-badge&labelColor=0F172A)](#гарантия-безопасности-и-fail-safe-сторож)
@@ -31,7 +31,8 @@
 | • **Нативный Rust + Slint 1.19.0** (`960×680`, без WebView2, DWM Dark Mode)<br>• **Нативный трей**: закрытие `[×]` выгружает окно Slint и оставляет только лёгкий `tray-icon` + `muda`<br>• **8 тем оформления** (5 тёмных + 3 светлых, сетка 4×2 + умный тумблер в шапке)<br>• **Портативный `UltraGamingMode.exe`** со встроенными ассетами + SHA-256 обновление | • **Автофиксация таймера `0.500 мс`** в игре (`NtSetTimerResolution`)<br>• **MSI Mode для GPU и сетевых карт** (`DevicePriority = 3`)<br>• **Winsock AFD 64 КБ Fast-Path** и отключение Нагла<br>• **AAA-очередь ввода** (`100` пакетов, защитный порог `>= 32`, 8000 Гц) | • **Распарковка ядер ЦП** (`CPMINCORES 100`) и Low-Core Guard (`<= 4` потоков)<br>• **Профили GPU** (AMD ULPS/DXNAVI, NVIDIA Per-Core DPC, Intel Arc, AAA Flip Model + HDR/OBS)<br>• **Low-RAM Guard (8 ГБ)** + нативная очистка Standby-кэша ядра<br>• **100% защита механических HDD** от фризов | • Полный снимок состояния в `Backups\active_state.json`<br>• Автономный сторож ядра `HKLM\RunOnce` (`*UltraGamingModeRestore`)<br>• **95 защищённых служб** (`FACEIT`, `vgk`, `EAC`, `zapret`, `WinDivert`, `camsvc`, `PrtSc`)<br>• Ремонт DisplayPort и микрофона в 1 клик |
 
 > [!TIP]
-> **Что нового в v4.1.2 (поверх v4.1.1 / v4.0.1):**
+> **Что нового в v4.1.3 (поверх v4.1.2 / v4.1.1):**
+> - **Декларативный Win11 Debloat (29 твиков) и очистка старого `%TEMP%` / `DriverStore` (`v4.1.3`):** Табличный движок твиков `Get-Windows11DebloatRegistryTargets` с блокировкой автоустановки OEM-софта (`WPBT`, `Device Metadata`, `ConsumerFeatures`), отключением P2P-раздачи обновлений (`DODownloadMode=0`), новых ИИ-функций Windows 11 24H2 (`Click to Do`, ИИ в Блокноте и Paint), телеметрии истории активности и рекламных советов `ContentDeliveryManager`, включением кнопки «Завершить задачу» на панели задач (`TaskbarEndTask=1`), точным откатом через `Backups\debloat_snapshot.json`, а также безопасной очисткой старых файлов `%TEMP%` (> 24 ч) и неактивных копий видеодрайверов из `DriverStore` (`pnputil`).
 > - **Полировка интерфейса и повседневные QoL-улучшения (`v4.1.2`):** Автосинхронизация версии сборки и заголовка из `Cargo.toml`, честная индикация загрузки в «Процессах» и «Службах», защита пустой кнопки «+ Добавить» и пилюль режима автозапуска, компактное превью изменений перед обновлением, кнопка «Копировать» в журнале (Win32 UTF-16LE), «Папка логов» (`Backups`) и обновление текущей вкладки по `F5`.
 > - **Установка обновлений в 1 клик прямо из приложения с проверкой SHA-256 (`v4.1.1`):** Фоновая автопроверка релизов, быстрая кнопка «Обновить до vX.Y.Z» в шапке окна и в карточке обновлений, автоматический выбор нужного пакета (`Setup.exe`, `.msi` или портативный `UltraGamingMode.exe`), криптографическая сверка `SHA256SUMS.txt` до запуска, сохранение `Config/*.json` и автоматический перезапуск.
 > - **Усиленные установщики NSIS и WiX (`v4.0.1`):** Гарантированное закрытие повышенного и фонового процесса в трее при обновлении, автоматическое удаление старых ярлыков в корне меню «Пуск» и задач Планировщика при удалении, взаимная проверка NSIS↔MSI с сохранением `Config/*.json` и установка классовых иконок окна `GCLP_HICON`.
@@ -623,7 +624,7 @@ Ultra Gaming Mode v4.0.0 собирается на **чистом инструм
 cargo build --release
 
 # Или полная сборка релизных артефактов и SHA256SUMS.txt в каталог .bin/
-.\Build-Release.ps1 -Tag v4.1.2
+.\Build-Release.ps1 -Tag v4.1.3
 ```
 
 ---

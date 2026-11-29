@@ -84,8 +84,8 @@ mod tests {
 
         let ok_dl = "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/v9.9.0/UltraGamingMode.exe";
         let ok_sum = "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/v9.9.0/SHA256SUMS.txt";
-        assert!(validate_release_update_urls(ok_dl, ok_sum, "UltraGamingMode.exe", "4.1.2").is_ok());
-        assert!(validate_release_update_urls("https://evil.example.com/UltraGamingMode.exe", ok_sum, "UltraGamingMode.exe", "4.1.2").is_err());
+        assert!(validate_release_update_urls(ok_dl, ok_sum, "UltraGamingMode.exe", "4.1.3").is_ok());
+        assert!(validate_release_update_urls("https://evil.example.com/UltraGamingMode.exe", ok_sum, "UltraGamingMode.exe", "4.1.3").is_err());
 
         let payload = b"MZ_payload";
         let manifest = format!("{}  UltraGamingMode.exe\n", sha256_hex(payload));

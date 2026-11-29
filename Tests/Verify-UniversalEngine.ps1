@@ -81,5 +81,15 @@ Assert-Test (
     ($tu.AutoPurgeRamThresholdMB -ge 512 -and $tu.AutoPurgeRamThresholdMB -le 16384)
 ) "tuning.json contains valid AAA automation parameters"
 
+$debloatTargets = @(Get-Windows11DebloatRegistryTargets)
+$debloatCfg = Get-Windows11DebloatConfig
+Assert-Test (
+    $debloatTargets.Count -ge 25 -and
+    (@($debloatTargets | Where-Object { [string]::IsNullOrWhiteSpace($_.Id) -or $_.Scope -notin @("HKCU", "HKLM") -or [string]::IsNullOrWhiteSpace($_.Path) -or [string]::IsNullOrWhiteSpace($_.Name) }).Count -eq 0) -and
+    $debloatCfg.ContainsKey("DisableWPBTExecution") -and
+    $debloatCfg.ContainsKey("DODownloadMode") -and
+    $debloatCfg.ContainsKey("TaskbarEndTask")
+) "Declarative Win11 Debloat registry table is valid and Rust-portable"
+
 Write-Host "`nTEST RESULTS: $testsRun Tests Run | $failures Failures" -ForegroundColor $(if ($failures -eq 0) { "Green" } else { "Red" })
 if ($failures -gt 0) { exit 1 } else { exit 0 }

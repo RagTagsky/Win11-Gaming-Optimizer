@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Ultra Gaming Mode — Main Controller and Task Scheduler Orchestrator.
 .DESCRIPTION
@@ -737,8 +737,9 @@ switch ($Action) {
         Write-Host "=====================================================" -ForegroundColor Cyan
         Write-Host "    WINDOWS 11 DEEP DEBLOAT & AI SUPPRESSION         " -ForegroundColor Cyan
         Write-Host "=====================================================" -ForegroundColor Cyan
-        Set-Windows11DebloatOptimizations -All -Whitelist $whitelist -Blacklist $blacklist
-        Write-Host "`n[SUCCESS] Windows 11 bloatware, telemetry, and background AI suppressed." -ForegroundColor Green
+        Set-Windows11DebloatOptimizations -All -Whitelist $whitelist -Blacklist $blacklist | Out-Null
+        $cleanRes = Clear-StaleTempAndDriverCache
+        Write-Host "`n[SUCCESS] Windows 11 bloatware, telemetry, and background AI suppressed (Temp freed: $($cleanRes.TempFreedMB) MB, old GPU driver packages removed: $($cleanRes.StaleDriversRemoved))." -ForegroundColor Green
     }
 
     "RestoreDebloat" {
