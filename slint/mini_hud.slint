@@ -1,0 +1,461 @@
+import { ThemeTokens } from "theme.slint";
+import {
+    SurfaceCard,
+    RamStandbyBar,
+    IconBolt,
+    IconExpandWindow,
+    IconMinimize,
+    IconClose,
+} from "components.slint";
+
+export component MiniHudView inherits Rectangle {
+    in property <string> mode: "Normal";
+    in property <string> active-since: "";
+    in property <bool> is-busy: false;
+    in property <bool> timer-locked: false;
+    in property <string> timer-resolution: "1.000 мс (штатный)";
+
+    in property <float> ram-in-use-ratio: 0.0;
+    in property <float> ram-standby-ratio: 0.0;
+    in property <string> ram-in-use-label: "—";
+    in property <string> ram-standby-label: "—";
+    in property <string> ram-free-label: "—";
+    in property <string> ram-total-label: "—";
+    in property <bool> is-purging-ram: false;
+
+    callback drag-window();
+    callback toggle-mini-hud();
+    callback minimize-window();
+    callback close-to-tray();
+    callback toggle-mode();
+    callback finish-pending-restore();
+    callback toggle-timer-lock();
+    callback unlock-timer();
+    callback clean-ram();
+
+    background: ThemeTokens.bg-app;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 0px;
+
+        // 1. Compact Draggable Tactical HUD Bar (34px)
+        Rectangle {
+            height: 34px;
+            background: ThemeTokens.bg-surface;
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                width: 100%;
+                background: ThemeTokens.border-subtle;
+            }
+
+            // Full-width drag surface behind right-hand caption controls
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                moved => {
+                    if (self.pressed && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
+                        root.drag-window();
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 0px;
+                spacing: 6px;
+
+                // Left: Bolt Emblem + MINI HUD + Live Mode Badge
+                HorizontalLayout {
+                    spacing: 7px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 4px;
+                            background: ThemeTokens.accent-solid;
+
+                            IconBolt {
+                                x: 4.5px;
+                                y: 4.5px;
+                                size: 11px;
+                                color: ThemeTokens.text-on-solid;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "MINI HUD";
+                        font-family: ThemeTokens.font-mono;
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: ThemeTokens.text-primary;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 18px;
+                            border-radius: 3px;
+                            background: root.mode == "Gaming" ? ThemeTokens.status-active-soft : ((root.mode == "Armed" || root.mode == "RestoringPending") ? ThemeTokens.status-warn-soft : ThemeTokens.bg-elevated);
+                            border-width: 1px;
+                            border-color: root.mode == "Gaming" ? ThemeTokens.status-active-border : ((root.mode == "Armed" || root.mode == "RestoringPending") ? ThemeTokens.status-warn-border : ThemeTokens.border-subtle);
+
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                spacing: 4px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 5px;
+                                        height: 5px;
+                                        border-radius: 1px;
+                                        background: root.mode == "Gaming" ? ThemeTokens.status-active-text : ((root.mode == "Armed" || root.mode == "RestoringPending") ? ThemeTokens.status-warn-text : ThemeTokens.text-muted);
+                                    }
+                                }
+
+                                Text {
+                                    text: root.mode == "Gaming" ? "GAMING" : (root.mode == "Armed" ? "ARMED" : (root.mode == "RestoringPending" ? "RESTORE" : "NORMAL"));
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: 9.5px;
+                                    font-weight: 700;
+                                    color: root.mode == "Gaming" ? ThemeTokens.status-active-text : ((root.mode == "Armed" || root.mode == "RestoringPending") ? ThemeTokens.status-warn-text : ThemeTokens.text-secondary);
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                // Right: Expand to Full Window + Minimize + Close to Tray
+                HorizontalLayout {
+                    spacing: 0px;
+                    alignment: end;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 24px;
+                            border-radius: 4px;
+                            background: exp-ta.pressed ? ThemeTokens.bg-active : (exp-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
+                            border-width: 1px;
+                            border-color: exp-fs.has-focus ? ThemeTokens.focus-ring : (exp-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
+
+                            exp-fs := FocusScope {
+                                key-pressed(event) => {
+                                    if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                        root.toggle-mini-hud();
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+
+                                exp-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    accessible-role: button;
+                                    accessible-label: "Развернуть полное окно (F10 / Esc)";
+                                    clicked => {
+                                        exp-fs.focus();
+                                        root.toggle-mini-hud();
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 5px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconExpandWindow {
+                                        size: 12px;
+                                        color: ThemeTokens.accent-text;
+                                    }
+                                }
+
+                                Text {
+                                    text: "Развернуть";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: ThemeTokens.text-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { width: 5px; }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 1px;
+                            height: 15px;
+                            background: ThemeTokens.border-subtle;
+                        }
+                    }
+
+                    Rectangle { width: 2px; }
+
+                    // Minimize
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        background: min-ta.pressed ? ThemeTokens.bg-active : (min-ta.has-hover ? ThemeTokens.bg-hover : transparent);
+
+                        min-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: "Свернуть окно";
+                            clicked => {
+                                root.minimize-window();
+                            }
+                        }
+
+                        IconMinimize {
+                            x: 11px;
+                            y: 11px;
+                            color: min-ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
+                        }
+                    }
+
+                    // Close to Tray
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        background: close-ta.pressed ? ThemeTokens.close-active-bg : (close-ta.has-hover ? ThemeTokens.close-hover-bg : transparent);
+
+                        close-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: "Свернуть окно в системный трей";
+                            clicked => {
+                                root.close-to-tray();
+                            }
+                        }
+
+                        IconClose {
+                            x: 11px;
+                            y: 11px;
+                            size: 12px;
+                            color: (close-ta.has-hover || close-ta.pressed) ? ThemeTokens.text-on-solid : ThemeTokens.text-secondary;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Tactical HUD Body (padding: 10px, spacing: 8px, zero scrollbars)
+        VerticalLayout {
+            vertical-stretch: 1;
+            padding: 10px;
+            spacing: 8px;
+
+            // Card A: Primary Mode Action + 0.500 ms Timer Lock Pill
+            SurfaceCard {
+                vertical-stretch: 1;
+                force-hud: true;
+                stroke-color: root.mode == "Gaming" ? ThemeTokens.status-active-border : ((root.mode == "Armed" || root.mode == "RestoringPending") ? ThemeTokens.status-warn-border : ThemeTokens.border-subtle);
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 7px;
+                    alignment: center;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.mode == "Gaming" ? "Игровой конвейер AAA активен" : (root.mode == "Armed" ? "Ждёт перезагрузки ПК" : (root.mode == "RestoringPending" ? "Требуется завершить возврат" : "Штатный режим Windows"));
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.active-since != "" ? ("с " + root.active-since) : (root.timer-locked ? "Таймер: 0.500 мс" : "Таймер: штатный");
+                            font-family: ThemeTokens.font-mono;
+                            font-size: 10px;
+                            font-weight: 500;
+                            color: root.timer-locked ? ThemeTokens.status-active-text : ThemeTokens.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        // Primary Mode Button
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 34px;
+                            border-radius: 4px;
+                            background: root.is-busy ? ThemeTokens.bg-elevated : ((root.mode == "Gaming" || root.mode == "Armed") ? (mode-ta.has-hover ? ThemeTokens.status-danger-solid-hover : ThemeTokens.status-danger-solid) : (mode-ta.pressed ? ThemeTokens.accent-solid-active : (mode-ta.has-hover ? ThemeTokens.accent-solid-hover : ThemeTokens.accent-solid)));
+                            border-width: mode-fs.has-focus ? 2px : 1px;
+                            border-color: mode-fs.has-focus ? ThemeTokens.focus-ring : (root.is-busy ? ThemeTokens.border-subtle : ((root.mode == "Gaming" || root.mode == "Armed") ? ThemeTokens.status-danger-solid : ThemeTokens.accent-solid));
+
+                            mode-fs := FocusScope {
+                                enabled: !root.is-busy;
+                                key-pressed(event) => {
+                                    if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                        if (root.mode == "RestoringPending") {
+                                            root.finish-pending-restore();
+                                        } else {
+                                            root.toggle-mode();
+                                        }
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+
+                                mode-ta := TouchArea {
+                                    enabled: !root.is-busy;
+                                    mouse-cursor: !root.is-busy ? pointer : default;
+                                    accessible-role: button;
+                                    accessible-label: (root.mode == "Gaming" || root.mode == "Armed") ? "Вернуть штатный режим" : (root.mode == "RestoringPending" ? "Завершить возврат" : "Включить игровой режим");
+                                    clicked => {
+                                        mode-fs.focus();
+                                        if (root.mode == "RestoringPending") {
+                                            root.finish-pending-restore();
+                                        } else {
+                                            root.toggle-mode();
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                alignment: center;
+                                Text {
+                                    text: root.is-busy ? "Выполняется…" : ((root.mode == "Gaming" || root.mode == "Armed") ? "Вернуть штатный режим" : (root.mode == "RestoringPending" ? "Завершить возврат" : "Включить игровой режим"));
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: root.is-busy ? ThemeTokens.text-muted : ThemeTokens.text-on-solid;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // 0.500 ms Timer Lock Pill Button
+                        Rectangle {
+                            height: 34px;
+                            border-radius: 17px;
+                            background: root.timer-locked ? (tmr-ta.pressed ? ThemeTokens.bg-active : (tmr-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.status-active-soft)) : (tmr-ta.pressed ? ThemeTokens.bg-active : (tmr-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated));
+                            border-width: 1px;
+                            border-color: tmr-fs.has-focus ? ThemeTokens.focus-ring : (root.timer-locked ? ThemeTokens.status-active-border : (tmr-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle));
+
+                            tmr-fs := FocusScope {
+                                key-pressed(event) => {
+                                    if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                        if (root.timer-locked) {
+                                            root.unlock-timer();
+                                        } else {
+                                            root.toggle-timer-lock();
+                                        }
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+
+                                tmr-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    accessible-role: button;
+                                    accessible-label: root.timer-locked ? "Снять фиксацию таймера 0.500 мс" : "Зафиксировать таймер 0.500 мс";
+                                    clicked => {
+                                        tmr-fs.focus();
+                                        if (root.timer-locked) {
+                                            root.unlock-timer();
+                                        } else {
+                                            root.toggle-timer-lock();
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 11px;
+                                padding-right: 12px;
+                                spacing: 6px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 6px;
+                                        height: 6px;
+                                        border-radius: 3px;
+                                        background: root.timer-locked ? ThemeTokens.status-active-text : ThemeTokens.text-muted;
+                                    }
+                                }
+
+                                Text {
+                                    text: "0.500 мс";
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: 11.5px;
+                                    font-weight: 700;
+                                    color: root.timer-locked ? ThemeTokens.status-active-text : ThemeTokens.text-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card B: Live RAM & Standby Cache Compact Bar
+            SurfaceCard {
+                vertical-stretch: 1;
+                force-hud: true;
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 9px;
+                    padding-bottom: 9px;
+                    alignment: center;
+
+                    RamStandbyBar {
+                        compact: true;
+                        in-use-ratio: root.ram-in-use-ratio;
+                        standby-ratio: root.ram-standby-ratio;
+                        in-use-label: root.ram-in-use-label;
+                        standby-label: root.ram-standby-label;
+                        free-label: root.ram-free-label;
+                        total-label: root.ram-total-label;
+                        is-purging: root.is-purging-ram;
+                        purge-ram => {
+                            root.clean-ram();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

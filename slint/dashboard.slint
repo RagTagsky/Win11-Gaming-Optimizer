@@ -1,6 +1,7 @@
 import { ThemeTokens } from "theme.slint";
 import {
     SurfaceCard,
+    RamStandbyBar,
     ThemedScrollView,
     IconBolt,
     IconCheck,
@@ -19,7 +20,7 @@ component TelemetryTile inherits Rectangle {
     in property <bool> accent-value: false;
 
     min-height: 58px;
-    border-radius: 8px;
+    border-radius: ThemeTokens.hud-mode ? 4px : 8px;
     background: ThemeTokens.bg-elevated;
     border-width: 1px;
     border-color: ThemeTokens.border-subtle;
@@ -41,8 +42,8 @@ component TelemetryTile inherits Rectangle {
 
         Text {
             text: root.value;
-            font-family: root.monospace-value ? ThemeTokens.font-mono : ThemeTokens.font-sans;
-            font-size: root.monospace-value ? 12px : 13px;
+            font-family: (root.monospace-value || ThemeTokens.hud-mode) ? ThemeTokens.font-mono : ThemeTokens.font-sans;
+            font-size: (root.monospace-value || ThemeTokens.hud-mode) ? 12px : 13px;
             font-weight: 600;
             color: root.accent-value ? ThemeTokens.status-active-text : ThemeTokens.text-primary;
             overflow: elide;
@@ -58,6 +59,13 @@ export component DashboardView inherits Rectangle {
     in property <string> cpu-name: "Определение процессора…";
     in property <string> gpu-name: "Определение видеоадаптера…";
     in property <string> ram-summary: "Определение объёма ОЗУ…";
+    in property <float> ram-in-use-ratio: 0.0;
+    in property <float> ram-standby-ratio: 0.0;
+    in property <string> ram-in-use-label: "—";
+    in property <string> ram-standby-label: "—";
+    in property <string> ram-free-label: "—";
+    in property <string> ram-total-label: "—";
+    in property <bool> is-purging-ram: false;
     in property <string> display-summary: "Основной дисплей";
     in property <string> dpc-latency: "Потоковый DPC (оптимально)";
     in property <string> mpo-status: "Штатный конвейер DWM (без мерцания)";
@@ -78,6 +86,7 @@ export component DashboardView inherits Rectangle {
     callback reboot-pc();
     callback toggle-timer-lock();
     callback unlock-timer();
+    callback clean-ram();
     callback check-updates();
     callback install-update();
     callback open-releases-page();
@@ -417,7 +426,7 @@ export component DashboardView inherits Rectangle {
                         Rectangle {
                             row: 0;
                             col: 0;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             background: ThemeTokens.bg-elevated;
                             border-width: 1px;
                             border-color: ThemeTokens.border-subtle;
@@ -472,7 +481,7 @@ export component DashboardView inherits Rectangle {
                         Rectangle {
                             row: 0;
                             col: 1;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             background: ThemeTokens.bg-elevated;
                             border-width: 1px;
                             border-color: ThemeTokens.border-subtle;
@@ -527,7 +536,7 @@ export component DashboardView inherits Rectangle {
                         Rectangle {
                             row: 1;
                             col: 0;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             background: ThemeTokens.bg-elevated;
                             border-width: 1px;
                             border-color: ThemeTokens.border-subtle;
@@ -582,7 +591,7 @@ export component DashboardView inherits Rectangle {
                         Rectangle {
                             row: 1;
                             col: 1;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             background: ThemeTokens.bg-elevated;
                             border-width: 1px;
                             border-color: ThemeTokens.border-subtle;
@@ -695,7 +704,7 @@ export component DashboardView inherits Rectangle {
 
                                         Text {
                                             text: root.timer-locked ? "0.500 мс" : "Штатный";
-                                            font-family: root.timer-locked ? ThemeTokens.font-mono : ThemeTokens.font-sans;
+                                            font-family: (root.timer-locked || ThemeTokens.hud-mode) ? ThemeTokens.font-mono : ThemeTokens.font-sans;
                                             font-size: 11px;
                                             font-weight: 600;
                                             color: root.timer-locked ? ThemeTokens.status-active-text : ThemeTokens.text-secondary;
@@ -706,7 +715,7 @@ export component DashboardView inherits Rectangle {
 
                                 Rectangle {
                                     height: 30px;
-                                    border-radius: 7px;
+                                    border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                                     background: root.timer-locked ? (tm-ta.pressed ? ThemeTokens.bg-active : (tm-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated)) : (tm-ta.pressed ? ThemeTokens.accent-solid-active : (tm-ta.has-hover ? ThemeTokens.accent-solid-hover : ThemeTokens.accent-solid));
                                     border-width: 1px;
                                     border-color: root.timer-locked ? (tm-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle) : ThemeTokens.accent-solid;
@@ -736,7 +745,7 @@ export component DashboardView inherits Rectangle {
 
                                 if root.timer-locked : Rectangle {
                                     height: 30px;
-                                    border-radius: 7px;
+                                    border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                                     background: un-ta.pressed ? ThemeTokens.bg-active : (un-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                                     border-width: 1px;
                                     border-color: un-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle;
@@ -764,6 +773,21 @@ export component DashboardView inherits Rectangle {
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Live RAM + Standby Cache Segmented Bar & 1-Click Purge
+                    RamStandbyBar {
+                        compact: false;
+                        in-use-ratio: root.ram-in-use-ratio;
+                        standby-ratio: root.ram-standby-ratio;
+                        in-use-label: root.ram-in-use-label;
+                        standby-label: root.ram-standby-label;
+                        free-label: root.ram-free-label;
+                        total-label: root.ram-total-label;
+                        is-purging: root.is-purging-ram;
+                        purge-ram => {
+                            root.clean-ram();
                         }
                     }
 

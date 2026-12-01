@@ -1,5 +1,5 @@
 import { ThemeTokens } from "theme.slint";
-import { IconBolt, IconSun, IconMoon, IconMinimize, IconMaximize, IconClose } from "components.slint";
+import { IconBolt, IconSun, IconMoon, IconHudCompact, IconMinimize, IconMaximize, IconClose } from "components.slint";
 
 export component TitleBar inherits Rectangle {
     in property <string> app-version: "v4.1.3";
@@ -8,15 +8,17 @@ export component TitleBar inherits Rectangle {
     in property <bool> is-installing-update: false;
     in property <bool> is-busy: false;
     in property <bool> is-maximized: false;
+    in property <bool> mini-hud: false;
     callback drag-window();
     callback install-update();
+    callback toggle-mini-hud();
     callback toggle-theme-polarity();
     callback minimize-window();
     callback toggle-maximize-window();
     callback close-to-tray();
 
     height: 42px;
-    background: ThemeTokens.bg-titlebar;
+    background: ThemeTokens.hud-mode ? ThemeTokens.bg-app : ThemeTokens.bg-titlebar;
 
     // Bottom hairline divider
     Rectangle {
@@ -38,7 +40,9 @@ export component TitleBar inherits Rectangle {
             }
         }
         double-clicked => {
-            root.toggle-maximize-window();
+            if (!root.mini-hud) {
+                root.toggle-maximize-window();
+            }
         }
     }
 
@@ -151,7 +155,7 @@ export component TitleBar inherits Rectangle {
             horizontal-stretch: 1;
         }
 
-        // Right: Smart Theme Polarity Toggle + Native-style Caption Controls
+        // Right: Compact Mini HUD Toggle + Smart Theme Polarity Toggle + Native-style Caption Controls
         HorizontalLayout {
             spacing: 0px;
             alignment: end;
@@ -160,7 +164,64 @@ export component TitleBar inherits Rectangle {
                 alignment: center;
                 Rectangle {
                     height: 28px;
-                    border-radius: 7px;
+                    border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                    background: hud-ta.pressed ? ThemeTokens.bg-active : (hud-ta.has-hover ? ThemeTokens.bg-hover : ((root.mini-hud || ThemeTokens.hud-mode) ? ThemeTokens.accent-soft : ThemeTokens.bg-elevated));
+                    border-width: 1px;
+                    border-color: hud-fs.has-focus ? ThemeTokens.focus-ring : ((root.mini-hud || ThemeTokens.hud-mode) ? ThemeTokens.accent-border : (hud-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle));
+
+                    hud-fs := FocusScope {
+                        key-pressed(event) => {
+                            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                root.toggle-mini-hud();
+                                return accept;
+                            }
+                            return reject;
+                        }
+
+                        hud-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: "Открыть компактный режим Mini HUD (F10)";
+                            clicked => {
+                                hud-fs.focus();
+                                root.toggle-mini-hud();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 5px;
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconHudCompact {
+                                size: 13.5px;
+                                color: ThemeTokens.accent-text;
+                            }
+                        }
+
+                        Text {
+                            text: "HUD";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: (root.mini-hud || ThemeTokens.hud-mode) ? ThemeTokens.accent-text : ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Rectangle { width: 6px; }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 28px;
+                    border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                     background: theme-ta.pressed ? ThemeTokens.bg-active : (theme-ta.has-hover ? ThemeTokens.bg-hover : transparent);
                     border-width: 1px;
                     border-color: theme-fs.has-focus ? ThemeTokens.focus-ring : (theme-ta.has-hover ? ThemeTokens.border-subtle : transparent);

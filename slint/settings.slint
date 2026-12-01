@@ -1,18 +1,18 @@
 import { ThemeTokens, ThemeCardItem } from "theme.slint";
-import { SurfaceCard, ThemedScrollView, ThemedSwitch, IconCheck } from "components.slint";
+import { SurfaceCard, ThemedScrollView, ThemedSwitch, IconCheck, IconHudCompact } from "components.slint";
 
 component ThemePreviewCard inherits Rectangle {
     in property <ThemeCardItem> card;
     callback clicked-theme(string);
 
     height: 114px;
-    border-radius: 10px;
+    border-radius: ThemeTokens.hud-mode ? 4px : 10px;
     background: ta.pressed ? ThemeTokens.bg-active : (ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
     border-width: (card.is-active || fs.has-focus) ? 2px : 1px;
     border-color: fs.has-focus ? ThemeTokens.focus-ring : (card.is-active ? ThemeTokens.accent-solid : (ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle));
-    drop-shadow-offset-y: ta.has-hover ? ThemeTokens.shadow-card-hover-offset-y : 0px;
-    drop-shadow-blur: ta.has-hover ? ThemeTokens.shadow-card-hover-blur : 0px;
-    drop-shadow-color: ta.has-hover ? ThemeTokens.shadow-card-hover-color : transparent;
+    drop-shadow-offset-y: (!ThemeTokens.hud-mode && ta.has-hover) ? ThemeTokens.shadow-card-hover-offset-y : 0px;
+    drop-shadow-blur: (!ThemeTokens.hud-mode && ta.has-hover) ? ThemeTokens.shadow-card-hover-blur : 0px;
+    drop-shadow-color: (!ThemeTokens.hud-mode && ta.has-hover) ? ThemeTokens.shadow-card-hover-color : transparent;
 
 
     // Subtle accent tint layered properly over bg-elevated when active
@@ -21,7 +21,7 @@ component ThemePreviewCard inherits Rectangle {
         y: 2px;
         width: parent.width - 4px;
         height: parent.height - 4px;
-        border-radius: 8px;
+        border-radius: ThemeTokens.hud-mode ? 2px : 8px;
         background: ThemeTokens.accent-card-tint;
     }
 
@@ -203,6 +203,8 @@ export component SettingsView inherits Rectangle {
     in property <ThemeCardItem> theme-card-6;
     in property <ThemeCardItem> theme-card-7;
 
+    in property <bool> hud-mode: false;
+
     in property <bool> autostart-enabled: false;
     in property <bool> autostart-start-in-tray: true;
     in property <bool> autostart-path-mismatch: false;
@@ -213,6 +215,8 @@ export component SettingsView inherits Rectangle {
     in property <int> auto-purge-ram-threshold-mb: 2048;
 
     callback select-theme(string);
+    callback toggle-hud-mode();
+    callback toggle-mini-hud();
     callback toggle-autostart(bool, bool);
     callback toggle-auto-lock-timer();
     callback toggle-auto-purge-ram();
@@ -338,6 +342,145 @@ export component SettingsView inherits Rectangle {
                             col: 3;
                             card: root.theme-card-7;
                             clicked-theme(id) => { root.select-theme(id); }
+                        }
+                    }
+                }
+            }
+
+            // 1B. Tactical HUD Style & Compact Mini HUD Card
+            SurfaceCard {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 14px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconHudCompact {
+                                        size: 15px;
+                                        color: ThemeTokens.accent-text;
+                                    }
+                                }
+
+                                Text {
+                                    text: "Тактический стиль HUD";
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: ThemeTokens.text-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: "Телеметрия Cascadia Code, чёткие углы с тактическими уголками без свечения и теней — минимальная задержка рендера.";
+                                font-size: 12px;
+                                color: ThemeTokens.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            ThemedSwitch {
+                                checked: root.hud-mode;
+                                accessible-name: "Тактический стиль HUD";
+                                toggled => {
+                                    root.toggle-hud-mode();
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: ThemeTokens.border-subtle;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            alignment: center;
+
+                            Text {
+                                text: "Компактная панель Mini HUD";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: ThemeTokens.text-primary;
+                            }
+
+                            Text {
+                                text: "Быстрое переключение режима, фиксация 0.500 мс и очистка Standby-кэша в компактном окне (горячая клавиша F10).";
+                                font-size: 12px;
+                                color: ThemeTokens.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 32px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                                background: mhud-ta.pressed ? ThemeTokens.bg-active : (mhud-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.accent-soft);
+                                border-width: 1px;
+                                border-color: mhud-fs.has-focus ? ThemeTokens.focus-ring : (mhud-ta.has-hover ? ThemeTokens.accent-solid : ThemeTokens.accent-border);
+
+                                mhud-fs := FocusScope {
+                                    key-pressed(event) => {
+                                        if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                            root.toggle-mini-hud();
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+
+                                    mhud-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        accessible-role: button;
+                                        accessible-label: "Открыть Mini HUD (380×240)";
+                                        clicked => {
+                                            mhud-fs.focus();
+                                            root.toggle-mini-hud();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconHudCompact {
+                                            size: 13px;
+                                            color: ThemeTokens.accent-text;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "Открыть Mini HUD (380×240)";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: ThemeTokens.accent-text;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -384,31 +384,385 @@ export component IconShield {
     }
 }
 
+export component IconHudCompact {
+    in property <color> color: ThemeTokens.accent-text;
+    in property <length> size: 14px;
+    width: root.size;
+    height: root.size;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.color;
+        stroke-width: 1.85px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 3 8 V 4 H 7 M 17 4 H 21 V 8 M 21 16 V 20 H 17 M 7 20 H 3 V 16 M 9 9.5 H 15 V 14.5 H 9 Z";
+    }
+}
+
+export component IconExpandWindow {
+    in property <color> color: ThemeTokens.text-secondary;
+    in property <length> size: 13px;
+    width: root.size;
+    height: root.size;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.color;
+        stroke-width: 1.9px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 14 4 H 20 V 10 M 20 4 L 13 11 M 10 20 H 4 V 14 M 4 20 L 11 13";
+    }
+}
+
 // ============================================================================
-// Reusable Themed Surface Card (with optional top specular highlight)
+// Reusable Themed Surface Card (with optional top specular highlight & HUD frame)
 // ============================================================================
 
 export component SurfaceCard inherits Rectangle {
     in property <color> stroke-color: ThemeTokens.border-subtle;
     in property <length> radius: 12px;
+    in property <bool> force-hud: false;
 
-    border-radius: root.radius;
+    property <bool> hud-active: ThemeTokens.hud-mode || root.force-hud;
+    property <length> effective-radius: root.hud-active ? 4px : root.radius;
+    property <color> corner-accent: root.stroke-color == ThemeTokens.border-subtle ? ThemeTokens.accent-border : root.stroke-color;
+
+    border-radius: root.effective-radius;
     background: ThemeTokens.bg-surface;
     border-width: 1px;
     border-color: root.stroke-color;
-    drop-shadow-offset-y: ThemeTokens.shadow-card-offset-y;
-    drop-shadow-blur: ThemeTokens.shadow-card-blur;
-    drop-shadow-color: ThemeTokens.shadow-card-color;
+    drop-shadow-offset-y: root.hud-active ? 0px : ThemeTokens.shadow-card-offset-y;
+    drop-shadow-blur: root.hud-active ? 0px : ThemeTokens.shadow-card-blur;
+    drop-shadow-color: root.hud-active ? transparent : ThemeTokens.shadow-card-color;
 
-    if ThemeTokens.has-surface-top-highlight : Rectangle {
-        x: root.radius;
+    if !root.hud-active && ThemeTokens.has-surface-top-highlight : Rectangle {
+        x: root.effective-radius;
         y: 1px;
-        width: max(0px, parent.width - 2 * root.radius);
+        width: max(0px, parent.width - 2 * root.effective-radius);
         height: 1px;
         background: ThemeTokens.surface-top-highlight;
     }
 
+    // 4 crisp 1px tactical L-corner bracket accents (8px arm length, zero alpha overlap)
+    if root.hud-active : Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 8px;
+        height: 1px;
+        background: root.corner-accent;
+    }
+    if root.hud-active : Rectangle {
+        x: 3px;
+        y: 4px;
+        width: 1px;
+        height: 7px;
+        background: root.corner-accent;
+    }
+    if root.hud-active : Rectangle {
+        x: max(0px, parent.width - 11px);
+        y: 3px;
+        width: 8px;
+        height: 1px;
+        background: root.corner-accent;
+    }
+    if root.hud-active : Rectangle {
+        x: max(0px, parent.width - 4px);
+        y: 4px;
+        width: 1px;
+        height: 7px;
+        background: root.corner-accent;
+    }
+    if root.hud-active : Rectangle {
+        x: 3px;
+        y: max(0px, parent.height - 11px);
+        width: 1px;
+        height: 7px;
+        background: root.corner-accent;
+    }
+    if root.hud-active : Rectangle {
+        x: 3px;
+        y: max(0px, parent.height - 4px);
+        width: 8px;
+        height: 1px;
+        background: root.corner-accent;
+    }
+    if root.hud-active : Rectangle {
+        x: max(0px, parent.width - 4px);
+        y: max(0px, parent.height - 11px);
+        width: 1px;
+        height: 7px;
+        background: root.corner-accent;
+    }
+    if root.hud-active : Rectangle {
+        x: max(0px, parent.width - 11px);
+        y: max(0px, parent.height - 4px);
+        width: 8px;
+        height: 1px;
+        background: root.corner-accent;
+    }
+
     @children
+}
+
+// ============================================================================
+// Live RAM + Standby Cache Segmented Bar & 1-Click Purge Control
+// ============================================================================
+
+export component RamStandbyBar inherits Rectangle {
+    in property <float> in-use-ratio: 0.0;
+    in property <float> standby-ratio: 0.0;
+    in property <string> in-use-label: "—";
+    in property <string> standby-label: "—";
+    in property <string> free-label: "—";
+    in property <string> total-label: "—";
+    in property <bool> is-purging: false;
+    in property <bool> compact: false;
+    callback purge-ram();
+
+    property <float> clamped-use: clamp(root.in-use-ratio, 0.0, 1.0);
+    property <float> clamped-standby: clamp(root.standby-ratio, 0.0, 1.0 - self.clamped-use);
+
+    border-radius: root.compact ? 0px : (ThemeTokens.hud-mode ? 4px : 8px);
+    background: root.compact ? transparent : ThemeTokens.bg-elevated;
+    border-width: root.compact ? 0px : 1px;
+    border-color: ThemeTokens.border-subtle;
+
+    VerticalLayout {
+        padding-left: root.compact ? 0px : 12px;
+        padding-right: root.compact ? 0px : 12px;
+        padding-top: root.compact ? 0px : 10px;
+        padding-bottom: root.compact ? 0px : 10px;
+        spacing: root.compact ? 7px : 8px;
+
+        // Header Row: RAM title + Total readout + 1-click Standby Purge button
+        HorizontalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    IconMemory {
+                        size: root.compact ? 13px : 15px;
+                        color: ThemeTokens.accent-text;
+                    }
+                }
+
+                Text {
+                    text: root.compact ? "ОЗУ и Standby" : "Оперативная память и Standby-кэш";
+                    font-size: root.compact ? 11.5px : 12.5px;
+                    font-weight: 600;
+                    color: ThemeTokens.text-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: root.compact ? 18px : 20px;
+                        border-radius: (ThemeTokens.hud-mode || root.compact) ? 3px : 5px;
+                        background: root.compact ? ThemeTokens.bg-elevated : ThemeTokens.bg-surface;
+                        border-width: 1px;
+                        border-color: ThemeTokens.border-subtle;
+
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            Text {
+                                text: root.total-label;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: root.compact ? 10px : 10.5px;
+                                font-weight: 600;
+                                color: ThemeTokens.text-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: root.compact ? 24px : 28px;
+                    border-radius: (ThemeTokens.hud-mode || root.compact) ? 4px : 6px;
+                    opacity: root.is-purging ? 0.65 : 1.0;
+                    background: root.is-purging ? ThemeTokens.bg-surface : (purge-ta.pressed ? ThemeTokens.bg-active : (purge-ta.has-hover ? ThemeTokens.bg-hover : (root.compact ? ThemeTokens.accent-soft : ThemeTokens.bg-surface)));
+                    border-width: 1px;
+                    border-color: purge-fs.has-focus ? ThemeTokens.focus-ring : (root.is-purging ? ThemeTokens.border-subtle : (purge-ta.has-hover ? ThemeTokens.accent-solid : ThemeTokens.accent-border));
+
+                    purge-fs := FocusScope {
+                        enabled: !root.is-purging;
+                        key-pressed(event) => {
+                            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                root.purge-ram();
+                                return accept;
+                            }
+                            return reject;
+                        }
+
+                        purge-ta := TouchArea {
+                            enabled: !root.is-purging;
+                            mouse-cursor: !root.is-purging ? pointer : default;
+                            accessible-role: button;
+                            accessible-label: root.is-purging ? "Очистка кэша ОЗУ" : "Очистить Standby-кэш ОЗУ";
+                            clicked => {
+                                purge-fs.focus();
+                                root.purge-ram();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: root.compact ? 9px : 11px;
+                        padding-right: root.compact ? 9px : 11px;
+                        Text {
+                            text: root.is-purging ? "Очистка…" : (root.compact ? "Очистить" : "Очистить Standby");
+                            font-size: root.compact ? 11px : 11.5px;
+                            font-weight: 600;
+                            color: root.is-purging ? ThemeTokens.text-muted : ThemeTokens.accent-text;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Segmented Horizontal Bar (In-Use + Standby Cache + Free)
+        track := Rectangle {
+            height: root.compact ? 8px : 10px;
+            border-radius: (ThemeTokens.hud-mode || root.compact) ? 2px : 5px;
+            background: ThemeTokens.bg-app;
+            border-width: 1px;
+            border-color: ThemeTokens.border-subtle;
+            clip: true;
+
+            // Segment 1: In-Use RAM
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: root.clamped-use * track.width;
+                height: 100%;
+                background: ThemeTokens.accent-solid;
+            }
+
+            // Segment 2: Standby Cache (stacked immediately right of In-Use)
+            Rectangle {
+                x: root.clamped-use * track.width;
+                y: 0px;
+                width: root.clamped-standby * track.width;
+                height: 100%;
+                background: ThemeTokens.status-warn-text;
+            }
+
+            // Crisp 1px separator when both segments > 0
+            if root.clamped-use > 0.0 && root.clamped-standby > 0.0 : Rectangle {
+                x: max(0px, root.clamped-use * track.width - 1px);
+                y: 0px;
+                width: 1px;
+                height: 100%;
+                background: ThemeTokens.bg-app;
+            }
+        }
+
+        // Legend + Tabular Monospace Readouts
+        HorizontalLayout {
+            spacing: root.compact ? 6px : 18px;
+            alignment: root.compact ? space-between : start;
+
+            HorizontalLayout {
+                spacing: 5px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: (ThemeTokens.hud-mode || root.compact) ? 1px : 3px;
+                        background: ThemeTokens.accent-solid;
+                    }
+                }
+
+                Text {
+                    text: "Занято: " + root.in-use-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: root.compact ? 10px : 11px;
+                    font-weight: 500;
+                    color: ThemeTokens.text-primary;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 5px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: (ThemeTokens.hud-mode || root.compact) ? 1px : 3px;
+                        background: ThemeTokens.status-warn-text;
+                    }
+                }
+
+                Text {
+                    text: "Standby: " + root.standby-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: root.compact ? 10px : 11px;
+                    font-weight: 500;
+                    color: ThemeTokens.status-warn-text;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 5px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: (ThemeTokens.hud-mode || root.compact) ? 1px : 3px;
+                        background: ThemeTokens.bg-app;
+                        border-width: 1px;
+                        border-color: ThemeTokens.border-input;
+                    }
+                }
+
+                Text {
+                    text: "Свободно: " + root.free-label;
+                    font-family: ThemeTokens.font-mono;
+                    font-size: root.compact ? 10px : 11px;
+                    font-weight: 500;
+                    color: ThemeTokens.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
 }
 
 // ============================================================================
