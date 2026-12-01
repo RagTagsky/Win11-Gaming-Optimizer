@@ -15,7 +15,7 @@ use crate::backend::{
     TIMER_LOCKED,
 };
 use crate::dwm::{
-    apply_dwm_dark_mode, apply_dwm_window_chrome_with_border_status,
+    apply_dwm_dark_mode, apply_dwm_window_chrome_with_options,
     apply_window_icon_from_exe_resource,
 };
 use crate::themes::{
@@ -123,10 +123,14 @@ pub fn sync_window_dwm_theme(window: &MainWindow, is_dark: bool) {
     }
 }
 
-pub fn sync_window_dwm_chrome(window: &MainWindow, theme: &ThemeDefinition) {
+pub fn sync_window_dwm_chrome_with_options(
+    window: &MainWindow,
+    theme: &ThemeDefinition,
+    hud_mode: bool,
+) {
     if let Some(hwnd) = extract_window_hwnd(window) {
         let _ = apply_window_icon_from_exe_resource(hwnd);
-        let (_, dwm_border_active) = apply_dwm_window_chrome_with_border_status(
+        let (_, dwm_border_active) = apply_dwm_window_chrome_with_options(
             hwnd,
             theme_polarity_to_dwm_flag(theme),
             (
@@ -134,9 +138,34 @@ pub fn sync_window_dwm_chrome(window: &MainWindow, theme: &ThemeDefinition) {
                 theme.border_subtle.g,
                 theme.border_subtle.b,
             ),
+            hud_mode,
         );
         window.set_dwm_border_active(dwm_border_active);
     }
+}
+
+pub fn sync_window_dwm_chrome(window: &MainWindow, theme: &ThemeDefinition) {
+    sync_window_dwm_chrome_with_options(window, theme, window.get_hud_mode() || window.get_mini_hud());
+}
+
+pub const fn should_poll_live_ram(
+    window_visible: bool,
+    is_minimized: bool,
+    mini_hud: bool,
+    active_tab: i32,
+) -> bool {
+    window_visible && !is_minimized && (mini_hud || active_tab == 0)
+}
+
+pub fn apply_ram_breakdown_to_window(window: &MainWindow, bd: &backend::RamBreakdown) {
+    window.set_ram_in_use_ratio(bd.in_use_ratio);
+    window.set_ram_standby_ratio(bd.standby_ratio);
+    window.set_ram_in_use_label(SharedString::from(backend::format_gb_short_ru(bd.in_use_mb)));
+    window.set_ram_standby_label(SharedString::from(backend::format_gb_short_ru(
+        bd.standby_mb,
+    )));
+    window.set_ram_free_label(SharedString::from(backend::format_gb_short_ru(bd.free_mb)));
+    window.set_ram_total_label(SharedString::from(backend::format_gb_short_ru(bd.total_mb)));
 }
 
 #[cfg(target_os = "windows")]
@@ -255,6 +284,12 @@ pub fn apply_theme_to_window(window: &MainWindow, theme_id: ThemeId) {
     sync_window_dwm_chrome(window, t);
 }
 
+pub fn apply_ui_prefs_to_window(window: &MainWindow, prefs: &ThemePreferences) {
+    window.global::<ThemeTokens>().set_hud_mode(prefs.hud_mode);
+    window.set_hud_mode(prefs.hud_mode);
+    apply_theme_to_window(window, prefs.theme);
+}
+
 fn now_hms_string() -> String {
     backend::format_local_hms()
 }
@@ -262,6 +297,7 @@ fn now_hms_string() -> String {
 struct UiAppState {
     runtime_root: PathBuf,
     theme_prefs: ThemePreferences,
+    saved_full_size: Option<slint::PhysicalSize>,
     tuning: TuningConfig,
     latest_update_info: Option<backend::UpdateInfo>,
     processes_snap: Option<LiveProcessesSnapshot>,
@@ -269,7 +305,7 @@ struct UiAppState {
     loading_processes: bool,
     loading_services: bool,
     toggling_autostart: bool,
-    cleaning_ram_from_tray: bool,
+    cleaning_ram: bool,
     process_filter: String,
     process_search: String,
     process_show_os_core: bool,
@@ -679,7 +715,7 @@ pub fn run_native_app() {
         APP_VERSION
     )));
     apply_fonts_to_window(&window);
-    apply_theme_to_window(&window, theme_prefs.theme);
+    apply_ui_prefs_to_window(&window, &theme_prefs);
     apply_tuning_to_window(&window, &initial_tuning);
     let (init_disabled_services, init_disabled_processes) =
         backend::compute_initial_disabled_counts(&runtime_root);
@@ -689,10 +725,84 @@ pub fn run_native_app() {
     if let Ok(st) = backend::read_system_status_sync() {
         apply_status_to_window(&window, &st);
     }
+    if !start_in_tray {
+        if let Some(bd) = backend::query_ram_breakdown_sync() {
+            apply_ram_breakdown_to_window(&window, &bd);
+        }
+    }
+
+    let window_visible = Arc::new(AtomicBool::new(!start_in_tray));
+    let ram_poll_timer = Rc::new(slint::Timer::default());
+    let sync_ram_polling = {
+        let ram_poll_timer = ram_poll_timer.clone();
+        let window_visible = window_visible.clone();
+        move |w: &MainWindow| {
+            let vis = window_visible.load(Ordering::SeqCst);
+            let is_min = w.window().is_minimized();
+            if !should_poll_live_ram(vis, is_min, w.get_mini_hud(), w.get_active_tab()) {
+                if ram_poll_timer.running() {
+                    ram_poll_timer.stop();
+                }
+                return;
+            }
+            #[cfg(target_os = "windows")]
+            let hw_vis = extract_window_hwnd(w)
+                .map(backend::win_hw::is_window_visible_non_iconic)
+                .unwrap_or(true);
+            #[cfg(not(target_os = "windows"))]
+            let hw_vis = true;
+            if !hw_vis {
+                if ram_poll_timer.running() {
+                    ram_poll_timer.stop();
+                }
+                return;
+            }
+            if !ram_poll_timer.running() {
+                if let Some(bd) = backend::query_ram_breakdown_sync() {
+                    apply_ram_breakdown_to_window(w, &bd);
+                }
+                let weak_t = w.as_weak();
+                let timer_inner = ram_poll_timer.clone();
+                let vis_t = window_visible.clone();
+                ram_poll_timer.start(
+                    slint::TimerMode::Repeated,
+                    std::time::Duration::from_millis(1500),
+                    move || {
+                        let Some(w_tick) = weak_t.upgrade() else {
+                            timer_inner.stop();
+                            return;
+                        };
+                        let vis_now = vis_t.load(Ordering::SeqCst);
+                        let min_now = w_tick.window().is_minimized();
+                        #[cfg(target_os = "windows")]
+                        let hw_now = extract_window_hwnd(&w_tick)
+                            .map(backend::win_hw::is_window_visible_non_iconic)
+                            .unwrap_or(true);
+                        #[cfg(not(target_os = "windows"))]
+                        let hw_now = true;
+                        if !should_poll_live_ram(
+                            vis_now,
+                            min_now,
+                            w_tick.get_mini_hud(),
+                            w_tick.get_active_tab(),
+                        ) || !hw_now
+                        {
+                            timer_inner.stop();
+                            return;
+                        }
+                        if let Some(bd) = backend::query_ram_breakdown_sync() {
+                            apply_ram_breakdown_to_window(&w_tick, &bd);
+                        }
+                    },
+                );
+            }
+        }
+    };
 
     let state = Arc::new(Mutex::new(UiAppState {
         runtime_root: runtime_root.clone(),
         theme_prefs,
+        saved_full_size: None,
         tuning: initial_tuning,
         latest_update_info: None,
         processes_snap: None,
@@ -700,7 +810,7 @@ pub fn run_native_app() {
         loading_processes: false,
         loading_services: false,
         toggling_autostart: false,
-        cleaning_ram_from_tray: false,
+        cleaning_ram: false,
         process_filter: "all".to_string(),
         process_search: String::new(),
         process_show_os_core: false,
@@ -778,15 +888,25 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let sync_tray = sync_tray.clone();
+        let window_visible = window_visible.clone();
+        let sync_ram_polling = sync_ram_polling.clone();
+        let ram_poll_timer = ram_poll_timer.clone();
         window.window().on_close_requested(move || {
             if ALLOW_APP_EXIT.load(Ordering::SeqCst) {
+                window_visible.store(false, Ordering::SeqCst);
+                ram_poll_timer.stop();
                 slint::CloseRequestResponse::HideWindow
             } else if sync_tray() {
+                window_visible.store(false, Ordering::SeqCst);
+                ram_poll_timer.stop();
                 if let Some(w) = weak.upgrade() {
                     let _ = w.hide();
+                    sync_ram_polling(&w);
                 }
                 slint::CloseRequestResponse::KeepWindowShown
             } else {
+                window_visible.store(false, Ordering::SeqCst);
+                ram_poll_timer.stop();
                 ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
                 let _ = slint::quit_event_loop();
                 slint::CloseRequestResponse::HideWindow
@@ -805,9 +925,13 @@ pub fn run_native_app() {
     }
     {
         let weak = window.as_weak();
+        let sync_ram_polling = sync_ram_polling.clone();
+        let ram_poll_timer = ram_poll_timer.clone();
         window.on_minimize_window(move || {
             if let Some(w) = weak.upgrade() {
                 w.window().set_minimized(true);
+                ram_poll_timer.stop();
+                sync_ram_polling(&w);
             }
         });
     }
@@ -815,6 +939,9 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         window.on_toggle_maximize_window(move || {
             if let Some(w) = weak.upgrade() {
+                if w.get_mini_hud() {
+                    return;
+                }
                 let next = !w.window().is_maximized();
                 w.window().set_maximized(next);
                 w.set_is_maximized(next);
@@ -824,14 +951,135 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let sync_tray = sync_tray.clone();
+        let window_visible = window_visible.clone();
+        let sync_ram_polling = sync_ram_polling.clone();
+        let ram_poll_timer = ram_poll_timer.clone();
         window.on_close_to_tray(move || {
             if sync_tray() {
+                window_visible.store(false, Ordering::SeqCst);
+                ram_poll_timer.stop();
                 if let Some(w) = weak.upgrade() {
                     let _ = w.hide();
+                    sync_ram_polling(&w);
                 }
             } else {
+                window_visible.store(false, Ordering::SeqCst);
+                ram_poll_timer.stop();
                 ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
                 let _ = slint::quit_event_loop();
+            }
+        });
+    }
+
+    // Tactical HUD Style & Mini HUD Window Mode
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_toggle_hud_mode(move || {
+            if let Some(w) = weak.upgrade() {
+                let mut st = state.lock().unwrap();
+                let enabled = st.theme_prefs.toggle_hud_mode();
+                let save_res = st.theme_prefs.save_to_runtime(&st.runtime_root);
+                w.global::<ThemeTokens>().set_hud_mode(enabled);
+                w.set_hud_mode(enabled);
+                let theme = get_theme_by_id(st.theme_prefs.theme);
+                sync_window_dwm_chrome_with_options(&w, theme, enabled || w.get_mini_hud());
+                st.push_log(
+                    &w,
+                    "info",
+                    format!(
+                        "Тактический стиль HUD: {}.",
+                        if enabled { "Включён" } else { "Отключён" }
+                    ),
+                );
+                if let Err(e) = save_res {
+                    st.push_log(&w, "warn", e);
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let sync_ram_polling = sync_ram_polling.clone();
+        window.on_toggle_mini_hud(move || {
+            let Some(w) = weak.upgrade() else { return };
+            if !w.get_mini_hud() {
+                if w.window().is_maximized() {
+                    w.window().set_maximized(false);
+                    w.set_is_maximized(false);
+                }
+                let cur_size = w.window().size();
+                let theme = {
+                    let mut st = state.lock().unwrap();
+                    if cur_size.width >= 800 && cur_size.height >= 500 {
+                        st.saved_full_size = Some(cur_size);
+                    }
+                    get_theme_by_id(st.theme_prefs.theme)
+                };
+                w.set_mini_hud(true);
+                w.window().set_size(slint::LogicalSize::new(388.0, 248.0));
+                let weak_defer = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    if let Some(w_def) = weak_defer.upgrade() {
+                        if w_def.get_mini_hud() {
+                            w_def
+                                .window()
+                                .set_size(slint::LogicalSize::new(388.0, 248.0));
+                        }
+                    }
+                });
+                sync_window_dwm_chrome_with_options(&w, theme, true);
+                if let Some(bd) = backend::query_ram_breakdown_sync() {
+                    apply_ram_breakdown_to_window(&w, &bd);
+                }
+                sync_ram_polling(&w);
+                w.invoke_focus_root();
+            } else {
+                let (saved_size, theme, hud_enabled) = {
+                    let st = state.lock().unwrap();
+                    (
+                        st.saved_full_size,
+                        get_theme_by_id(st.theme_prefs.theme),
+                        st.theme_prefs.hud_mode,
+                    )
+                };
+                w.set_mini_hud(false);
+                let scale = w.window().scale_factor().max(1.0);
+                let min_phys_w = (860.0 * scale).round() as u32;
+                let min_phys_h = (600.0 * scale).round() as u32;
+                let restored_phys = saved_size.and_then(|s| {
+                    if s.width >= 800 && s.height >= 500 {
+                        Some(slint::PhysicalSize::new(
+                            s.width.max(min_phys_w),
+                            s.height.max(min_phys_h),
+                        ))
+                    } else {
+                        None
+                    }
+                });
+                if let Some(phys) = restored_phys {
+                    w.window().set_size(phys);
+                } else {
+                    w.window().set_size(slint::LogicalSize::new(960.0, 680.0));
+                }
+                let weak_defer = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    if let Some(w_def) = weak_defer.upgrade() {
+                        if !w_def.get_mini_hud() {
+                            if let Some(phys) = restored_phys {
+                                w_def.window().set_size(phys);
+                            } else {
+                                w_def
+                                    .window()
+                                    .set_size(slint::LogicalSize::new(960.0, 680.0));
+                            }
+                        }
+                    }
+                });
+                sync_window_dwm_chrome_with_options(&w, theme, hud_enabled);
+                sync_ram_polling(&w);
+                w.invoke_focus_root();
             }
         });
     }
@@ -845,7 +1093,7 @@ pub fn run_native_app() {
                 let mut st = state.lock().unwrap();
                 let next_id = st.theme_prefs.toggle_polarity();
                 let save_res = st.theme_prefs.save_to_runtime(&st.runtime_root);
-                apply_theme_to_window(&w, next_id);
+                apply_ui_prefs_to_window(&w, &st.theme_prefs);
                 let name = get_theme_by_id(next_id).name_ru;
                 st.push_log(&w, "info", format!("Переключена тема оформления: «{}».", name));
                 if let Err(e) = save_res {
@@ -863,7 +1111,7 @@ pub fn run_native_app() {
                     let mut st = state.lock().unwrap();
                     st.theme_prefs.select_theme(id);
                     let save_res = st.theme_prefs.save_to_runtime(&st.runtime_root);
-                    apply_theme_to_window(&w, id);
+                    apply_ui_prefs_to_window(&w, &st.theme_prefs);
                     let name = get_theme_by_id(id).name_ru;
                     st.push_log(&w, "info", format!("Выбрана тема оформления: «{}».", name));
                     if let Err(e) = save_res {
@@ -948,13 +1196,17 @@ pub fn run_native_app() {
         }
     };
 
-    // Lazy load processes & services when switching tabs (non-blocking)
+    // Lazy load processes & services when switching tabs (non-blocking) + sync RAM bar polling
     {
         let weak = window.as_weak();
         let state = state.clone();
         let spawn_processes_refresh = spawn_processes_refresh.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
+        let sync_ram_polling = sync_ram_polling.clone();
         window.on_tab_selected(move |tab_idx| {
+            if let Some(w) = weak.upgrade() {
+                sync_ram_polling(&w);
+            }
             let (need_procs, need_svcs) = {
                 let st = state.lock().unwrap();
                 (
@@ -1138,6 +1390,80 @@ pub fn run_native_app() {
         });
     }
 
+    // Shared Async Standby RAM Purge (Dashboard + Mini HUD + System Tray)
+    let trigger_clean_ram = {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let tray_controller = tray_controller.clone();
+        let tray_tip_tx = tray_tip_tx.clone();
+        let runtime_root = runtime_root.clone();
+        let window_visible = window_visible.clone();
+        move || {
+            {
+                let mut st = state.lock().unwrap();
+                if st.cleaning_ram {
+                    return;
+                }
+                st.cleaning_ram = true;
+            }
+            if let Some(w) = weak.upgrade() {
+                w.set_is_purging_ram(true);
+            }
+            if let Some(ref ctrl) = *tray_controller.borrow() {
+                let cur_mode = backend::read_current_mode_fast(&runtime_root);
+                ctrl.set_action_tooltip(&cur_mode, "Очистка кэша ОЗУ…");
+            }
+            let weak_bg = weak.clone();
+            let state_bg = state.clone();
+            let tip_tx_bg = tray_tip_tx.clone();
+            let runtime_root_bg = runtime_root.clone();
+            let vis_bg = window_visible.clone();
+            std::thread::spawn(move || {
+                let res = backend::clean_memory_native_sync();
+                let mode_now = backend::read_current_mode_fast(&runtime_root_bg);
+                match &res {
+                    Ok(ok_res) => {
+                        let _ = tip_tx_bg.send((mode_now, ok_res.message.clone()));
+                    }
+                    Err(err_msg) => {
+                        let _ = tip_tx_bg.send((mode_now, err_msg.clone()));
+                    }
+                }
+                let updated_bd = if vis_bg.load(Ordering::SeqCst) {
+                    backend::query_ram_breakdown_sync()
+                } else {
+                    None
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    let mut st = state_bg.lock().unwrap();
+                    st.cleaning_ram = false;
+                    if let Some(w) = weak_bg.upgrade() {
+                        w.set_is_purging_ram(false);
+                        if let Some(bd) = updated_bd.or_else(|| {
+                            if vis_bg.load(Ordering::SeqCst) {
+                                backend::query_ram_breakdown_sync()
+                            } else {
+                                None
+                            }
+                        }) {
+                            apply_ram_breakdown_to_window(&w, &bd);
+                        }
+                        match res {
+                            Ok(ok_res) => st.push_log(&w, "success", ok_res.message),
+                            Err(e) => st.push_log(&w, "error", e),
+                        }
+                    }
+                });
+            });
+        }
+    };
+    {
+        let trigger_clean_ram = trigger_clean_ram.clone();
+        window.on_clean_ram(move || {
+            trigger_clean_ram();
+        });
+    }
+
     // Check Updates, Install Update In-App & Open Releases Page
     {
         let weak = window.as_weak();
@@ -1197,8 +1523,10 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let sync_ram_polling = sync_ram_polling.clone();
         window.on_install_update(move || {
             let Some(w) = weak.upgrade() else { return };
+            sync_ram_polling(&w);
             if w.get_is_installing_update()
                 || w.get_is_checking_updates()
                 || w.get_is_busy()
@@ -1872,8 +2200,10 @@ pub fn run_native_app() {
         let sync_tray = sync_tray.clone();
         let tray_rx = tray_rx.clone();
         let tray_tip_rx = tray_tip_rx.clone();
-        let tray_tip_tx = tray_tip_tx.clone();
-        let runtime_root = runtime_root.clone();
+        let trigger_clean_ram = trigger_clean_ram.clone();
+        let window_visible = window_visible.clone();
+        let ram_poll_timer = ram_poll_timer.clone();
+        let sync_ram_polling = sync_ram_polling.clone();
         poll_timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(250),
@@ -1891,6 +2221,17 @@ pub fn run_native_app() {
                     if os_max != w.get_is_maximized() {
                         w.set_is_maximized(os_max);
                     }
+                    if window_visible.load(Ordering::SeqCst)
+                        && !ram_poll_timer.running()
+                        && should_poll_live_ram(
+                            true,
+                            w.window().is_minimized(),
+                            w.get_mini_hud(),
+                            w.get_active_tab(),
+                        )
+                    {
+                        sync_ram_polling(&w);
+                    }
                 }
                 let cmds: Vec<TrayCommand> = tray_rx
                     .lock()
@@ -1901,12 +2242,14 @@ pub fn run_native_app() {
                     match cmd {
                         TrayCommand::OpenWindow => {
                             if let Some(w) = weak.upgrade() {
+                                window_visible.store(true, Ordering::SeqCst);
                                 let _ = w.show();
                                 w.window().set_minimized(false);
                                 w.invoke_focus_root();
                                 let theme_id = w.global::<ThemeTokens>().get_active_theme_id();
                                 let theme = crate::themes::get_theme(theme_id.as_str());
                                 sync_window_dwm_chrome(&w, theme);
+                                sync_ram_polling(&w);
                             }
                         }
                         TrayCommand::ToggleMode => {
@@ -1919,49 +2262,7 @@ pub fn run_native_app() {
                             }
                         }
                         TrayCommand::CleanRam => {
-                            let should_run = {
-                                let mut st = state.lock().unwrap();
-                                if st.cleaning_ram_from_tray {
-                                    false
-                                } else {
-                                    st.cleaning_ram_from_tray = true;
-                                    true
-                                }
-                            };
-                            if should_run {
-                                let weak_bg = weak.clone();
-                                let state_bg = state.clone();
-                                let tip_tx_bg = tray_tip_tx.clone();
-                                let runtime_root_bg = runtime_root.clone();
-                                std::thread::spawn(move || {
-                                    let res = backend::clean_memory_native_sync();
-                                    let mode_now = backend::read_current_mode_fast(&runtime_root_bg);
-                                    match &res {
-                                        Ok(ok_res) => {
-                                            let _ = tip_tx_bg.send((mode_now, ok_res.message.clone()));
-                                        }
-                                        Err(err_msg) => {
-                                            let _ = tip_tx_bg.send((mode_now, err_msg.clone()));
-                                        }
-                                    }
-                                    let _ = slint::invoke_from_event_loop(move || {
-                                        let mut st = state_bg.lock().unwrap();
-                                        st.cleaning_ram_from_tray = false;
-                                        if let Some(w) = weak_bg.upgrade() {
-                                            match res {
-                                                Ok(ok_res) => {
-                                                    st.push_log(&w, "success", ok_res.message);
-                                                }
-                                                Err(e) => st.push_log(&w, "error", e),
-                                            }
-                                        }
-                                    });
-                                });
-                            }
-                            if let Some(ref ctrl) = *tray_controller.borrow() {
-                                let cur_mode = backend::read_current_mode_fast(&runtime_root);
-                                ctrl.set_action_tooltip(&cur_mode, "Очистка кэша ОЗУ…");
-                            }
+                            trigger_clean_ram();
                         }
                         TrayCommand::ToggleTimer => {
                             let timer_res = if TIMER_LOCKED.load(Ordering::SeqCst) {
@@ -2027,6 +2328,8 @@ pub fn run_native_app() {
                             }
                         }
                         TrayCommand::ExitApp => {
+                            window_visible.store(false, Ordering::SeqCst);
+                            ram_poll_timer.stop();
                             ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
                             let _ = slint::quit_event_loop();
                             return;
@@ -2131,8 +2434,21 @@ pub fn run_native_app() {
                             avail_mb,
                             elapsed_since_purge,
                         ) {
-                            if backend::clean_memory_native_sync().is_ok() {
-                                last_auto_ram_purge = Some(std::time::Instant::now());
+                            let acquired = {
+                                let mut st = state_watcher.lock().unwrap();
+                                if st.cleaning_ram {
+                                    false
+                                } else {
+                                    st.cleaning_ram = true;
+                                    true
+                                }
+                            };
+                            if acquired {
+                                let ok = backend::clean_memory_native_sync().is_ok();
+                                state_watcher.lock().unwrap().cleaning_ram = false;
+                                if ok {
+                                    last_auto_ram_purge = Some(std::time::Instant::now());
+                                }
                             }
                         }
                     }
@@ -2151,9 +2467,11 @@ pub fn run_native_app() {
     }
 
     if !start_in_tray {
+        window_visible.store(true, Ordering::SeqCst);
         let _ = window.show();
         window.invoke_focus_root();
         sync_window_dwm_chrome(&window, get_theme_by_id(theme_prefs.theme));
+        sync_ram_polling(&window);
     }
 
     let _ = slint::run_event_loop_until_quit();
@@ -2164,29 +2482,230 @@ mod tests {
     use super::*;
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
     use slint::platform::Platform;
+    use slint::Rgb8Pixel;
 
-    struct TestSoftwarePlatform {
-        window: Rc<MinimalSoftwareWindow>,
+    thread_local! {
+        static LAST_SW_WINDOW: RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { RefCell::new(None) };
     }
+
+    struct TestSoftwarePlatform;
 
     impl Platform for TestSoftwarePlatform {
         fn create_window_adapter(
             &self,
         ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
-            Ok(self.window.clone())
+            let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+            LAST_SW_WINDOW.with(|slot| {
+                *slot.borrow_mut() = Some(win.clone());
+            });
+            Ok(win)
         }
+    }
+
+    fn init_headless_window(width: u32, height: u32) -> (MainWindow, Rc<MinimalSoftwareWindow>) {
+        let _ = slint::platform::set_platform(Box::new(TestSoftwarePlatform));
+        let window = MainWindow::new().expect("MainWindow should instantiate");
+        let sw_window = LAST_SW_WINDOW
+            .with(|slot| slot.borrow().clone())
+            .expect("MinimalSoftwareWindow should be captured");
+        sw_window.set_size(slint::PhysicalSize::new(width, height));
+        (window, sw_window)
+    }
+
+    fn crc32_png(chunks: &[&[u8]]) -> u32 {
+        let mut crc: u32 = 0xFFFF_FFFF;
+        for slice in chunks {
+            for &b in *slice {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    if (crc & 1) != 0 {
+                        crc = (crc >> 1) ^ 0xEDB8_8320;
+                    } else {
+                        crc >>= 1;
+                    }
+                }
+            }
+        }
+        !crc
+    }
+
+    fn adler32_bytes(data: &[u8]) -> u32 {
+        let mut s1: u32 = 1;
+        let mut s2: u32 = 0;
+        for chunk in data.chunks(5552) {
+            for &b in chunk {
+                s1 += b as u32;
+                s2 += s1;
+            }
+            s1 %= 65521;
+            s2 %= 65521;
+        }
+        (s2 << 16) | s1
+    }
+
+    fn write_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(tag);
+        out.extend_from_slice(data);
+        let crc = crc32_png(&[tag.as_slice(), data]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+
+    fn encode_rgb8_png(width: u32, height: u32, pixels: &[Rgb8Pixel]) -> Vec<u8> {
+        assert_eq!(pixels.len(), (width as usize) * (height as usize));
+        let row_bytes = 1 + (width as usize) * 3;
+        let mut raw = Vec::with_capacity(row_bytes * (height as usize));
+        for y in 0..(height as usize) {
+            raw.push(0u8);
+            let row = &pixels[y * (width as usize)..(y + 1) * (width as usize)];
+            for px in row {
+                raw.push(px.r);
+                raw.push(px.g);
+                raw.push(px.b);
+            }
+        }
+
+        let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65535 + 2) * 5 + 6);
+        zlib.extend_from_slice(&[0x78, 0x01]);
+        let chunks: Vec<&[u8]> = if raw.is_empty() {
+            vec![&[]]
+        } else {
+            raw.chunks(65535).collect()
+        };
+        for (i, blk) in chunks.iter().enumerate() {
+            let is_last = i + 1 == chunks.len();
+            zlib.push(if is_last { 0x01 } else { 0x00 });
+            let len = blk.len() as u16;
+            zlib.extend_from_slice(&len.to_le_bytes());
+            zlib.extend_from_slice(&(!len).to_le_bytes());
+            zlib.extend_from_slice(blk);
+        }
+        zlib.extend_from_slice(&adler32_bytes(&raw).to_be_bytes());
+
+        let mut out = Vec::with_capacity(zlib.len() + 64);
+        out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        let mut ihdr = [0u8; 13];
+        ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+        ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+        ihdr[8] = 8;
+        ihdr[9] = 2;
+        write_png_chunk(&mut out, b"IHDR", &ihdr);
+        write_png_chunk(&mut out, b"IDAT", &zlib);
+        write_png_chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    fn render_software_frame(
+        window: &MainWindow,
+        sw_window: &Rc<MinimalSoftwareWindow>,
+        width: u32,
+        height: u32,
+    ) -> (Vec<Rgb8Pixel>, Vec<u8>) {
+        sw_window.set_size(slint::PhysicalSize::new(width, height));
+        let _ = window.show();
+        slint::platform::update_timers_and_animations();
+        window.window().request_redraw();
+        let mut pixels = vec![Rgb8Pixel { r: 0, g: 0, b: 0 }; (width as usize) * (height as usize)];
+        let drew = sw_window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, width as usize);
+        });
+        assert!(drew, "software renderer should draw requested frame");
+        let png = encode_rgb8_png(width, height, &pixels);
+        assert!(png.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
+        let first = pixels[0];
+        assert!(
+            pixels.iter().any(|p| p.r != first.r || p.g != first.g || p.b != first.b),
+            "rendered frame must contain visible UI contrast"
+        );
+        (pixels, png)
+    }
+
+    #[test]
+    fn test_should_poll_live_ram_strict_zero_background() {
+        for tab in 0..=4 {
+            assert!(!should_poll_live_ram(false, false, false, tab));
+            assert!(!should_poll_live_ram(false, false, true, tab));
+            assert!(!should_poll_live_ram(true, true, false, tab));
+            assert!(!should_poll_live_ram(true, true, true, tab));
+        }
+
+        assert!(should_poll_live_ram(true, false, false, 0));
+        for tab in 1..=4 {
+            assert!(!should_poll_live_ram(true, false, false, tab));
+            assert!(should_poll_live_ram(true, false, true, tab));
+        }
+        assert!(should_poll_live_ram(true, false, true, 0));
     }
 
     #[test]
     fn test_window_instantiates_and_binds_themes() {
-        let sw_window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-        sw_window.set_size(slint::PhysicalSize::new(960, 680));
-        let _ = slint::platform::set_platform(Box::new(TestSoftwarePlatform {
-            window: sw_window,
-        }));
-        let window = MainWindow::new().expect("MainWindow should instantiate");
+        let (window, _sw_window) = init_headless_window(960, 680);
         for t in all_themes() {
             apply_theme_to_window(&window, t.id);
+        }
+    }
+
+    #[test]
+    fn test_hud_mini_hud_and_ram_breakdown_across_all_themes() {
+        let (window, sw_window) = init_headless_window(960, 680);
+        apply_fonts_to_window(&window);
+        let bd = backend::RamBreakdown::from_mb(32768, 8397, 12698);
+        apply_ram_breakdown_to_window(&window, &bd);
+        assert_eq!(window.get_ram_total_label().as_str(), "32.0 ГБ");
+        assert_eq!(window.get_ram_in_use_label().as_str(), "11.4 ГБ");
+        assert_eq!(window.get_ram_standby_label().as_str(), "8.2 ГБ");
+        assert_eq!(window.get_ram_free_label().as_str(), "12.4 ГБ");
+        assert!(window.get_ram_in_use_ratio() > 0.30);
+        assert!(window.get_ram_standby_ratio() > 0.20);
+        assert!(window.get_ram_in_use_ratio() + window.get_ram_standby_ratio() <= 1.0);
+
+        for t in all_themes() {
+            let mut prefs = ThemePreferences::default();
+            prefs.select_theme(t.id);
+            prefs.set_hud_mode(true);
+            apply_ui_prefs_to_window(&window, &prefs);
+            assert!(window.get_hud_mode());
+            assert!(window.global::<ThemeTokens>().get_hud_mode());
+
+            window.set_mini_hud(true);
+            let _ = render_software_frame(&window, &sw_window, 388, 248);
+
+            window.set_mini_hud(false);
+            prefs.set_hud_mode(false);
+            apply_ui_prefs_to_window(&window, &prefs);
+            assert!(!window.get_hud_mode());
+            assert!(!window.global::<ThemeTokens>().get_hud_mode());
+        }
+
+        // Render full Dashboard in Tactical HUD mode (960x680) + Mini HUD (388x248)
+        let mut hud_prefs = ThemePreferences::default();
+        hud_prefs.select_theme(ThemeId::EmeraldOps);
+        hud_prefs.set_hud_mode(true);
+        apply_ui_prefs_to_window(&window, &hud_prefs);
+        window.set_app_version(SharedString::from(APP_VERSION));
+        window.set_latest_version(SharedString::from(APP_VERSION));
+        window.set_mode(SharedString::from("Gaming"));
+        window.set_active_since(SharedString::from("16:40:00"));
+        window.set_timer_locked(true);
+        window.set_timer_resolution(SharedString::from("0.500 мс (зафиксировано)"));
+        window.set_cpu_name(SharedString::from("AMD Ryzen 7 7800X3D"));
+        window.set_gpu_name(SharedString::from("NVIDIA GeForce RTX 4080 SUPER"));
+        window.set_ram_summary(SharedString::from("32.0 ГБ DDR5-6000"));
+        window.set_mini_hud(false);
+        window.set_active_tab(0);
+        let (_, dash_png) = render_software_frame(&window, &sw_window, 960, 680);
+
+        window.set_mini_hud(true);
+        let (_, mini_png) = render_software_frame(&window, &sw_window, 388, 248);
+
+        if let Some(out_dir) = std::env::var_os("UGM_RENDER_SCREENSHOT_DIR") {
+            let dir = PathBuf::from(out_dir);
+            let _ = std::fs::create_dir_all(&dir);
+            std::fs::write(dir.join("hud_dashboard_960x680.png"), &dash_png)
+                .expect("write hud_dashboard_960x680.png");
+            std::fs::write(dir.join("mini_hud_388x248.png"), &mini_png)
+                .expect("write mini_hud_388x248.png");
         }
     }
 }

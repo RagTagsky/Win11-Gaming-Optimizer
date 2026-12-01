@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release version tag (e.g. v4.1.3)"
+        description: "Release version tag (e.g. v4.2.0)"
         required: true
-        default: "v4.1.3"
+        default: "v4.2.0"
         type: string
 
 permissions:
@@ -64,5 +64,24 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           $tag = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) { $env:INPUT_TAG.Trim() } else { $env:GITHUB_REF_NAME.Trim() }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and -not [string]::IsNullOrWhiteSpace($env:GH_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:GITHUB_REPOSITORY)) {
+            $headers = @{
+              Authorization = "Bearer $($env:GH_TOKEN)"
+              Accept        = "application/vnd.github+json"
+              "User-Agent"  = "UltraGamingMode-ReleaseWorkflow"
+            }
+            try {
+              $rel = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/$tag" -Headers $headers -ErrorAction Stop
+              $requiredAssets = @("UltraGamingMode-Setup.exe", "UltraGamingMode.msi", "UltraGamingMode.exe", "SHA256SUMS.txt")
+              $uploadedNames = @($rel.assets | Where-Object { $_.state -eq "uploaded" -and $_.size -gt 0 } | ForEach-Object { $_.name })
+              $allPresent = ($rel.draft -eq $false) -and (@($requiredAssets | Where-Object { $_ -notin $uploadedNames }).Count -eq 0)
+              if ($allPresent) {
+                Write-Host "Release $tag already exists with all 4 verified assets; skipping duplicate rebuild." -ForegroundColor Green
+                exit 0
+              }
+            } catch {
+              Write-Host "No complete pre-published release found for $tag; proceeding with full release build."
+            }
+          }
           pwsh -NoProfile -ExecutionPolicy Bypass -File .\Build-Release.ps1 -Tag $tag -CreateGhRelease
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
