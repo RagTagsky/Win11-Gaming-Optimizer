@@ -243,6 +243,17 @@ pub fn clean_memory_native_sync() -> Result<ActionResult, String> {
     }
 }
 
+pub fn query_ram_breakdown_sync() -> Option<RamBreakdown> {
+    #[cfg(target_os = "windows")]
+    {
+        win_hw::query_ram_breakdown()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VerifyVerdict {
     Passed {

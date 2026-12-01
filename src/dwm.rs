@@ -3,6 +3,7 @@ pub const DWMWA_USE_IMMUTABLE_DARK_MODE_BEFORE_20H1: u32 = 19;
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 pub const DWMWA_BORDER_COLOR: u32 = 34;
 pub const DWMWCP_ROUND: i32 = 2;
+pub const DWMWCP_ROUNDSMALL: i32 = 3;
 
 pub const WM_SETICON: u32 = 0x0080;
 pub const ICON_SMALL: usize = 0;
@@ -137,16 +138,21 @@ pub fn apply_dwm_dark_mode(hwnd: isize, is_dark: bool) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn apply_dwm_window_chrome_with_border_status(
+pub fn apply_dwm_window_chrome_with_options(
     hwnd: isize,
     is_dark: bool,
     border_rgb: (u8, u8, u8),
+    hud_mode: bool,
 ) -> (Result<(), String>, bool) {
     let res = apply_dwm_dark_mode(hwnd, is_dark);
     let mut dwm_border_active = false;
     if hwnd != 0 {
         unsafe {
-            let corner_pref: i32 = DWMWCP_ROUND;
+            let corner_pref: i32 = if hud_mode {
+                DWMWCP_ROUNDSMALL
+            } else {
+                DWMWCP_ROUND
+            };
             let hr_corner = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -168,6 +174,15 @@ pub fn apply_dwm_window_chrome_with_border_status(
 }
 
 #[cfg(target_os = "windows")]
+pub fn apply_dwm_window_chrome_with_border_status(
+    hwnd: isize,
+    is_dark: bool,
+    border_rgb: (u8, u8, u8),
+) -> (Result<(), String>, bool) {
+    apply_dwm_window_chrome_with_options(hwnd, is_dark, border_rgb, false)
+}
+
+#[cfg(target_os = "windows")]
 pub fn apply_dwm_window_chrome(hwnd: isize, is_dark: bool, border_rgb: (u8, u8, u8)) -> Result<(), String> {
     apply_dwm_window_chrome_with_border_status(hwnd, is_dark, border_rgb).0
 }
@@ -178,15 +193,59 @@ pub fn apply_dwm_dark_mode(_hwnd: isize, _is_dark: bool) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn apply_dwm_window_chrome_with_border_status(
+pub fn apply_dwm_window_chrome_with_options(
     _hwnd: isize,
     _is_dark: bool,
     _border_rgb: (u8, u8, u8),
+    _hud_mode: bool,
 ) -> (Result<(), String>, bool) {
     (Ok(()), false)
 }
 
 #[cfg(not(target_os = "windows"))]
+pub fn apply_dwm_window_chrome_with_border_status(
+    hwnd: isize,
+    is_dark: bool,
+    border_rgb: (u8, u8, u8),
+) -> (Result<(), String>, bool) {
+    apply_dwm_window_chrome_with_options(hwnd, is_dark, border_rgb, false)
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn apply_dwm_window_chrome(_hwnd: isize, _is_dark: bool, _border_rgb: (u8, u8, u8)) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dwm_corner_constants_and_null_hwnd_safety() {
+        assert_eq!(DWMWCP_ROUND, 2);
+        assert_eq!(DWMWCP_ROUNDSMALL, 3);
+
+        let (res_std, border_std) =
+            apply_dwm_window_chrome_with_options(0, true, (36, 43, 56), false);
+        let (res_hud, border_hud) =
+            apply_dwm_window_chrome_with_options(0, true, (36, 43, 56), true);
+        let (res_legacy, border_legacy) =
+            apply_dwm_window_chrome_with_border_status(0, false, (220, 228, 238));
+
+        assert!(!border_std);
+        assert!(!border_hud);
+        assert!(!border_legacy);
+        #[cfg(target_os = "windows")]
+        {
+            assert!(res_std.is_err());
+            assert!(res_hud.is_err());
+            assert!(res_legacy.is_err());
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert!(res_std.is_ok());
+            assert!(res_hud.is_ok());
+            assert!(res_legacy.is_ok());
+        }
+    }
 }

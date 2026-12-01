@@ -182,6 +182,55 @@ pub struct HardwareInfo {
     pub timer_resolution: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct RamBreakdown {
+    pub total_mb: u64,
+    pub in_use_mb: u64,
+    pub standby_mb: u64,
+    pub free_mb: u64,
+    pub in_use_ratio: f32,
+    pub standby_ratio: f32,
+}
+
+impl RamBreakdown {
+    pub fn from_mb(total_mb: u64, standby_mb: u64, free_mb: u64) -> Self {
+        let clamped_free = free_mb.min(total_mb);
+        let max_standby = total_mb.saturating_sub(clamped_free);
+        let clamped_standby = standby_mb.min(max_standby);
+        let in_use_mb = total_mb.saturating_sub(clamped_free.saturating_add(clamped_standby));
+
+        let (in_use_ratio, standby_ratio) = if total_mb == 0 {
+            (0.0, 0.0)
+        } else {
+            let total_f = total_mb as f64;
+            let use_r = ((in_use_mb as f64 / total_f) as f32).clamp(0.0, 1.0);
+            let max_st_r = (1.0_f32 - use_r).max(0.0);
+            let mut st_r = ((clamped_standby as f64 / total_f) as f32).clamp(0.0, max_st_r);
+            while st_r > 0.0 && use_r + st_r > 1.0 {
+                st_r = f32::from_bits(st_r.to_bits() - 1);
+            }
+            (use_r, st_r)
+        };
+
+        Self {
+            total_mb,
+            in_use_mb,
+            standby_mb: clamped_standby,
+            free_mb: clamped_free,
+            in_use_ratio,
+            standby_ratio,
+        }
+    }
+}
+
+pub fn format_gb_short_ru(mb: u64) -> String {
+    if mb >= 1024 {
+        format!("{:.1} ГБ", (mb as f64) / 1024.0)
+    } else {
+        format!("{} МБ", mb)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct TuningConfig {
     #[serde(rename = "AutoLockTimerInGaming", default = "default_true")]

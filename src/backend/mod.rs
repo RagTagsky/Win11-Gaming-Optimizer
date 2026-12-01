@@ -129,4 +129,70 @@ mod tests {
             "- Изменение 1"
         );
     }
+
+    #[test]
+    fn test_ram_breakdown_clamping_ratios_and_ru_format() {
+        let zero = RamBreakdown::from_mb(0, 512, 256);
+        assert_eq!(zero.total_mb, 0);
+        assert_eq!(zero.in_use_mb, 0);
+        assert_eq!(zero.standby_mb, 0);
+        assert_eq!(zero.free_mb, 0);
+        assert_eq!(zero.in_use_ratio, 0.0);
+        assert_eq!(zero.standby_ratio, 0.0);
+
+        let normal = RamBreakdown::from_mb(16384, 4096, 2048);
+        assert_eq!(normal.total_mb, 16384);
+        assert_eq!(normal.in_use_mb, 10240);
+        assert_eq!(normal.standby_mb, 4096);
+        assert_eq!(normal.free_mb, 2048);
+        assert!((normal.in_use_ratio - 0.625).abs() < 1e-6);
+        assert!((normal.standby_ratio - 0.25).abs() < 1e-6);
+        assert!(normal.in_use_ratio + normal.standby_ratio <= 1.0);
+
+        let clamped_free = RamBreakdown::from_mb(8192, 4096, 12000);
+        assert_eq!(clamped_free.free_mb, 8192);
+        assert_eq!(clamped_free.standby_mb, 0);
+        assert_eq!(clamped_free.in_use_mb, 0);
+        assert_eq!(clamped_free.in_use_ratio, 0.0);
+        assert_eq!(clamped_free.standby_ratio, 0.0);
+
+        let clamped_sum = RamBreakdown::from_mb(8192, 6000, 4000);
+        assert_eq!(clamped_sum.free_mb, 4000);
+        assert_eq!(clamped_sum.standby_mb, 4192);
+        assert_eq!(clamped_sum.in_use_mb, 0);
+        assert!(clamped_sum.in_use_ratio + clamped_sum.standby_ratio <= 1.0);
+
+        let max_overflow = RamBreakdown::from_mb(16384, u64::MAX, u64::MAX);
+        assert_eq!(max_overflow.free_mb, 16384);
+        assert_eq!(max_overflow.standby_mb, 0);
+        assert_eq!(max_overflow.in_use_mb, 0);
+
+        for total in [1u64, 3, 7, 13, 997, 32767, 65535] {
+            for standby in [0u64, 1, total / 3, total / 2, total] {
+                let b = RamBreakdown::from_mb(total, standby, 0);
+                assert!((0.0..=1.0).contains(&b.in_use_ratio));
+                assert!((0.0..=1.0).contains(&b.standby_ratio));
+                assert!(b.in_use_ratio + b.standby_ratio <= 1.0);
+                assert_eq!(b.in_use_mb + b.standby_mb + b.free_mb, total);
+            }
+        }
+
+        assert_eq!(format_gb_short_ru(0), "0 МБ");
+        assert_eq!(format_gb_short_ru(512), "512 МБ");
+        assert_eq!(format_gb_short_ru(1023), "1023 МБ");
+        assert_eq!(format_gb_short_ru(1024), "1.0 ГБ");
+        assert_eq!(format_gb_short_ru(11674), "11.4 ГБ");
+        assert_eq!(format_gb_short_ru(32768), "32.0 ГБ");
+
+        #[cfg(target_os = "windows")]
+        {
+            let live = query_ram_breakdown_sync().expect("query live Windows RAM breakdown");
+            assert!(live.total_mb > 0);
+            assert_eq!(live.in_use_mb + live.standby_mb + live.free_mb, live.total_mb);
+            assert!((0.0..=1.0).contains(&live.in_use_ratio));
+            assert!((0.0..=1.0).contains(&live.standby_ratio));
+            assert!(live.in_use_ratio + live.standby_ratio <= 1.0);
+            assert!(!win_hw::is_window_visible_non_iconic(0));
+        }
+    }
 }

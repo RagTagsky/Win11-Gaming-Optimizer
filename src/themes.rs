@@ -481,7 +481,7 @@ static THEMES: [ThemeDefinition; 8] = [
         bg_elevated: RgbaColor::hex("#1b202c", 0x1b, 0x20, 0x2c),
         bg_hover: RgbaColor::hex("#232a38", 0x23, 0x2a, 0x38),
         bg_active: RgbaColor::hex("#2c3547", 0x2c, 0x35, 0x47),
-        bg_titlebar: RgbaColor::rgba("rgba(12,15,20,0.94)", 12, 15, 20, 0.94),
+        bg_titlebar: RgbaColor::hex("#0c0f14", 0x0c, 0x0f, 0x14),
         border_subtle: RgbaColor::hex("#242b38", 0x24, 0x2b, 0x38),
         border_strong: RgbaColor::hex("#374156", 0x37, 0x41, 0x56),
         border_input: RgbaColor::hex("#586884", 0x58, 0x68, 0x84),
@@ -551,7 +551,7 @@ static THEMES: [ThemeDefinition; 8] = [
         bg_elevated: RgbaColor::hex("#11151d", 0x11, 0x15, 0x1d),
         bg_hover: RgbaColor::hex("#191f2b", 0x19, 0x1f, 0x2b),
         bg_active: RgbaColor::hex("#222a3a", 0x22, 0x2a, 0x3a),
-        bg_titlebar: RgbaColor::rgba("rgba(0,0,0,0.96)", 0, 0, 0, 0.96),
+        bg_titlebar: RgbaColor::hex("#000000", 0x00, 0x00, 0x00),
         border_subtle: RgbaColor::hex("#1c222e", 0x1c, 0x22, 0x2e),
         border_strong: RgbaColor::hex("#2e3748", 0x2e, 0x37, 0x48),
         border_input: RgbaColor::hex("#51607a", 0x51, 0x60, 0x7a),
@@ -621,7 +621,7 @@ static THEMES: [ThemeDefinition; 8] = [
         bg_elevated: RgbaColor::hex("#17221f", 0x17, 0x22, 0x1f),
         bg_hover: RgbaColor::hex("#1f2e2a", 0x1f, 0x2e, 0x2a),
         bg_active: RgbaColor::hex("#283b36", 0x28, 0x3b, 0x36),
-        bg_titlebar: RgbaColor::rgba("rgba(9,14,13,0.94)", 9, 14, 13, 0.94),
+        bg_titlebar: RgbaColor::hex("#090e0d", 0x09, 0x0e, 0x0d),
         border_subtle: RgbaColor::hex("#202e2a", 0x20, 0x2e, 0x2a),
         border_strong: RgbaColor::hex("#324741", 0x32, 0x47, 0x41),
         border_input: RgbaColor::hex("#507268", 0x50, 0x72, 0x68),
@@ -705,7 +705,7 @@ static THEMES: [ThemeDefinition; 8] = [
         bg_elevated: RgbaColor::hex("#24272d", 0x24, 0x27, 0x2d),
         bg_hover: RgbaColor::hex("#2d3139", 0x2d, 0x31, 0x39),
         bg_active: RgbaColor::hex("#373c46", 0x37, 0x3c, 0x46),
-        bg_titlebar: RgbaColor::rgba("rgba(20,21,24,0.95)", 20, 21, 24, 0.95),
+        bg_titlebar: RgbaColor::hex("#141518", 0x14, 0x15, 0x18),
         border_subtle: RgbaColor::hex("#2c3037", 0x2c, 0x30, 0x37),
         border_strong: RgbaColor::hex("#40454f", 0x40, 0x45, 0x4f),
         border_input: RgbaColor::hex("#636b7a", 0x63, 0x6b, 0x7a),
@@ -789,7 +789,7 @@ static THEMES: [ThemeDefinition; 8] = [
         bg_elevated: RgbaColor::hex("#1f1c33", 0x1f, 0x1c, 0x33),
         bg_hover: RgbaColor::hex("#282442", 0x28, 0x24, 0x42),
         bg_active: RgbaColor::hex("#322d52", 0x32, 0x2d, 0x52),
-        bg_titlebar: RgbaColor::rgba("rgba(13,12,22,0.94)", 13, 12, 22, 0.94),
+        bg_titlebar: RgbaColor::hex("#0d0c16", 0x0d, 0x0c, 0x16),
         border_subtle: RgbaColor::hex("#292542", 0x29, 0x25, 0x42),
         border_strong: RgbaColor::hex("#3d3761", 0x3d, 0x37, 0x61),
         border_input: RgbaColor::hex("#68609c", 0x68, 0x60, 0x9c),
@@ -873,7 +873,7 @@ static THEMES: [ThemeDefinition; 8] = [
         bg_elevated: RgbaColor::hex("#edf2f7", 0xed, 0xf2, 0xf7),
         bg_hover: RgbaColor::hex("#e2e9f2", 0xe2, 0xe9, 0xf2),
         bg_active: RgbaColor::hex("#d4dfec", 0xd4, 0xdf, 0xec),
-        bg_titlebar: RgbaColor::rgba("rgba(243,246,250,0.94)", 243, 246, 250, 0.94),
+        bg_titlebar: RgbaColor::hex("#f3f6fa", 0xf3, 0xf6, 0xfa),
         border_subtle: RgbaColor::hex("#dce4ee", 0xdc, 0xe4, 0xee),
         border_strong: RgbaColor::hex("#becad9", 0xbe, 0xca, 0xd9),
         border_input: RgbaColor::hex("#7a8da6", 0x7a, 0x8d, 0xa6),
@@ -943,7 +943,7 @@ static THEMES: [ThemeDefinition; 8] = [
         bg_elevated: RgbaColor::hex("#ece6da", 0xec, 0xe6, 0xda),
         bg_hover: RgbaColor::hex("#e2dacb", 0xe2, 0xda, 0xcb),
         bg_active: RgbaColor::hex("#d5cbb8", 0xd5, 0xcb, 0xb8),
-        bg_titlebar: RgbaColor::rgba("rgba(243,239,230,0.95)", 243, 239, 230, 0.95),
+        bg_titlebar: RgbaColor::hex("#f3efe6", 0xf3, 0xef, 0xe6),
         border_subtle: RgbaColor::hex("#ddd5c6", 0xdd, 0xd5, 0xc6),
         border_strong: RgbaColor::hex("#c0b49e", 0xc0, 0xb4, 0x9e),
         border_input: RgbaColor::hex("#8e826d", 0x8e, 0x82, 0x6d),
@@ -1013,7 +1013,7 @@ static THEMES: [ThemeDefinition; 8] = [
         bg_elevated: RgbaColor::hex("#e1e8f2", 0xe1, 0xe8, 0xf2),
         bg_hover: RgbaColor::hex("#d4dfed", 0xd4, 0xdf, 0xed),
         bg_active: RgbaColor::hex("#c5d4e6", 0xc5, 0xd4, 0xe6),
-        bg_titlebar: RgbaColor::rgba("rgba(232,238,245,0.95)", 232, 238, 245, 0.95),
+        bg_titlebar: RgbaColor::hex("#e8eef5", 0xe8, 0xee, 0xf5),
         border_subtle: RgbaColor::hex("#cdd8e6", 0xcd, 0xd8, 0xe6),
         border_strong: RgbaColor::hex("#aebfd4", 0xae, 0xbf, 0xd4),
         border_input: RgbaColor::hex("#7487a1", 0x74, 0x87, 0xa1),
@@ -1107,6 +1107,7 @@ pub struct ThemePreferences {
     pub theme: ThemeId,
     pub last_dark_theme: ThemeId,
     pub last_light_theme: ThemeId,
+    pub hud_mode: bool,
 }
 
 impl Default for ThemePreferences {
@@ -1115,6 +1116,7 @@ impl Default for ThemePreferences {
             theme: ThemeId::Dark,
             last_dark_theme: ThemeId::Dark,
             last_light_theme: ThemeId::Light,
+            hud_mode: false,
         }
     }
 }
@@ -1127,6 +1129,8 @@ struct RawThemePreferences {
     last_dark: Option<String>,
     #[serde(rename = "ugm-last-light-theme", default)]
     last_light: Option<String>,
+    #[serde(rename = "hud_mode", default)]
+    hud_mode: bool,
 }
 
 fn is_target_dir_writable(dir: &Path) -> bool {
@@ -1179,6 +1183,7 @@ fn write_preferences_file(path: &Path, prefs: &ThemePreferences) -> Result<(), S
         theme: Some(prefs.theme.as_str().to_string()),
         last_dark: Some(prefs.last_dark_theme.as_str().to_string()),
         last_light: Some(prefs.last_light_theme.as_str().to_string()),
+        hud_mode: prefs.hud_mode,
     };
     let json = serde_json::to_string_pretty(&raw)
         .map_err(|e| format!("Ошибка сериализации настроек темы: {}", e))?;
@@ -1260,6 +1265,7 @@ impl ThemePreferences {
             theme,
             last_dark_theme,
             last_light_theme,
+            hud_mode: parsed.hud_mode,
         }
     }
 
@@ -1333,6 +1339,16 @@ impl ThemePreferences {
         }
         id
     }
+
+    pub fn set_hud_mode(&mut self, enabled: bool) -> bool {
+        self.hud_mode = enabled;
+        self.hud_mode
+    }
+
+    pub fn toggle_hud_mode(&mut self) -> bool {
+        self.hud_mode = !self.hud_mode;
+        self.hud_mode
+    }
 }
 
 #[cfg(test)]
@@ -1343,12 +1359,60 @@ mod tests {
     fn test_theme_polarity_toggle_and_roundtrip() {
         assert_eq!(all_themes().len(), 8);
         assert_eq!(get_theme("nonexistent").id, ThemeId::Dark);
+        for t in all_themes() {
+            assert_eq!(t.bg_app.alpha_u8(), 255);
+            assert_eq!(t.bg_surface.alpha_u8(), 255);
+            assert_eq!(t.bg_titlebar.alpha_u8(), 255);
+        }
 
         let mut prefs = ThemePreferences::from_json_str("\u{feff}{\"theme\":\"emerald-ops\"}");
         assert_eq!(prefs.theme, ThemeId::EmeraldOps);
+        assert!(!prefs.hud_mode);
         assert_eq!(prefs.toggle_polarity(), ThemeId::Light);
         prefs.select_theme(ThemeId::FrostSlate);
         assert_eq!(prefs.toggle_polarity(), ThemeId::EmeraldOps);
         assert_eq!(prefs.toggle_polarity(), ThemeId::FrostSlate);
+    }
+
+    #[test]
+    fn test_hud_mode_backward_compat_and_persistence_roundtrip() {
+        let legacy = ThemePreferences::from_json_str(
+            r#"{"theme":"oled-obsidian","ugm-last-dark-theme":"oled-obsidian","ugm-last-light-theme":"daylight-warm"}"#,
+        );
+        assert_eq!(legacy.theme, ThemeId::OledObsidian);
+        assert_eq!(legacy.last_dark_theme, ThemeId::OledObsidian);
+        assert_eq!(legacy.last_light_theme, ThemeId::DaylightWarm);
+        assert!(!legacy.hud_mode);
+
+        let mut prefs = legacy;
+        assert!(prefs.set_hud_mode(true));
+        assert!(prefs.hud_mode);
+        assert!(!prefs.toggle_hud_mode());
+        assert!(!prefs.hud_mode);
+        assert!(prefs.toggle_hud_mode());
+        assert!(prefs.hud_mode);
+
+        let tmp_dir =
+            std::env::temp_dir().join(format!("ugm_hud_prefs_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let settings_path = tmp_dir.join("Config").join("ui_settings.json");
+
+        prefs.save_to_paths(&settings_path, None).unwrap();
+        let raw_bytes = std::fs::read(&settings_path).unwrap();
+        assert!(!raw_bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+
+        let loaded = ThemePreferences::load_from_paths(&settings_path, None);
+        assert_eq!(loaded, prefs);
+        assert!(loaded.hud_mode);
+
+        let mut prefs_off = loaded;
+        assert!(!prefs_off.set_hud_mode(false));
+        prefs_off.save_to_paths(&settings_path, None).unwrap();
+        let loaded_off = ThemePreferences::load_from_paths(&settings_path, None);
+        assert!(!loaded_off.hud_mode);
+        assert_eq!(loaded_off.theme, ThemeId::OledObsidian);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

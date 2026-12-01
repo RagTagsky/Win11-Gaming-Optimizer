@@ -21,6 +21,38 @@ struct MEMORYSTATUSEX {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
+struct SystemMemoryListInformation {
+    zero_page_count: usize,
+    free_page_count: usize,
+    modified_page_count: usize,
+    modified_no_write_page_count: usize,
+    bad_page_count: usize,
+    page_count_by_priority: [usize; 8],
+    repurposed_pages_by_priority: [usize; 8],
+    modified_page_count_page_file: usize,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct PERFORMANCE_INFORMATION {
+    cb: u32,
+    commit_total: usize,
+    commit_limit: usize,
+    commit_peak: usize,
+    physical_total: usize,
+    physical_available: usize,
+    system_cache: usize,
+    kernel_total: usize,
+    kernel_paged: usize,
+    kernel_nonpaged: usize,
+    page_size: usize,
+    handle_count: u32,
+    process_count: u32,
+    thread_count: u32,
+}
+
+#[repr(C)]
 struct PROCESSENTRY32W {
     dw_size: u32,
     cnt_usage: u32,
@@ -236,6 +268,10 @@ extern "system" {
         ppsmemCounters: *mut PROCESS_MEMORY_COUNTERS,
         cb: u32,
     ) -> i32;
+    fn K32GetPerformanceInfo(
+        pPerformanceInformation: *mut PERFORMANCE_INFORMATION,
+        cb: u32,
+    ) -> i32;
     fn GetCurrentProcess() -> isize;
     fn GetModuleHandleA(lpModuleName: *const u8) -> *mut std::ffi::c_void;
     fn LoadLibraryA(lpLibFileName: *const u8) -> *mut std::ffi::c_void;
@@ -290,6 +326,8 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     fn GetSystemMetrics(nIndex: i32) -> i32;
+    fn IsWindowVisible(hWnd: isize) -> i32;
+    fn IsIconic(hWnd: isize) -> i32;
     fn MessageBoxW(
         hWnd: isize,
         lpText: *const u16,
@@ -464,6 +502,92 @@ pub fn query_available_ram_mb() -> Option<u64> {
             None
         }
     }
+}
+
+type NtQuerySystemInformationFn =
+    unsafe extern "system" fn(u32, *mut std::ffi::c_void, u32, *mut u32) -> i32;
+
+pub fn query_ram_breakdown() -> Option<super::RamBreakdown> {
+    static PROFILE_PRIVILEGE_INIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static NT_QUERY_SYS_INFO: std::sync::OnceLock<Option<NtQuerySystemInformationFn>> =
+        std::sync::OnceLock::new();
+
+    unsafe {
+        let mut mem: MEMORYSTATUSEX = std::mem::zeroed();
+        mem.dw_length = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut mem) == 0 || mem.ull_total_phys == 0 {
+            return None;
+        }
+
+        let total_mb = mem.ull_total_phys / (1024 * 1024);
+        let avail_mb = mem.ull_avail_phys / (1024 * 1024);
+        if total_mb == 0 {
+            return None;
+        }
+
+        let _ = *PROFILE_PRIVILEGE_INIT
+            .get_or_init(|| enable_privilege("SeProfileSingleProcessPrivilege"));
+
+        let nt_query_opt = *NT_QUERY_SYS_INFO.get_or_init(|| {
+            let ntdll = GetModuleHandleA(b"ntdll.dll\0".as_ptr());
+            if ntdll.is_null() {
+                return None;
+            }
+            let fn_ptr = GetProcAddress(ntdll, b"NtQuerySystemInformation\0".as_ptr());
+            if fn_ptr.is_null() {
+                None
+            } else {
+                Some(std::mem::transmute::<
+                    *mut std::ffi::c_void,
+                    NtQuerySystemInformationFn,
+                >(fn_ptr))
+            }
+        });
+
+        if let Some(nt_query) = nt_query_opt {
+            let mut info: SystemMemoryListInformation = std::mem::zeroed();
+            let mut ret_len: u32 = 0;
+            let status = nt_query(
+                80,
+                &mut info as *mut SystemMemoryListInformation as *mut std::ffi::c_void,
+                std::mem::size_of::<SystemMemoryListInformation>() as u32,
+                &mut ret_len,
+            );
+            if status >= 0 {
+                let free_pages =
+                    (info.zero_page_count as u64).saturating_add(info.free_page_count as u64);
+                let free_mb = free_pages.saturating_mul(4096) / (1024 * 1024);
+                let standby_pages: u64 =
+                    info.page_count_by_priority.iter().map(|&p| p as u64).sum();
+                let standby_mb = standby_pages.saturating_mul(4096) / (1024 * 1024);
+                return Some(super::RamBreakdown::from_mb(total_mb, standby_mb, free_mb));
+            }
+        }
+
+        let mut perf: PERFORMANCE_INFORMATION = std::mem::zeroed();
+        perf.cb = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+        if K32GetPerformanceInfo(&mut perf, perf.cb) != 0 {
+            let page_bytes = if perf.page_size > 0 {
+                perf.page_size as u64
+            } else {
+                4096
+            };
+            let system_cache_mb =
+                (perf.system_cache as u64).saturating_mul(page_bytes) / (1024 * 1024);
+            let standby_mb = system_cache_mb.min(avail_mb);
+            let free_mb = avail_mb.saturating_sub(standby_mb);
+            return Some(super::RamBreakdown::from_mb(total_mb, standby_mb, free_mb));
+        }
+
+        Some(super::RamBreakdown::from_mb(total_mb, 0, avail_mb))
+    }
+}
+
+pub fn is_window_visible_non_iconic(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
 }
 
 pub fn detect_display_summary() -> String {
