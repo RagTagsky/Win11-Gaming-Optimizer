@@ -3,17 +3,19 @@ name: Release
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release version tag (e.g. v4.2.0)"
+        description: "Release version tag (e.g. v4.3.0)"
         required: true
-        default: "v4.2.0"
+        default: "v4.3.0"
         type: string
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -58,6 +60,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and publish release
+        id: build_release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -77,6 +80,7 @@ jobs:
               $allPresent = ($rel.draft -eq $false) -and (@($requiredAssets | Where-Object { $_ -notin $uploadedNames }).Count -eq 0)
               if ($allPresent) {
                 Write-Host "Release $tag already exists with all 4 verified assets; skipping duplicate rebuild." -ForegroundColor Green
+                "built=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
                 exit 0
               }
             } catch {
@@ -85,3 +89,14 @@ jobs:
           }
           pwsh -NoProfile -ExecutionPolicy Bypass -File .\Build-Release.ps1 -Tag $tag -CreateGhRelease
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "built=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Attest build provenance
+        if: ${{ success() && steps.build_release.outputs.built == 'true' }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            .bin/UltraGamingMode.exe
+            .bin/UltraGamingMode-Setup.exe
+            .bin/UltraGamingMode.msi
+            .bin/SHA256SUMS.txt

@@ -1,9 +1,99 @@
 use super::*;
+use crate::themes::AppLanguage;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering;
+
+pub fn resolve_demo_read_only_root() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1) {
+            if is_dev_repo_root(ancestor) {
+                return Some(ancestor.to_path_buf());
+            }
+        }
+        if let Some(dir) = exe.parent() {
+            if dir.join("Config").join("services_blacklist.json").is_file() {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for ancestor in cwd.ancestors() {
+            if is_dev_repo_root(ancestor) {
+                return Some(ancestor.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = m as u64;
+    let d = d as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+pub fn parse_iso8601_unix_secs(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if s.len() < 19 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b' ') || bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let y: i64 = s[0..4].parse().ok()?;
+    let m: u32 = s[5..7].parse().ok()?;
+    let d: u32 = s[8..10].parse().ok()?;
+    let hh: i64 = s[11..13].parse().ok()?;
+    let mm: i64 = s[14..16].parse().ok()?;
+    let ss: i64 = s[17..19].parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
+        return None;
+    }
+    let mut rest = &s[19..];
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
+        rest = &after_dot[digits..];
+    }
+    let tz_offset_secs: i64 = if rest.is_empty() || rest.starts_with('Z') || rest.starts_with('z') {
+        0
+    } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 6 {
+        let sign: i64 = if rest.starts_with('+') { 1 } else { -1 };
+        let tzh: i64 = rest[1..3].parse().ok()?;
+        let tzm: i64 = rest[4..6].parse().ok()?;
+        sign * (tzh * 3600 + tzm * 60)
+    } else {
+        0
+    };
+    let days = days_from_civil(y, m, d);
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss - tz_offset_secs)
+}
+
+pub fn read_active_session_elapsed_secs(root: &Path) -> Option<u64> {
+    let cached = read_cached_active_state(root)?;
+    if cached.mode != "Gaming" && cached.mode != "Armed" && cached.mode != "RestoringPending" {
+        return None;
+    }
+    let ts_str = cached.active_since.as_deref()?;
+    let start_unix = parse_iso8601_unix_secs(ts_str)?;
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    if now_unix >= start_unix {
+        Some((now_unix - start_unix) as u64)
+    } else {
+        Some(0)
+    }
+}
 
 pub fn is_dev_repo_root(dir: &Path) -> bool {
     dir.join("UltraGamingMode.ps1").exists()
@@ -955,35 +1045,47 @@ pub fn lookup_process_description<'a>(
     map.get(&clean)
 }
 
-pub(crate) fn get_cached_hw_static() -> &'static CachedHardwareStatic {
-    HW_STATIC_CACHE.get_or_init(|| {
+pub(crate) fn get_cached_hw_static_lang(lang: AppLanguage) -> (&'static str, &'static str) {
+    let hw = HW_STATIC_CACHE.get_or_init(|| {
         #[cfg(target_os = "windows")]
-        let cpu = win_hw::detect_cpu_name().unwrap_or_else(|| "Неизвестный процессор".to_string());
+        let cpu = win_hw::detect_cpu_name().unwrap_or_default();
         #[cfg(not(target_os = "windows"))]
         let cpu = "Processor".to_string();
 
         #[cfg(target_os = "windows")]
-        let gpu = win_hw::detect_gpu_name().unwrap_or_else(|| "Видеоадаптер".to_string());
+        let gpu = win_hw::detect_gpu_name().unwrap_or_default();
         #[cfg(not(target_os = "windows"))]
         let gpu = "Graphics Adapter".to_string();
 
         CachedHardwareStatic { cpu, gpu }
-    })
+    });
+    let cpu = if hw.cpu.trim().is_empty() {
+        tr(lang, "Unknown Processor", "Неизвестный процессор")
+    } else {
+        hw.cpu.as_str()
+    };
+    let gpu = if hw.gpu.trim().is_empty() {
+        tr(lang, "Graphics Adapter", "Видеоадаптер")
+    } else {
+        hw.gpu.as_str()
+    };
+    (cpu, gpu)
 }
 
-pub fn read_system_status_sync() -> Result<SystemStatus, String> {
+pub fn read_system_status_sync_lang(lang: AppLanguage) -> Result<SystemStatus, String> {
     let root = get_workspace_root();
-    let hw_static = get_cached_hw_static();
+    let (hw_cpu, hw_gpu) = get_cached_hw_static_lang(lang);
 
     let mut mode = "Normal".to_string();
     let mut active_since: Option<String> = None;
-    let mut cpu = hw_static.cpu.clone();
-    let mut gpu = hw_static.gpu.clone();
+    let mut cpu = hw_cpu.to_string();
+    let mut gpu = hw_gpu.to_string();
 
     #[cfg(target_os = "windows")]
-    let mut ram = win_hw::detect_ram_gb().unwrap_or_else(|| "ОЗУ".to_string());
+    let mut ram = win_hw::detect_ram_gb_lang(lang)
+        .unwrap_or_else(|| tr(lang, "RAM", "ОЗУ").to_string());
     #[cfg(not(target_os = "windows"))]
-    let mut ram = "RAM".to_string();
+    let mut ram = tr(lang, "RAM", "ОЗУ").to_string();
 
     if let Some(cached) = read_cached_active_state(&root) {
         mode = cached.mode;
@@ -994,9 +1096,12 @@ pub fn read_system_status_sync() -> Result<SystemStatus, String> {
         if let Some(g) = cached.state_gpu {
             gpu = g;
         }
-        if ram == "ОЗУ" {
+        if ram == "ОЗУ" || ram == "RAM" {
             if let Some(r) = cached.state_ram_gb {
-                ram = format!("{:.0} ГБ ОЗУ", r);
+                ram = match lang {
+                    AppLanguage::En => format!("{:.0} GB RAM", r),
+                    AppLanguage::Ru => format!("{:.0} ГБ ОЗУ", r),
+                };
             }
         }
     }
@@ -1004,34 +1109,40 @@ pub fn read_system_status_sync() -> Result<SystemStatus, String> {
     let profile = "aaa".to_string();
 
     #[cfg(target_os = "windows")]
-    let display = win_hw::detect_display_summary();
+    let display = win_hw::detect_display_summary_lang(lang);
     #[cfg(not(target_os = "windows"))]
-    let display = "Primary Display".to_string();
+    let display = tr(lang, "Primary Display", "Основной дисплей").to_string();
 
     #[cfg(target_os = "windows")]
-    let dpc_latency = win_hw::detect_dpc_status();
+    let dpc_latency = win_hw::detect_dpc_status_lang(lang);
     #[cfg(not(target_os = "windows"))]
-    let dpc_latency = "Threaded DPC".to_string();
+    let dpc_latency = tr(lang, "Threaded DPC", "Потоковый DPC").to_string();
 
     #[cfg(target_os = "windows")]
-    let mpo_status = win_hw::detect_mpo_status();
+    let mpo_status = win_hw::detect_mpo_status_lang(lang);
     #[cfg(not(target_os = "windows"))]
-    let mpo_status = "Default".to_string();
+    let mpo_status = tr(lang, "Default", "Штатный").to_string();
 
     let is_locked = TIMER_LOCKED.load(Ordering::SeqCst);
     let timer_resolution = timer::query_timer_resolution()
         .map(|ms| {
             if is_locked {
-                format!("{:.3} мс (зафиксировано)", ms)
+                match lang {
+                    AppLanguage::En => format!("{:.3} ms (Locked)", ms),
+                    AppLanguage::Ru => format!("{:.3} мс (зафиксировано)", ms),
+                }
             } else {
-                format!("{:.3} мс", ms)
+                match lang {
+                    AppLanguage::En => format!("{:.3} ms", ms),
+                    AppLanguage::Ru => format!("{:.3} мс", ms),
+                }
             }
         })
         .or_else(|| {
             Some(if is_locked {
-                "0.500 мс (зафиксировано)".into()
+                tr(lang, "0.500 ms (Locked)", "0.500 мс (зафиксировано)").into()
             } else {
-                "1.000 мс (штатный)".into()
+                tr(lang, "1.000 ms (Default)", "1.000 мс (штатный)").into()
             })
         });
 
@@ -1049,6 +1160,10 @@ pub fn read_system_status_sync() -> Result<SystemStatus, String> {
         },
         active_since,
     })
+}
+
+pub fn read_system_status_sync() -> Result<SystemStatus, String> {
+    read_system_status_sync_lang(AppLanguage::Ru)
 }
 
 pub fn read_tuning_config_sync() -> Result<TuningConfig, String> {
@@ -1174,11 +1289,24 @@ pub fn read_services_lists_from_root(
                 if parsed.summary_ru.trim().is_empty() {
                     parsed.summary_ru = desc.summary_ru.clone();
                 }
+                if parsed.summary_en.trim().is_empty() {
+                    parsed.summary_en = if !desc.summary_en.trim().is_empty() {
+                        desc.summary_en.clone()
+                    } else {
+                        parsed.reason.clone()
+                    };
+                }
                 if parsed.can_disable_hint.trim().is_empty() {
                     parsed.can_disable_hint = desc.can_disable_ru.clone();
                 }
+                if parsed.can_disable_hint_en.trim().is_empty() {
+                    parsed.can_disable_hint_en = desc.can_disable_en.clone();
+                }
                 parsed.safety_level = normalize_safety_level(&desc.safety_level, is_core);
             } else {
+                if parsed.summary_en.trim().is_empty() {
+                    parsed.summary_en = parsed.reason.clone();
+                }
                 parsed.safety_level = normalize_safety_level(&parsed.safety_level, is_core);
             }
             bl_category_map.insert(
@@ -1242,7 +1370,9 @@ pub fn read_services_lists_from_root(
             };
             let is_core = is_immutable_core_service(s);
             let summary_ru = desc.map(|d| d.summary_ru.clone()).unwrap_or_default();
+            let summary_en = desc.map(|d| d.summary_en.clone()).unwrap_or_default();
             let can_disable_hint = desc.map(|d| d.can_disable_ru.clone()).unwrap_or_default();
+            let can_disable_hint_en = desc.map(|d| d.can_disable_en.clone()).unwrap_or_default();
             let safety_level = normalize_safety_level(
                 desc.map(|d| d.safety_level.as_str()).unwrap_or("protected"),
                 is_core,
@@ -1253,7 +1383,9 @@ pub fn read_services_lists_from_root(
                 status,
                 is_core_locked: is_core,
                 summary_ru,
+                summary_en,
                 can_disable_hint,
+                can_disable_hint_en,
                 safety_level,
             });
             whitelist.push(s.to_string());
@@ -1317,6 +1449,13 @@ pub fn read_services_lists_from_root(
             } else {
                 format!("Служба Windows или стороннего ПО («{}»).", disp)
             };
+            let summary_en = if let Some(d) = desc.filter(|d| !d.summary_en.trim().is_empty()) {
+                d.summary_en.clone()
+            } else if let Some(scm_d) = scm_desc_fallback.get(&orig_name.to_lowercase()) {
+                scm_d.clone()
+            } else {
+                format!("Windows or third-party service (\"{}\").", disp)
+            };
             let can_disable_hint = if let Some(d) =
                 desc.filter(|d| !d.can_disable_ru.trim().is_empty())
             {
@@ -1325,6 +1464,15 @@ pub fn read_services_lists_from_root(
                 "Критическая служба ядра Windows — отключать нельзя.".to_string()
             } else {
                 "Редкая или сторонняя служба. Отключайте в Gaming Mode, только если уверены, что она не нужна во время игры.".to_string()
+            };
+            let can_disable_hint_en = if let Some(d) =
+                desc.filter(|d| !d.can_disable_en.trim().is_empty())
+            {
+                d.can_disable_en.clone()
+            } else if is_core {
+                "Critical Windows core service — cannot be disabled.".to_string()
+            } else {
+                "Rare or third-party service. Disable in Gaming Mode only if unused while gaming.".to_string()
             };
             let safety_level = normalize_safety_level(
                 desc.map(|d| d.safety_level.as_str()).unwrap_or("optional"),
@@ -1345,7 +1493,9 @@ pub fn read_services_lists_from_root(
                 is_core_locked: is_core,
                 disable_in_gaming,
                 summary_ru,
+                summary_en,
                 can_disable_hint,
+                can_disable_hint_en,
                 safety_level,
             });
         }
@@ -1382,8 +1532,10 @@ pub fn read_services_lists_from_root(
                 .all(|s| in_whitelist(s) && !in_blacklist(s));
             ServiceFeaturePack {
                 id: p.id.to_string(),
-                title: p.title.to_string(),
-                description: p.description.to_string(),
+                title: p.title_ru.to_string(),
+                title_en: p.title_en.to_string(),
+                description: p.description_ru.to_string(),
+                description_en: p.description_en.to_string(),
                 keep_enabled_in_game: keep_enabled,
                 services: p.services.iter().map(|s| (*s).to_string()).collect(),
             }
@@ -1480,7 +1632,7 @@ pub fn apply_service_feature_pack_in_root(
                 let reason = lookup_service_description(&desc_map, svc)
                     .map(|d| d.summary_ru.clone())
                     .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| pack.description.to_string());
+                    .unwrap_or_else(|| pack.description_ru.to_string());
                 let cat = infer_service_category(svc, &reason);
                 let mut map = serde_json::Map::new();
                 map.insert("Name".into(), serde_json::Value::String(svc.to_string()));

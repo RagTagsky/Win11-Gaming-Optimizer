@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+
+PackageIdentifier: RagTagsky.UltraGamingMode
+PackageVersion: 4.3.0
+PackageLocale: ru-RU
+Publisher: RagTagsky
+PublisherUrl: https://github.com/RagTagsky
+PublisherSupportUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/issues
+Author: RagTagsky
+PackageName: Ultra Gaming Mode
+PackageUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer
+License: MIT
+LicenseUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/blob/main/LICENSE
+ShortDescription: Нативный оптимизатор фреймтайма, DPC-задержек и планировщика ядра Windows 11/10 на Rust + Slint.
+Description: >-
+  Ultra Gaming Mode — нативное приложение на Rust и Slint без WebView2 и стекла DWM для стабилизации фреймтайма и снижения задержек ввода.
+  Фиксация системного таймера 0.500 мс, очистка Standby RAM через NtSetSystemInformation, настройка планировщика ядра и сетевого стека
+  с полной обратимостью через JSON-снимки (Backups\active_state.json), сторож HKLM\RunOnce и SYSTEM-задачу, а также встроенной защитой
+  Zapret / WinDivert и античитов (FACEIT, Riot Vanguard, EAC, BattlEye).
+ReleaseNotesUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/tag/v4.3.0
+ManifestType: locale
+ManifestVersion: 1.6.0

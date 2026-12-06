@@ -13,7 +13,7 @@ export component MiniHudView inherits Rectangle {
     in property <string> active-since: "";
     in property <bool> is-busy: false;
     in property <bool> timer-locked: false;
-    in property <string> timer-resolution: "1.000 мс (штатный)";
+    in property <string> timer-resolution: ThemeTokens.is-en ? "1.000 ms (default)" : "1.000 мс (штатный)";
 
     in property <float> ram-in-use-ratio: 0.0;
     in property <float> ram-standby-ratio: 0.0;
@@ -169,7 +169,7 @@ export component MiniHudView inherits Rectangle {
                                 exp-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     accessible-role: button;
-                                    accessible-label: "Развернуть полное окно (F10 / Esc)";
+                                    accessible-label: ThemeTokens.is-en ? "Expand full window (F10 / Esc)" : "Развернуть полное окно (F10 / Esc)";
                                     clicked => {
                                         exp-fs.focus();
                                         root.toggle-mini-hud();
@@ -192,7 +192,7 @@ export component MiniHudView inherits Rectangle {
                                 }
 
                                 Text {
-                                    text: "Развернуть";
+                                    text: ThemeTokens.is-en ? "Expand" : "Развернуть";
                                     font-size: 11px;
                                     font-weight: 600;
                                     color: ThemeTokens.text-primary;
@@ -224,7 +224,7 @@ export component MiniHudView inherits Rectangle {
                         min-ta := TouchArea {
                             mouse-cursor: pointer;
                             accessible-role: button;
-                            accessible-label: "Свернуть окно";
+                            accessible-label: ThemeTokens.is-en ? "Minimize window" : "Свернуть окно";
                             clicked => {
                                 root.minimize-window();
                             }
@@ -246,7 +246,7 @@ export component MiniHudView inherits Rectangle {
                         close-ta := TouchArea {
                             mouse-cursor: pointer;
                             accessible-role: button;
-                            accessible-label: "Свернуть окно в системный трей";
+                            accessible-label: ThemeTokens.is-en ? "Minimize to system tray" : "Свернуть окно в системный трей";
                             clicked => {
                                 root.close-to-tray();
                             }
@@ -288,7 +288,7 @@ export component MiniHudView inherits Rectangle {
 
                         Text {
                             horizontal-stretch: 1;
-                            text: root.mode == "Gaming" ? "Игровой конвейер AAA активен" : (root.mode == "Armed" ? "Ждёт перезагрузки ПК" : (root.mode == "RestoringPending" ? "Требуется завершить возврат" : "Штатный режим Windows"));
+                            text: root.mode == "Gaming" ? (ThemeTokens.is-en ? "AAA Gaming pipeline active" : "Игровой конвейер AAA активен") : (root.mode == "Armed" ? (ThemeTokens.is-en ? "PC reboot pending" : "Ждёт перезагрузки ПК") : (root.mode == "RestoringPending" ? (ThemeTokens.is-en ? "Finish restore pending" : "Требуется завершить возврат") : (ThemeTokens.is-en ? "Normal Windows mode" : "Штатный режим Windows")));
                             font-size: 11.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
@@ -297,7 +297,7 @@ export component MiniHudView inherits Rectangle {
                         }
 
                         Text {
-                            text: root.active-since != "" ? ("с " + root.active-since) : (root.timer-locked ? "Таймер: 0.500 мс" : "Таймер: штатный");
+                            text: root.active-since != "" ? ((ThemeTokens.is-en ? "since " : "с ") + root.active-since) : (root.timer-locked ? (ThemeTokens.is-en ? "Timer: 0.500 ms" : "Таймер: 0.500 мс") : (ThemeTokens.is-en ? "Timer: default" : "Таймер: штатный"));
                             font-family: ThemeTokens.font-mono;
                             font-size: 10px;
                             font-weight: 500;
@@ -336,7 +336,7 @@ export component MiniHudView inherits Rectangle {
                                     enabled: !root.is-busy;
                                     mouse-cursor: !root.is-busy ? pointer : default;
                                     accessible-role: button;
-                                    accessible-label: (root.mode == "Gaming" || root.mode == "Armed") ? "Вернуть штатный режим" : (root.mode == "RestoringPending" ? "Завершить возврат" : "Включить игровой режим");
+                                    accessible-label: (root.mode == "Gaming" || root.mode == "Armed") ? (ThemeTokens.is-en ? "Restore Normal Mode" : "Вернуть штатный режим") : (root.mode == "RestoringPending" ? (ThemeTokens.is-en ? "Finish Restore" : "Завершить возврат") : (ThemeTokens.is-en ? "Enable Gaming Mode" : "Включить игровой режим"));
                                     clicked => {
                                         mode-fs.focus();
                                         if (root.mode == "RestoringPending") {
@@ -353,12 +353,13 @@ export component MiniHudView inherits Rectangle {
                                 padding-right: 10px;
                                 alignment: center;
                                 Text {
-                                    text: root.is-busy ? "Выполняется…" : ((root.mode == "Gaming" || root.mode == "Armed") ? "Вернуть штатный режим" : (root.mode == "RestoringPending" ? "Завершить возврат" : "Включить игровой режим"));
+                                    text: root.is-busy ? (ThemeTokens.is-en ? "Working…" : "Выполняется…") : ((root.mode == "Gaming" || root.mode == "Armed") ? (ThemeTokens.is-en ? "Restore Normal Mode" : "Вернуть штатный режим") : (root.mode == "RestoringPending" ? (ThemeTokens.is-en ? "Finish Restore" : "Завершить возврат") : (ThemeTokens.is-en ? "Enable Gaming Mode" : "Включить игровой режим")));
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: root.is-busy ? ThemeTokens.text-muted : ThemeTokens.text-on-solid;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
+                                    overflow: elide;
                                 }
                             }
                         }
@@ -387,7 +388,7 @@ export component MiniHudView inherits Rectangle {
                                 tmr-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     accessible-role: button;
-                                    accessible-label: root.timer-locked ? "Снять фиксацию таймера 0.500 мс" : "Зафиксировать таймер 0.500 мс";
+                                    accessible-label: root.timer-locked ? (ThemeTokens.is-en ? "Unlock 0.500 ms timer" : "Снять фиксацию таймера 0.500 мс") : (ThemeTokens.is-en ? "Lock 0.500 ms timer" : "Зафиксировать таймер 0.500 мс");
                                     clicked => {
                                         tmr-fs.focus();
                                         if (root.timer-locked) {
@@ -416,7 +417,7 @@ export component MiniHudView inherits Rectangle {
                                 }
 
                                 Text {
-                                    text: "0.500 мс";
+                                    text: ThemeTokens.is-en ? "0.500 ms" : "0.500 мс";
                                     font-family: ThemeTokens.font-mono;
                                     font-size: 11.5px;
                                     font-weight: 700;

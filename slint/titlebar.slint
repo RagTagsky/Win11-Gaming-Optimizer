@@ -1,18 +1,22 @@
 import { ThemeTokens } from "theme.slint";
-import { IconBolt, IconSun, IconMoon, IconHudCompact, IconMinimize, IconMaximize, IconClose } from "components.slint";
+import { IconBolt, IconSun, IconMoon, IconHudCompact, IconStar, IconMinimize, IconMaximize, IconClose } from "components.slint";
 
 export component TitleBar inherits Rectangle {
-    in property <string> app-version: "v4.2.0";
-    in property <string> latest-version: "4.2.0";
+    in property <string> app-version: "v4.3.0";
+    in property <string> latest-version: "4.3.0";
     in property <bool> has-update: false;
     in property <bool> is-installing-update: false;
     in property <bool> is-busy: false;
     in property <bool> is-maximized: false;
     in property <bool> mini-hud: false;
+    in property <bool> demo-mode: false;
+    in property <bool> is-en: ThemeTokens.is-en;
     callback drag-window();
     callback install-update();
     callback toggle-mini-hud();
     callback toggle-theme-polarity();
+    callback toggle-language();
+    callback open-github-repo();
     callback minimize-window();
     callback toggle-maximize-window();
     callback close-to-tray();
@@ -47,13 +51,13 @@ export component TitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 14px;
+        padding-left: 12px;
         padding-right: 0px;
-        spacing: 10px;
+        spacing: 8px;
 
-        // Left: Brand emblem + title + subtle monospace version
+        // Left: Brand emblem + title + subtle monospace version + DEMO + update pill
         HorizontalLayout {
-            spacing: 9px;
+            spacing: 7px;
             alignment: start;
 
             VerticalLayout {
@@ -91,14 +95,38 @@ export component TitleBar inherits Rectangle {
                     border-color: ThemeTokens.border-subtle;
 
                     HorizontalLayout {
-                        padding-left: 7px;
-                        padding-right: 7px;
+                        padding-left: 6px;
+                        padding-right: 6px;
                         Text {
                             text: root.app-version;
                             font-family: ThemeTokens.font-mono;
                             font-size: 10.5px;
                             font-weight: 500;
                             color: ThemeTokens.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            if root.demo-mode : VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 20px;
+                    border-radius: 5px;
+                    background: ThemeTokens.status-warn-soft;
+                    border-width: 1px;
+                    border-color: ThemeTokens.status-warn-border;
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: "DEMO";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: ThemeTokens.status-warn-text;
                             vertical-alignment: center;
                         }
                     }
@@ -128,7 +156,7 @@ export component TitleBar inherits Rectangle {
                             enabled: !root.is-installing-update && !root.is-busy;
                             mouse-cursor: (!root.is-installing-update && !root.is-busy) ? pointer : default;
                             accessible-role: button;
-                            accessible-label: root.is-installing-update ? "Установка обновления" : ("Установить обновление v" + root.latest-version);
+                            accessible-label: root.is-installing-update ? (root.is-en ? "Installing update" : "Установка обновления") : ((root.is-en ? "Install update v" : "Установить обновление v") + root.latest-version);
                             clicked => {
                                 hdr-upd-fs.focus();
                                 root.install-update();
@@ -137,10 +165,10 @@ export component TitleBar inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
+                        padding-left: 7px;
+                        padding-right: 7px;
                         Text {
-                            text: root.is-installing-update ? "Установка обновления…" : ("Обновить до v" + root.latest-version);
+                            text: root.is-installing-update ? (root.is-en ? "Updating…" : "Обновление…") : ((root.is-en ? "Update v" : "Обновить v") + root.latest-version);
                             font-size: 11px;
                             font-weight: 600;
                             color: (root.is-installing-update || root.is-busy) ? ThemeTokens.accent-text : ThemeTokens.text-on-solid;
@@ -155,10 +183,135 @@ export component TitleBar inherits Rectangle {
             horizontal-stretch: 1;
         }
 
-        // Right: Compact Mini HUD Toggle + Smart Theme Polarity Toggle + Native-style Caption Controls
+        // Right: GitHub Star + RU/EN + Mini HUD + Theme Polarity + Native-style Caption Controls
         HorizontalLayout {
             spacing: 0px;
             alignment: end;
+
+            // Compact Star on GitHub Pill
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 28px;
+                    border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                    background: gh-ta.pressed ? ThemeTokens.bg-active : (gh-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
+                    border-width: 1px;
+                    border-color: gh-fs.has-focus ? ThemeTokens.focus-ring : (gh-ta.has-hover ? ThemeTokens.status-warn-border : ThemeTokens.border-subtle);
+
+                    gh-fs := FocusScope {
+                        key-pressed(event) => {
+                            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                root.open-github-repo();
+                                return accept;
+                            }
+                            return reject;
+                        }
+
+                        gh-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: root.is-en ? "Open project repository on GitHub" : "Открыть репозиторий проекта на GitHub";
+                            clicked => {
+                                gh-fs.focus();
+                                root.open-github-repo();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 5px;
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconStar {
+                                size: 12px;
+                                filled: true;
+                                color: ThemeTokens.status-warn-text;
+                            }
+                        }
+
+                        Text {
+                            text: "GitHub";
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Rectangle { width: 5px; }
+
+            // Compact RU / EN Language Toggle Pill
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 28px;
+                    border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                    background: lang-ta.pressed ? ThemeTokens.bg-active : (lang-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
+                    border-width: 1px;
+                    border-color: lang-fs.has-focus ? ThemeTokens.focus-ring : (lang-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
+
+                    lang-fs := FocusScope {
+                        key-pressed(event) => {
+                            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                root.toggle-language();
+                                return accept;
+                            }
+                            return reject;
+                        }
+
+                        lang-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: root.is-en ? "Switch language to Russian" : "Переключить язык интерфейса на английский";
+                            clicked => {
+                                lang-fs.focus();
+                                root.toggle-language();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 3px;
+                        alignment: center;
+
+                        Text {
+                            text: "RU";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: 10.5px;
+                            font-weight: !root.is-en ? 700 : 500;
+                            color: !root.is-en ? ThemeTokens.accent-text : ThemeTokens.text-muted;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: "/";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: 10px;
+                            color: ThemeTokens.border-strong;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: "EN";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: 10.5px;
+                            font-weight: root.is-en ? 700 : 500;
+                            color: root.is-en ? ThemeTokens.accent-text : ThemeTokens.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Rectangle { width: 5px; }
 
             VerticalLayout {
                 alignment: center;
@@ -181,7 +334,7 @@ export component TitleBar inherits Rectangle {
                         hud-ta := TouchArea {
                             mouse-cursor: pointer;
                             accessible-role: button;
-                            accessible-label: "Открыть компактный режим Mini HUD (F10)";
+                            accessible-label: root.is-en ? "Open compact Mini HUD (F10)" : "Открыть компактный режим Mini HUD (F10)";
                             clicked => {
                                 hud-fs.focus();
                                 root.toggle-mini-hud();
@@ -190,15 +343,15 @@ export component TitleBar inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        padding-left: 9px;
-                        padding-right: 9px;
+                        padding-left: 8px;
+                        padding-right: 8px;
                         spacing: 5px;
                         alignment: center;
 
                         VerticalLayout {
                             alignment: center;
                             IconHudCompact {
-                                size: 13.5px;
+                                size: 13px;
                                 color: ThemeTokens.accent-text;
                             }
                         }
@@ -215,7 +368,7 @@ export component TitleBar inherits Rectangle {
                 }
             }
 
-            Rectangle { width: 6px; }
+            Rectangle { width: 5px; }
 
             VerticalLayout {
                 alignment: center;
@@ -238,7 +391,7 @@ export component TitleBar inherits Rectangle {
                         theme-ta := TouchArea {
                             mouse-cursor: pointer;
                             accessible-role: button;
-                            accessible-label: ThemeTokens.is-dark ? "Переключить на светлую тему" : "Переключить на тёмную тему";
+                            accessible-label: ThemeTokens.is-dark ? (root.is-en ? "Switch to light theme" : "Переключить на светлую тему") : (root.is-en ? "Switch to dark theme" : "Переключить на тёмную тему");
                             clicked => {
                                 theme-fs.focus();
                                 root.toggle-theme-polarity();
@@ -247,26 +400,26 @@ export component TitleBar inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        padding-left: 9px;
-                        padding-right: 10px;
-                        spacing: 6px;
+                        padding-left: 8px;
+                        padding-right: 9px;
+                        spacing: 5px;
                         alignment: center;
 
                         VerticalLayout {
                             alignment: center;
                             if ThemeTokens.is-dark : IconSun {
-                                size: 14px;
+                                size: 13.5px;
                                 color: ThemeTokens.accent-text;
                             }
                             if !ThemeTokens.is-dark : IconMoon {
-                                size: 14px;
+                                size: 13.5px;
                                 color: ThemeTokens.accent-text;
                             }
                         }
 
                         Text {
-                            text: ThemeTokens.is-dark ? "Светлая" : "Тёмная";
-                            font-size: 12px;
+                            text: ThemeTokens.is-dark ? (root.is-en ? "Light" : "Светлая") : (root.is-en ? "Dark" : "Тёмная");
+                            font-size: 11.5px;
                             font-weight: 500;
                             color: ThemeTokens.text-primary;
                             vertical-alignment: center;
@@ -275,7 +428,7 @@ export component TitleBar inherits Rectangle {
                 }
             }
 
-            Rectangle { width: 8px; }
+            Rectangle { width: 6px; }
 
             VerticalLayout {
                 alignment: center;
@@ -286,25 +439,25 @@ export component TitleBar inherits Rectangle {
                 }
             }
 
-            Rectangle { width: 4px; }
+            Rectangle { width: 3px; }
 
             // Minimize
             Rectangle {
-                width: 44px;
+                width: 42px;
                 height: 42px;
                 background: min-ta.pressed ? ThemeTokens.bg-active : (min-ta.has-hover ? ThemeTokens.bg-hover : transparent);
 
                 min-ta := TouchArea {
                     mouse-cursor: pointer;
                     accessible-role: button;
-                    accessible-label: "Свернуть окно";
+                    accessible-label: root.is-en ? "Minimize window" : "Свернуть окно";
                     clicked => {
                         root.minimize-window();
                     }
                 }
 
                 IconMinimize {
-                    x: 16px;
+                    x: 15px;
                     y: 15px;
                     color: min-ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
                 }
@@ -312,21 +465,21 @@ export component TitleBar inherits Rectangle {
 
             // Maximize / Restore
             Rectangle {
-                width: 44px;
+                width: 42px;
                 height: 42px;
                 background: max-ta.pressed ? ThemeTokens.bg-active : (max-ta.has-hover ? ThemeTokens.bg-hover : transparent);
 
                 max-ta := TouchArea {
                     mouse-cursor: pointer;
                     accessible-role: button;
-                    accessible-label: root.is-maximized ? "Восстановить размер окна" : "Развернуть окно";
+                    accessible-label: root.is-maximized ? (root.is-en ? "Restore window size" : "Восстановить размер окна") : (root.is-en ? "Maximize window" : "Развернуть окно");
                     clicked => {
                         root.toggle-maximize-window();
                     }
                 }
 
                 IconMaximize {
-                    x: 16px;
+                    x: 15px;
                     y: 15px;
                     is-maximized: root.is-maximized;
                     color: max-ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
@@ -335,21 +488,21 @@ export component TitleBar inherits Rectangle {
 
             // Close to System Tray
             Rectangle {
-                width: 44px;
+                width: 42px;
                 height: 42px;
                 background: close-ta.pressed ? ThemeTokens.close-active-bg : (close-ta.has-hover ? ThemeTokens.close-hover-bg : transparent);
 
                 close-ta := TouchArea {
                     mouse-cursor: pointer;
                     accessible-role: button;
-                    accessible-label: "Свернуть окно в системный трей";
+                    accessible-label: root.is-en ? "Minimize to system tray" : "Свернуть окно в системный трей";
                     clicked => {
                         root.close-to-tray();
                     }
                 }
 
                 IconClose {
-                    x: 16px;
+                    x: 15px;
                     y: 15px;
                     size: 12px;
                     color: (close-ta.has-hover || close-ta.pressed) ? ThemeTokens.text-on-solid : ThemeTokens.text-secondary;

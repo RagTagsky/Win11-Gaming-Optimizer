@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "💬 Questions & Discussions / Вопросы и обсуждения"
+    url: https://github.com/RagTagsky/Win11-Gaming-Optimizer/discussions
+    about: "Ask usage questions, compare hardware profiles, or discuss tweaks / Задать вопрос или обсудить настройки"
+  - name: "🛡️ Security Policy / Политика безопасности"
+    url: https://github.com/RagTagsky/Win11-Gaming-Optimizer/blob/main/SECURITY.md
+    about: "Report security vulnerabilities privately and learn how to verify release hashes & build attestations"

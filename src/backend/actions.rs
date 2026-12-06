@@ -1,26 +1,33 @@
 use super::*;
+use crate::themes::AppLanguage;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering;
 
-pub fn run_powershell_script(
+pub fn run_powershell_script_lang(
     root: &Path,
     script_path: &Path,
     args: &[&str],
     success_fallback: String,
     spawn_error_prefix: &str,
+    lang: AppLanguage,
 ) -> Result<ActionResult, String> {
     if !script_path.exists() {
-        return Err(format!(
-            "Скрипт движка не найден по пути: {}",
-            script_path.display()
-        ));
+        return Err(match lang {
+            AppLanguage::En => format!("Engine script not found at: {}", script_path.display()),
+            AppLanguage::Ru => format!("Скрипт движка не найден по пути: {}", script_path.display()),
+        });
     }
-    let script_str = script_path
-        .to_str()
-        .ok_or_else(|| "Путь к скрипту содержит недопустимые символы".to_string())?;
+    let script_str = script_path.to_str().ok_or_else(|| {
+        tr(
+            lang,
+            "Script path contains invalid characters.",
+            "Путь к скрипту содержит недопустимые символы",
+        )
+        .to_string()
+    })?;
 
     let mut cmd = Command::new(resolve_powershell_exe());
     cmd.current_dir(root)
@@ -71,10 +78,10 @@ pub fn run_powershell_script(
             err.push_str(&stdout);
         }
         if err.is_empty() {
-            format!(
-                "Процесс завершился с кодом ошибки {:?}",
-                output.status.code()
-            )
+            match lang {
+                AppLanguage::En => format!("Process exited with error code {:?}", output.status.code()),
+                AppLanguage::Ru => format!("Процесс завершился с кодом ошибки {:?}", output.status.code()),
+            }
         } else {
             err
         }
@@ -87,24 +94,62 @@ pub fn run_powershell_script(
     })
 }
 
-pub fn run_execute_mode_action_sync(action: &str) -> Result<ActionResult, String> {
+pub fn run_powershell_script(
+    root: &Path,
+    script_path: &Path,
+    args: &[&str],
+    success_fallback: String,
+    spawn_error_prefix: &str,
+) -> Result<ActionResult, String> {
+    run_powershell_script_lang(
+        root,
+        script_path,
+        args,
+        success_fallback,
+        spawn_error_prefix,
+        AppLanguage::Ru,
+    )
+}
+
+pub fn run_execute_mode_action_sync_lang(
+    action: &str,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
     let safe_action = match action {
         "Enable" => "Enable",
         "Restore" => "Restore",
-        _ => return Err(format!("Недопустимое действие режима: {}", action)),
+        _ => {
+            return Err(match lang {
+                AppLanguage::En => format!("Invalid mode action: {}", action),
+                AppLanguage::Ru => format!("Недопустимое действие режима: {}", action),
+            })
+        }
     };
     let Some(_mode_guard) = try_acquire_mode_action_guard() else {
-        return Err("Операция переключения режима уже выполняется. Дождитесь завершения.".to_string());
+        return Err(tr(
+            lang,
+            "A mode switch operation is already in progress. Please wait.",
+            "Операция переключения режима уже выполняется. Дождитесь завершения.",
+        )
+        .to_string());
     };
     let root = get_workspace_root();
     let script_path = root.join("UltraGamingMode.ps1");
 
-    let res = run_powershell_script(
+    let res = run_powershell_script_lang(
         &root,
         &script_path,
         &["-Action", safe_action, "-SkipUpdateCheck"],
-        format!("Действие [{}] выполнено успешно.", safe_action),
-        "Не удалось запустить PowerShell",
+        match lang {
+            AppLanguage::En => format!("Action [{}] completed successfully.", safe_action),
+            AppLanguage::Ru => format!("Действие [{}] выполнено успешно.", safe_action),
+        },
+        tr(
+            lang,
+            "Failed to launch PowerShell",
+            "Не удалось запустить PowerShell",
+        ),
+        lang,
     );
     if safe_action == "Restore" {
         if TIMER_LOCKED.swap(false, Ordering::SeqCst) {
@@ -115,9 +160,18 @@ pub fn run_execute_mode_action_sync(action: &str) -> Result<ActionResult, String
     res
 }
 
-pub fn run_finish_pending_restore_sync() -> Result<ActionResult, String> {
+pub fn run_execute_mode_action_sync(action: &str) -> Result<ActionResult, String> {
+    run_execute_mode_action_sync_lang(action, AppLanguage::Ru)
+}
+
+pub fn run_finish_pending_restore_sync_lang(lang: AppLanguage) -> Result<ActionResult, String> {
     let Some(_mode_guard) = try_acquire_mode_action_guard() else {
-        return Err("Операция восстановления уже выполняется. Дождитесь завершения.".to_string());
+        return Err(tr(
+            lang,
+            "A restore operation is already in progress. Please wait.",
+            "Операция восстановления уже выполняется. Дождитесь завершения.",
+        )
+        .to_string());
     };
     let root = get_workspace_root();
     let script_path = root.join("UltraGamingMode.ps1");
@@ -137,18 +191,32 @@ pub fn run_finish_pending_restore_sync() -> Result<ActionResult, String> {
         "RestoreUser"
     };
 
-    let res = run_powershell_script(
+    let res = run_powershell_script_lang(
         &root,
         &script_path,
         &["-Action", action_arg, "-SkipUpdateCheck"],
-        "Восстановление профиля успешно завершено.".to_string(),
-        "Не удалось завершить восстановление профиля",
+        tr(
+            lang,
+            "Profile restore completed successfully.",
+            "Восстановление профиля успешно завершено.",
+        )
+        .to_string(),
+        tr(
+            lang,
+            "Failed to finish profile restore",
+            "Не удалось завершить восстановление профиля",
+        ),
+        lang,
     );
     if TIMER_LOCKED.swap(false, Ordering::SeqCst) {
         let _ = timer::unlock_timer_resolution();
     }
     invalidate_active_state_cache();
     res
+}
+
+pub fn run_finish_pending_restore_sync() -> Result<ActionResult, String> {
+    run_finish_pending_restore_sync_lang(AppLanguage::Ru)
 }
 
 pub(crate) fn clear_dir_contents(dir: &Path) -> (usize, u64) {
@@ -220,27 +288,41 @@ pub fn flush_shader_cache_native_impl(
     (total_files, freed_mb)
 }
 
-pub fn clean_memory_native_sync() -> Result<ActionResult, String> {
+pub fn clean_memory_native_sync_lang(lang: AppLanguage) -> Result<ActionResult, String> {
     #[cfg(target_os = "windows")]
     {
-        let freed_mb = win_hw::clean_memory_win32()?;
+        let freed_mb = win_hw::clean_memory_win32_lang(lang)?;
+        add_standby_cleared_mb(freed_mb);
         Ok(ActionResult {
             success: true,
-            message: format!(
-                "Кэш ОЗУ (Standby List) очищен. Освобождено {:.1} МБ.",
-                freed_mb
-            ),
+            message: match lang {
+                AppLanguage::En => format!("Standby RAM cache purged. Freed {:.1} MB.", freed_mb),
+                AppLanguage::Ru => format!(
+                    "Кэш ОЗУ (Standby List) очищен. Освобождено {:.1} МБ.",
+                    freed_mb
+                ),
+            },
             log_entries: Vec::new(),
         })
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = lang;
         Ok(ActionResult {
             success: true,
-            message: "Кэш ОЗУ очищен (симуляция вне Windows).".to_string(),
+            message: tr(
+                lang,
+                "Standby RAM purged (non-Windows simulation).",
+                "Кэш ОЗУ очищен (симуляция вне Windows).",
+            )
+            .to_string(),
             log_entries: Vec::new(),
         })
     }
+}
+
+pub fn clean_memory_native_sync() -> Result<ActionResult, String> {
+    clean_memory_native_sync_lang(AppLanguage::Ru)
 }
 
 pub fn query_ram_breakdown_sync() -> Option<RamBreakdown> {
@@ -753,19 +835,28 @@ pub fn run_verify_engine_sync(root: &Path) -> Result<ActionResult, String> {
     ))
 }
 
-pub fn execute_emergency_repair_sync(kind: &str) -> Result<ActionResult, String> {
+pub fn execute_emergency_repair_sync_lang(
+    kind: &str,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
     match kind {
-        "memory" => return clean_memory_native_sync(),
+        "memory" => return clean_memory_native_sync_lang(lang),
         "shaders" => {
             let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
             let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
             let (files, mb) = flush_shader_cache_native_impl(local.as_deref(), roaming.as_deref());
             return Ok(ActionResult {
                 success: true,
-                message: format!(
-                    "Кэш шейдеров GPU очищен: удалено {} файлов ({:.1} МБ).",
-                    files, mb
-                ),
+                message: match lang {
+                    AppLanguage::En => format!(
+                        "GPU shader cache flushed: removed {} files ({:.1} MB).",
+                        files, mb
+                    ),
+                    AppLanguage::Ru => format!(
+                        "Кэш шейдеров GPU очищен: удалено {} файлов ({:.1} МБ).",
+                        files, mb
+                    ),
+                },
                 log_entries: Vec::new(),
             });
         }
@@ -787,21 +878,31 @@ pub fn execute_emergency_repair_sync(kind: &str) -> Result<ActionResult, String>
             vec!["-Action", "RestoreDebloat", "-SkipUpdateCheck"],
             script_path,
         ),
-        _ => return Err("Неизвестный тип операции".into()),
+        _ => {
+            return Err(tr(lang, "Unknown repair action", "Неизвестный тип операции").into());
+        }
     };
 
-    let res = run_powershell_script(
+    let res = run_powershell_script_lang(
         &root,
         &script_to_run,
         &args,
-        format!("Операция [{}] выполнена успешно.", kind),
-        "Не удалось выполнить команду",
+        match lang {
+            AppLanguage::En => format!("Operation [{}] completed successfully.", kind),
+            AppLanguage::Ru => format!("Операция [{}] выполнена успешно.", kind),
+        },
+        tr(lang, "Command execution failed", "Не удалось выполнить команду"),
+        lang,
     );
     invalidate_active_state_cache();
     res
 }
 
-pub fn reboot_pc_sync() -> Result<ActionResult, String> {
+pub fn execute_emergency_repair_sync(kind: &str) -> Result<ActionResult, String> {
+    execute_emergency_repair_sync_lang(kind, AppLanguage::Ru)
+}
+
+pub fn reboot_pc_sync_lang(lang: AppLanguage) -> Result<ActionResult, String> {
     let shutdown_exe = resolve_system32_binary("shutdown.exe")
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\shutdown.exe"));
     let mut cmd = Command::new(&shutdown_exe);
@@ -814,44 +915,71 @@ pub fn reboot_pc_sync() -> Result<ActionResult, String> {
     ]);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Не удалось запустить shutdown.exe: {}", e))?;
+    let output = cmd.output().map_err(|e| match lang {
+        AppLanguage::En => format!("Failed to launch shutdown.exe: {}", e),
+        AppLanguage::Ru => format!("Не удалось запустить shutdown.exe: {}", e),
+    })?;
     if !output.status.success() {
         let stderr = decode_powershell_output(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            format!("shutdown.exe завершился с кодом {:?}", output.status.code())
+            match lang {
+                AppLanguage::En => format!("shutdown.exe exited with code {:?}", output.status.code()),
+                AppLanguage::Ru => format!("shutdown.exe завершился с кодом {:?}", output.status.code()),
+            }
         } else {
             stderr
         });
     }
     Ok(ActionResult {
         success: true,
-        message: "Команда перезагрузки ПК отправлена. Перезагрузка через 2 секунды.".to_string(),
+        message: tr(
+            lang,
+            "PC reboot scheduled. Restarting in 2 seconds.",
+            "Команда перезагрузки ПК отправлена. Перезагрузка через 2 секунды.",
+        )
+        .to_string(),
         log_entries: Vec::new(),
     })
 }
 
-pub fn copy_text_to_clipboard_sync(text: &str) -> Result<(), String> {
+pub fn reboot_pc_sync() -> Result<ActionResult, String> {
+    reboot_pc_sync_lang(AppLanguage::Ru)
+}
+
+pub fn copy_text_to_clipboard_sync_lang(text: &str, lang: AppLanguage) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        crate::backend::win_hw::set_clipboard_unicode_text(text)
+        crate::backend::win_hw::set_clipboard_unicode_text_lang(text, lang)
     }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = text;
-        Err("Буфер обмена Windows недоступен на этой платформе.".to_string())
+        Err(tr(
+            lang,
+            "Windows clipboard is unavailable on this platform.",
+            "Буфер обмена Windows недоступен на этой платформе.",
+        )
+        .to_string())
     }
 }
 
-pub fn open_backups_folder_sync() -> Result<(), String> {
+pub fn copy_text_to_clipboard_sync(text: &str) -> Result<(), String> {
+    copy_text_to_clipboard_sync_lang(text, AppLanguage::Ru)
+}
+
+pub fn open_backups_folder_sync_lang(lang: AppLanguage) -> Result<(), String> {
     let backups_dir = get_workspace_root().join("Backups");
-    std::fs::create_dir_all(&backups_dir).map_err(|e| {
-        format!(
+    std::fs::create_dir_all(&backups_dir).map_err(|e| match lang {
+        AppLanguage::En => format!(
+            "Failed to prepare logs folder ({}): {}",
+            backups_dir.display(),
+            e
+        ),
+        AppLanguage::Ru => format!(
             "Не удалось подготовить папку логов ({}): {}",
             backups_dir.display(),
             e
-        )
+        ),
     })?;
     let explorer = std::env::var_os("SystemRoot")
         .filter(|s| !s.is_empty())
@@ -860,6 +988,13 @@ pub fn open_backups_folder_sync() -> Result<(), String> {
     Command::new(explorer)
         .arg(&backups_dir)
         .spawn()
-        .map_err(|e| format!("Не удалось открыть папку логов в Проводнике: {}", e))?;
+        .map_err(|e| match lang {
+            AppLanguage::En => format!("Failed to open logs folder in Explorer: {}", e),
+            AppLanguage::Ru => format!("Не удалось открыть папку логов в Проводнике: {}", e),
+        })?;
     Ok(())
+}
+
+pub fn open_backups_folder_sync() -> Result<(), String> {
+    open_backups_folder_sync_lang(AppLanguage::Ru)
 }

@@ -32,14 +32,14 @@ export component MaintenanceView inherits Rectangle {
                         spacing: 3px;
 
                         Text {
-                            text: "Обслуживание и восстановление";
+                            text: ThemeTokens.is-en ? "Maintenance & Recovery" : "Обслуживание и восстановление";
                             font-size: 14.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
                         }
 
                         Text {
-                            text: "Инструменты очистки памяти, диагностики целостности и безопасного сброса системных подсистем Windows 11.";
+                            text: ThemeTokens.is-en ? "Standby RAM cleanup, configuration integrity diagnostics, and safe reset tools for Windows 11 subsystems." : "Инструменты очистки памяти, диагностики целостности и безопасного сброса системных подсистем Windows 11.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -50,7 +50,7 @@ export component MaintenanceView inherits Rectangle {
                         alignment: center;
                         Rectangle {
                             height: 32px;
-                            border-radius: 7px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                             background: bkp-ta.pressed ? ThemeTokens.bg-active : (bkp-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
                             border-color: bkp-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle;
@@ -58,7 +58,7 @@ export component MaintenanceView inherits Rectangle {
                             bkp-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 accessible-role: button;
-                                accessible-label: "Открыть папку логов и резервных копий";
+                                accessible-label: ThemeTokens.is-en ? "Open logs and backups folder" : "Открыть папку логов и резервных копий";
                                 clicked => {
                                     root.open-backups-folder();
                                 }
@@ -68,7 +68,7 @@ export component MaintenanceView inherits Rectangle {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 Text {
-                                    text: "Папка логов";
+                                    text: ThemeTokens.is-en ? "Logs Folder" : "Папка логов";
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: ThemeTokens.text-primary;
@@ -116,7 +116,7 @@ export component MaintenanceView inherits Rectangle {
                             cls-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 accessible-role: button;
-                                accessible-label: "Скрыть результат операции";
+                                accessible-label: ThemeTokens.is-en ? "Dismiss operation result" : "Скрыть результат операции";
                                 clicked => { root.dismiss-status(); }
                             }
 
@@ -133,7 +133,7 @@ export component MaintenanceView inherits Rectangle {
 
             // Everyday Safe Actions (3 cards)
             Text {
-                text: "Быстрое обслуживание и диагностика";
+                text: ThemeTokens.is-en ? "Quick Maintenance & Diagnostics" : "Быстрое обслуживание и диагностика";
                 font-size: 12.5px;
                 font-weight: 600;
                 color: ThemeTokens.text-muted;
@@ -151,7 +151,7 @@ export component MaintenanceView inherits Rectangle {
                         spacing: 10px;
 
                         Text {
-                            text: "Очистить кэш ОЗУ";
+                            text: ThemeTokens.is-en ? "Purge RAM Cache" : "Очистить кэш ОЗУ";
                             font-size: 13.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
@@ -159,7 +159,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Text {
                             vertical-stretch: 1;
-                            text: "Освобождает резервную память (Standby List) через NtSetSystemInformation, убирая подтормаживания при длительных сессиях.";
+                            text: ThemeTokens.is-en ? "Frees Standby List memory via NtSetSystemInformation to reduce frame-time hitches during long sessions." : "Освобождает резервную память (Standby List) через NtSetSystemInformation, убирая подтормаживания при длительных сессиях.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -167,7 +167,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             opacity: (root.running-repair == "" || root.running-repair == "memory") ? 1.0 : 0.55;
                             background: mem-ta.pressed ? ThemeTokens.bg-active : (mem-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
@@ -177,12 +177,12 @@ export component MaintenanceView inherits Rectangle {
                                 enabled: root.running-repair == "";
                                 mouse-cursor: root.running-repair == "" ? pointer : default;
                                 accessible-role: button;
-                                accessible-label: "Очистить кэш ОЗУ";
+                                accessible-label: ThemeTokens.is-en ? "Purge RAM Cache" : "Очистить кэш ОЗУ";
                                 clicked => { root.run-safe-repair("memory"); }
                             }
 
                             Text {
-                                text: root.running-repair == "memory" ? "Выполняется…" : "Очистить кэш ОЗУ";
+                                text: root.running-repair == "memory" ? (ThemeTokens.is-en ? "Working…" : "Выполняется…") : (ThemeTokens.is-en ? "Purge RAM Cache" : "Очистить кэш ОЗУ");
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-primary;
@@ -202,7 +202,7 @@ export component MaintenanceView inherits Rectangle {
                         spacing: 10px;
 
                         Text {
-                            text: "Проверить конфиги";
+                            text: ThemeTokens.is-en ? "Verify Configs" : "Проверить конфиги";
                             font-size: 13.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
@@ -210,7 +210,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Text {
                             vertical-stretch: 1;
-                            text: "Запускает автоматическую диагностику Verify-UniversalEngine.ps1 для проверки JSON-конфигов, UTF-8 и инвариантов движка.";
+                            text: ThemeTokens.is-en ? "Runs Verify-UniversalEngine.ps1 diagnostics to validate JSON configs, UTF-8 integrity, and safety invariants." : "Запускает автоматическую диагностику Verify-UniversalEngine.ps1 для проверки JSON-конфигов, UTF-8 и инвариантов движка.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -218,7 +218,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             opacity: (root.running-repair == "" || root.running-repair == "verify") ? 1.0 : 0.55;
                             background: ver-ta.pressed ? ThemeTokens.bg-active : (ver-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
@@ -228,12 +228,12 @@ export component MaintenanceView inherits Rectangle {
                                 enabled: root.running-repair == "";
                                 mouse-cursor: root.running-repair == "" ? pointer : default;
                                 accessible-role: button;
-                                accessible-label: "Проверить конфиги";
+                                accessible-label: ThemeTokens.is-en ? "Verify Configs" : "Проверить конфиги";
                                 clicked => { root.run-safe-repair("verify"); }
                             }
 
                             Text {
-                                text: root.running-repair == "verify" ? "Выполняется…" : "Проверить конфиги";
+                                text: root.running-repair == "verify" ? (ThemeTokens.is-en ? "Working…" : "Выполняется…") : (ThemeTokens.is-en ? "Verify Configs" : "Проверить конфиги");
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-primary;
@@ -253,7 +253,7 @@ export component MaintenanceView inherits Rectangle {
                         spacing: 10px;
 
                         Text {
-                            text: "Восстановить службы";
+                            text: ThemeTokens.is-en ? "Restore Services" : "Восстановить службы";
                             font-size: 13.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
@@ -261,7 +261,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Text {
                             vertical-stretch: 1;
-                            text: "Возвращает исходные типы запуска всем службам из резервного снимка после нештатного завершения игры или сбоя питания.";
+                            text: ThemeTokens.is-en ? "Restores original Windows service startup types from the backup snapshot after an unexpected crash or power loss." : "Возвращает исходные типы запуска всем службам из резервного снимка после нештатного завершения игры или сбоя питания.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -269,7 +269,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             opacity: (root.running-repair == "" || root.running-repair == "services") ? 1.0 : 0.55;
                             background: svc-ta.pressed ? ThemeTokens.bg-active : (svc-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
@@ -279,12 +279,12 @@ export component MaintenanceView inherits Rectangle {
                                 enabled: root.running-repair == "";
                                 mouse-cursor: root.running-repair == "" ? pointer : default;
                                 accessible-role: button;
-                                accessible-label: "Восстановить службы";
+                                accessible-label: ThemeTokens.is-en ? "Restore Services" : "Восстановить службы";
                                 clicked => { root.run-safe-repair("services"); }
                             }
 
                             Text {
-                                text: root.running-repair == "services" ? "Выполняется…" : "Восстановить службы";
+                                text: root.running-repair == "services" ? (ThemeTokens.is-en ? "Working…" : "Выполняется…") : (ThemeTokens.is-en ? "Restore Services" : "Восстановить службы");
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-primary;
@@ -298,7 +298,7 @@ export component MaintenanceView inherits Rectangle {
 
             // Deep Reset & Windows 11 Components (2x2 Grid with Confirmation Dialog)
             Text {
-                text: "Глубокий сброс и компоненты Windows 11 (с подтверждением)";
+                text: ThemeTokens.is-en ? "Deep Reset & Windows 11 Components (Confirmation Required)" : "Глубокий сброс и компоненты Windows 11 (с подтверждением)";
                 font-size: 12.5px;
                 font-weight: 600;
                 color: ThemeTokens.text-muted;
@@ -317,7 +317,7 @@ export component MaintenanceView inherits Rectangle {
                         spacing: 10px;
 
                         Text {
-                            text: "Очистить кэш шейдеров GPU";
+                            text: ThemeTokens.is-en ? "Flush GPU Shader Cache" : "Очистить кэш шейдеров GPU";
                             font-size: 13.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
@@ -325,7 +325,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Text {
                             vertical-stretch: 1;
-                            text: "Удаляет накопленные скомпилированные шейдеры DirectX, NVIDIA, AMD и Intel для устранения статтеров и артефактов.";
+                            text: ThemeTokens.is-en ? "Clears accumulated DirectX, NVIDIA, AMD, and Intel shader caches to resolve micro-stutters and rendering glitches." : "Удаляет накопленные скомпилированные шейдеры DirectX, NVIDIA, AMD и Intel для устранения статтеров и артефактов.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -333,7 +333,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             opacity: (root.running-repair == "" || root.running-repair == "shaders") ? 1.0 : 0.55;
                             background: sh-ta.pressed ? ThemeTokens.bg-active : (sh-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.status-warn-soft);
                             border-width: 1px;
@@ -343,12 +343,12 @@ export component MaintenanceView inherits Rectangle {
                                 enabled: root.running-repair == "";
                                 mouse-cursor: root.running-repair == "" ? pointer : default;
                                 accessible-role: button;
-                                accessible-label: "Очистить кэш шейдеров GPU";
+                                accessible-label: ThemeTokens.is-en ? "Flush GPU Shader Cache" : "Очистить кэш шейдеров GPU";
                                 clicked => { root.request-critical-repair("shaders"); }
                             }
 
                             Text {
-                                text: root.running-repair == "shaders" ? "Выполняется…" : "Очистить шейдеры…";
+                                text: root.running-repair == "shaders" ? (ThemeTokens.is-en ? "Working…" : "Выполняется…") : (ThemeTokens.is-en ? "Flush Shaders…" : "Очистить шейдеры…");
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.status-warn-text;
@@ -369,7 +369,7 @@ export component MaintenanceView inherits Rectangle {
                         spacing: 10px;
 
                         Text {
-                            text: "Сбросить графический стек (DWM)";
+                            text: ThemeTokens.is-en ? "Reset Display Stack (DWM)" : "Сбросить графический стек (DWM)";
                             font-size: 13.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
@@ -377,7 +377,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Text {
                             vertical-stretch: 1;
-                            text: "Перезапускает композитор рабочего стола и переинициализирует вывод дисплея при зависании картинки или сбое HDR.";
+                            text: ThemeTokens.is-en ? "Restarts Desktop Window Manager and re-initializes display output when facing freezes or HDR glitches." : "Перезапускает композитор рабочего стола и переинициализирует вывод дисплея при зависании картинки или сбое HDR.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -385,7 +385,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             opacity: (root.running-repair == "" || root.running-repair == "display") ? 1.0 : 0.55;
                             background: dp-ta.pressed ? ThemeTokens.bg-active : (dp-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.status-warn-soft);
                             border-width: 1px;
@@ -395,12 +395,12 @@ export component MaintenanceView inherits Rectangle {
                                 enabled: root.running-repair == "";
                                 mouse-cursor: root.running-repair == "" ? pointer : default;
                                 accessible-role: button;
-                                accessible-label: "Сбросить графический стек DWM";
+                                accessible-label: ThemeTokens.is-en ? "Reset Display Stack (DWM)" : "Сбросить графический стек DWM";
                                 clicked => { root.request-critical-repair("display"); }
                             }
 
                             Text {
-                                text: root.running-repair == "display" ? "Выполняется…" : "Сбросить дисплей…";
+                                text: root.running-repair == "display" ? (ThemeTokens.is-en ? "Working…" : "Выполняется…") : (ThemeTokens.is-en ? "Reset Display…" : "Сбросить дисплей…");
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.status-warn-text;
@@ -421,7 +421,7 @@ export component MaintenanceView inherits Rectangle {
                         spacing: 10px;
 
                         Text {
-                            text: "Оптимизация Windows 11 (Debloat)";
+                            text: ThemeTokens.is-en ? "Windows 11 Optimization (Debloat)" : "Оптимизация Windows 11 (Debloat)";
                             font-size: 13.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
@@ -429,7 +429,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Text {
                             vertical-stretch: 1;
-                            text: "Отключает избыточную телеметрию и фоновые виджеты Windows 11 с сохранением резервной копии для полного отката.";
+                            text: ThemeTokens.is-en ? "Disables excess Windows 11 telemetry and background widgets while saving a backup for full rollback." : "Отключает избыточную телеметрию и фоновые виджеты Windows 11 с сохранением резервной копии для полного отката.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -437,7 +437,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             opacity: (root.running-repair == "" || root.running-repair == "debloat") ? 1.0 : 0.55;
                             background: db-ta.pressed ? ThemeTokens.bg-active : (db-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.status-danger-soft);
                             border-width: 1px;
@@ -447,12 +447,12 @@ export component MaintenanceView inherits Rectangle {
                                 enabled: root.running-repair == "";
                                 mouse-cursor: root.running-repair == "" ? pointer : default;
                                 accessible-role: button;
-                                accessible-label: "Применить Win11 Debloat";
+                                accessible-label: ThemeTokens.is-en ? "Apply Win11 Debloat" : "Применить Win11 Debloat";
                                 clicked => { root.request-critical-repair("debloat"); }
                             }
 
                             Text {
-                                text: root.running-repair == "debloat" ? "Выполняется…" : "Применить Win11 Debloat…";
+                                text: root.running-repair == "debloat" ? (ThemeTokens.is-en ? "Working…" : "Выполняется…") : (ThemeTokens.is-en ? "Apply Win11 Debloat…" : "Применить Win11 Debloat…");
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.status-danger-text;
@@ -473,7 +473,7 @@ export component MaintenanceView inherits Rectangle {
                         spacing: 10px;
 
                         Text {
-                            text: "Откат Win11 Debloat";
+                            text: ThemeTokens.is-en ? "Revert Win11 Debloat" : "Откат Win11 Debloat";
                             font-size: 13.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
@@ -481,7 +481,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Text {
                             vertical-stretch: 1;
-                            text: "Возвращает стандартные настройки Windows 11 для телеметрии, виджетов и вспомогательных системных компонентов.";
+                            text: ThemeTokens.is-en ? "Restores default Windows 11 settings for telemetry, widgets, and auxiliary OS components." : "Возвращает стандартные настройки Windows 11 для телеметрии, виджетов и вспомогательных системных компонентов.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -489,7 +489,7 @@ export component MaintenanceView inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             opacity: (root.running-repair == "" || root.running-repair == "restore_debloat") ? 1.0 : 0.55;
                             background: rd-ta.pressed ? ThemeTokens.bg-active : (rd-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.status-warn-soft);
                             border-width: 1px;
@@ -499,12 +499,12 @@ export component MaintenanceView inherits Rectangle {
                                 enabled: root.running-repair == "";
                                 mouse-cursor: root.running-repair == "" ? pointer : default;
                                 accessible-role: button;
-                                accessible-label: "Откатить Win11 Debloat";
+                                accessible-label: ThemeTokens.is-en ? "Revert Win11 Debloat" : "Откатить Win11 Debloat";
                                 clicked => { root.request-critical-repair("restore_debloat"); }
                             }
 
                             Text {
-                                text: root.running-repair == "restore_debloat" ? "Выполняется…" : "Откатить Win11 Debloat…";
+                                text: root.running-repair == "restore_debloat" ? (ThemeTokens.is-en ? "Working…" : "Выполняется…") : (ThemeTokens.is-en ? "Revert Win11 Debloat…" : "Откатить Win11 Debloat…");
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.status-warn-text;

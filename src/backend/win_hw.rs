@@ -1,3 +1,5 @@
+use crate::themes::AppLanguage;
+
 const HKEY_CURRENT_USER: usize = 0x80000001;
 const HKEY_LOCAL_MACHINE: usize = 0x80000002;
 const KEY_READ: u32 = 0x20019;
@@ -340,6 +342,18 @@ extern "system" {
     fn SetClipboardData(u_format: u32, h_mem: isize) -> isize;
 }
 
+#[link(name = "shell32")]
+extern "system" {
+    fn ShellExecuteW(
+        hwnd: isize,
+        lp_operation: *const u16,
+        lp_file: *const u16,
+        lp_parameters: *const u16,
+        lp_directory: *const u16,
+        n_show_cmd: i32,
+    ) -> isize;
+}
+
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -474,22 +488,74 @@ pub fn detect_gpu_name() -> Option<String> {
     discrete.or(integrated).or(fallback)
 }
 
-pub fn detect_ram_gb() -> Option<String> {
+pub fn detect_os_version_string() -> String {
+    let subkey = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let build_str = read_reg_string(subkey, "CurrentBuildNumber").unwrap_or_default();
+    let build_num = build_str.trim().parse::<u32>().unwrap_or(0);
+    let ubr = read_reg_dword(subkey, "UBR");
+    let display_ver = read_reg_string(subkey, "DisplayVersion")
+        .or_else(|| read_reg_string(subkey, "ReleaseId"))
+        .unwrap_or_default();
+
+    let os_family = if build_num >= 22000 {
+        "Windows 11"
+    } else if build_num > 0 {
+        "Windows"
+    } else {
+        return "Windows 11".to_string();
+    };
+
+    let build_part = match ubr {
+        Some(u) => format!("Build {}.{}", build_num, u),
+        None => format!("Build {}", build_num),
+    };
+
+    if display_ver.trim().is_empty() {
+        format!("{} ({})", os_family, build_part)
+    } else {
+        format!("{} {} ({})", os_family, display_ver.trim(), build_part)
+    }
+}
+
+pub fn total_ram_bytes() -> Option<u64> {
+    unsafe {
+        let mut mem: MEMORYSTATUSEX = std::mem::zeroed();
+        mem.dw_length = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut mem) != 0 && mem.ull_total_phys > 0 {
+            Some(mem.ull_total_phys)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn detect_ram_gb_lang(lang: AppLanguage) -> Option<String> {
     unsafe {
         let mut mem: MEMORYSTATUSEX = std::mem::zeroed();
         mem.dw_length = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
         if GlobalMemoryStatusEx(&mut mem) != 0 && mem.ull_total_phys > 0 {
             let total_gb = (mem.ull_total_phys as f64) / (1024.0 * 1024.0 * 1024.0);
             let avail_gb = (mem.ull_avail_phys as f64) / (1024.0 * 1024.0 * 1024.0);
-            Some(format!(
-                "{:.0} ГБ ОЗУ (доступно {:.1} ГБ)",
-                total_gb.round(),
-                avail_gb
-            ))
+            Some(match lang {
+                AppLanguage::En => format!(
+                    "{:.0} GB RAM ({:.1} GB available)",
+                    total_gb.round(),
+                    avail_gb
+                ),
+                AppLanguage::Ru => format!(
+                    "{:.0} ГБ ОЗУ (доступно {:.1} ГБ)",
+                    total_gb.round(),
+                    avail_gb
+                ),
+            })
         } else {
             None
         }
     }
+}
+
+pub fn detect_ram_gb() -> Option<String> {
+    detect_ram_gb_lang(AppLanguage::Ru)
 }
 
 pub fn query_available_ram_mb() -> Option<u64> {
@@ -590,25 +656,38 @@ pub fn is_window_visible_non_iconic(hwnd: isize) -> bool {
     unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
 }
 
-pub fn detect_display_summary() -> String {
+pub fn detect_display_summary_lang(lang: AppLanguage) -> String {
     unsafe {
         let w = GetSystemMetrics(0);
         let h = GetSystemMetrics(1);
         let mpo_override = read_reg_dword(r"SOFTWARE\Microsoft\Windows\Dwm", "OverlayTestMode");
         let mpo_note = if mpo_override == Some(5) {
-            "MPO отключён"
+            match lang {
+                AppLanguage::En => "MPO disabled",
+                AppLanguage::Ru => "MPO отключён",
+            }
         } else {
-            "MPO штатный (защита от мерцания)"
+            match lang {
+                AppLanguage::En => "MPO native (anti-flicker)",
+                AppLanguage::Ru => "MPO штатный (защита от мерцания)",
+            }
         };
         if w > 0 && h > 0 {
             format!("{}×{} ({})", w, h, mpo_note)
         } else {
-            format!("Основной дисплей ({})", mpo_note)
+            match lang {
+                AppLanguage::En => format!("Primary display ({})", mpo_note),
+                AppLanguage::Ru => format!("Основной дисплей ({})", mpo_note),
+            }
         }
     }
 }
 
-pub fn detect_dpc_status() -> String {
+pub fn detect_display_summary() -> String {
+    detect_display_summary_lang(AppLanguage::Ru)
+}
+
+pub fn detect_dpc_status_lang(lang: AppLanguage) -> String {
     let threaded = read_reg_dword(
         r"SYSTEM\CurrentControlSet\Control\Session Manager\kernel",
         "ThreadDpcEnable",
@@ -617,24 +696,43 @@ pub fn detect_dpc_status() -> String {
         r"SYSTEM\CurrentControlSet\Control\PriorityControl",
         "Win32PrioritySeparation",
     );
-    let dpc_label = match threaded {
-        Some(0) => "Прямой DPC (нерекомендуемо)",
-        _ => "Потоковый DPC (оптимально)",
+    let dpc_label = match (threaded, lang) {
+        (Some(0), AppLanguage::En) => "Direct DPC (not recommended)",
+        (Some(0), AppLanguage::Ru) => "Прямой DPC (нерекомендуемо)",
+        (_, AppLanguage::En) => "Threaded DPC (optimal)",
+        (_, AppLanguage::Ru) => "Потоковый DPC (оптимально)",
     };
     if prio == Some(38) {
-        format!("{} · Приоритет 0x26", dpc_label)
+        match lang {
+            AppLanguage::En => format!("{} · Priority 0x26", dpc_label),
+            AppLanguage::Ru => format!("{} · Приоритет 0x26", dpc_label),
+        }
     } else {
         dpc_label.to_string()
     }
 }
 
-pub fn detect_mpo_status() -> String {
+pub fn detect_dpc_status() -> String {
+    detect_dpc_status_lang(AppLanguage::Ru)
+}
+
+pub fn detect_mpo_status_lang(lang: AppLanguage) -> String {
     let mpo_override = read_reg_dword(r"SOFTWARE\Microsoft\Windows\Dwm", "OverlayTestMode");
     if mpo_override == Some(5) {
-        "Принудительно отключён (OverlayTestMode = 5)".to_string()
+        match lang {
+            AppLanguage::En => "Force-disabled (OverlayTestMode = 5)".to_string(),
+            AppLanguage::Ru => "Принудительно отключён (OverlayTestMode = 5)".to_string(),
+        }
     } else {
-        "Штатный конвейер DWM (без мерцания)".to_string()
+        match lang {
+            AppLanguage::En => "Native DWM pipeline (flicker-free)".to_string(),
+            AppLanguage::Ru => "Штатный конвейер DWM (без мерцания)".to_string(),
+        }
     }
+}
+
+pub fn detect_mpo_status() -> String {
+    detect_mpo_status_lang(AppLanguage::Ru)
 }
 
 unsafe fn wide_ptr_to_string(ptr: *const u16) -> String {
@@ -811,6 +909,62 @@ pub fn read_service_scm_descriptions(
     }
 
     out
+}
+
+pub fn is_service_registered_in_registry(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let subkey = format!(r"SYSTEM\CurrentControlSet\Services\{}", trimmed);
+    unsafe {
+        let mut hkey: usize = 0;
+        let subkey_w = to_wide(&subkey);
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
+            let _ = RegCloseKey(hkey);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub fn is_hdd_present_probe() -> bool {
+    // Read-only registry probe of disk enumerator FriendlyNames (safe without admin privileges).
+    let enum_key = r"SYSTEM\CurrentControlSet\Services\disk\Enum";
+    if let Some(count) = read_reg_dword(enum_key, "Count") {
+        let mut has_any = false;
+        let mut has_non_ssd = false;
+        for idx in 0..count.min(16) {
+            if let Some(pnp_id) = read_reg_string(enum_key, &idx.to_string()) {
+                let low = pnp_id.to_ascii_lowercase();
+                if low.contains("usb") || low.contains("virtual") || low.contains("msft") {
+                    continue;
+                }
+                has_any = true;
+                if !low.contains("nvme") && !low.contains("ssd") {
+                    // Check Enum\<pnp_id> FriendlyName
+                    let dev_key = format!(r"SYSTEM\CurrentControlSet\Enum\{}", pnp_id);
+                    let friendly = read_reg_string(&dev_key, "FriendlyName")
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if !friendly.contains("nvme")
+                        && !friendly.contains("ssd")
+                        && !friendly.contains("solid state")
+                        && (friendly.contains("hdd")
+                            || friendly.contains("st")
+                            || friendly.contains("wdc")
+                            || friendly.contains("toshiba")
+                            || friendly.contains("hitachi"))
+                    {
+                        has_non_ssd = true;
+                    }
+                }
+            }
+        }
+        return has_any && has_non_ssd;
+    }
+    false
 }
 
 pub fn is_current_process_elevated() -> bool {
@@ -1501,7 +1655,7 @@ fn enable_privilege(privilege_name: &str) -> bool {
 type NtSetSystemInformationFn =
     unsafe extern "system" fn(i32, *mut std::ffi::c_void, i32) -> i32;
 
-pub fn clean_memory_win32() -> Result<f64, String> {
+pub fn clean_memory_win32_lang(lang: AppLanguage) -> Result<f64, String> {
     unsafe {
         let mut before_mem: MEMORYSTATUSEX = std::mem::zeroed();
         before_mem.dw_length = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
@@ -1516,11 +1670,17 @@ pub fn clean_memory_win32() -> Result<f64, String> {
 
         let ntdll = GetModuleHandleA(b"ntdll.dll\0".as_ptr());
         if ntdll.is_null() {
-            return Err("Не удалось получить дескриптор ntdll.dll".to_string());
+            return Err(match lang {
+                AppLanguage::En => "Failed to acquire ntdll.dll module handle.".to_string(),
+                AppLanguage::Ru => "Не удалось получить дескриптор ntdll.dll".to_string(),
+            });
         }
         let fn_ptr = GetProcAddress(ntdll, b"NtSetSystemInformation\0".as_ptr());
         if fn_ptr.is_null() {
-            return Err("Функция NtSetSystemInformation не найдена в ntdll.dll".to_string());
+            return Err(match lang {
+                AppLanguage::En => "NtSetSystemInformation was not found in ntdll.dll.".to_string(),
+                AppLanguage::Ru => "Функция NtSetSystemInformation не найдена в ntdll.dll".to_string(),
+            });
         }
         let nt_set: NtSetSystemInformationFn = std::mem::transmute(fn_ptr);
         let mut command: i32 = 4; // MemoryPurgeStandbyList
@@ -1530,10 +1690,16 @@ pub fn clean_memory_win32() -> Result<f64, String> {
             std::mem::size_of::<i32>() as i32,
         );
         if status < 0 {
-            return Err(format!(
-                "NtSetSystemInformation(MemoryPurgeStandbyList) отклонена: NTSTATUS 0x{:08X} (требуются права администратора)",
-                status
-            ));
+            return Err(match lang {
+                AppLanguage::En => format!(
+                    "NtSetSystemInformation(MemoryPurgeStandbyList) rejected: NTSTATUS 0x{:08X} (administrator privileges required).",
+                    status
+                ),
+                AppLanguage::Ru => format!(
+                    "NtSetSystemInformation(MemoryPurgeStandbyList) отклонена: NTSTATUS 0x{:08X} (требуются права администратора)",
+                    status
+                ),
+            });
         }
 
         let mut after_mem: MEMORYSTATUSEX = std::mem::zeroed();
@@ -1550,12 +1716,178 @@ pub fn clean_memory_win32() -> Result<f64, String> {
     }
 }
 
-pub fn confirm_reboot_dialog_win32() -> bool {
+pub fn clean_memory_win32() -> Result<f64, String> {
+    clean_memory_win32_lang(AppLanguage::Ru)
+}
+
+pub fn is_service_registered(service_name: &str) -> bool {
+    let subkey = format!(r"SYSTEM\CurrentControlSet\Services\{}", service_name.trim());
+    read_reg_dword(&subkey, "Start").is_some()
+}
+
+pub fn detect_zapret_windivert_probe() -> (bool, Vec<String>) {
+    let mut found = Vec::new();
+    for svc in ["zapret", "WinDivert", "WinDivert14"] {
+        if is_service_registered(svc) {
+            found.push(svc.to_string());
+        }
+    }
+    let procs = enumerate_running_processes_raw();
+    for (_, name, _, _) in procs {
+        if name.eq_ignore_ascii_case("winws")
+            || name.eq_ignore_ascii_case("winws2")
+            || name.eq_ignore_ascii_case("zapret")
+        {
+            let tag = format!("{}.exe", name);
+            if !found.iter().any(|x| x.eq_ignore_ascii_case(&tag)) {
+                found.push(tag);
+            }
+        }
+    }
+    (!found.is_empty(), found)
+}
+
+pub fn detect_anticheat_probe() -> (bool, Vec<String>) {
+    let mut found = Vec::new();
+    for svc in [
+        "vgk",
+        "vgc",
+        "EasyAntiCheat",
+        "EasyAntiCheat_EOS",
+        "BEService",
+        "FACEIT",
+        "FACEITService",
+    ] {
+        if is_service_registered(svc) {
+            found.push(svc.to_string());
+        }
+    }
+    let vbs_guard = found.iter().any(|s| {
+        s.eq_ignore_ascii_case("vgk")
+            || s.eq_ignore_ascii_case("vgc")
+            || s.eq_ignore_ascii_case("FACEIT")
+            || s.eq_ignore_ascii_case("FACEITService")
+    });
+    (vbs_guard, found)
+}
+
+pub fn confirm_reboot_dialog_win32_lang(lang: AppLanguage) -> bool {
     unsafe {
-        let text = to_wide("Перезагрузить компьютер сейчас?\nНесохранённые данные в открытых программах могут быть потеряны.");
-        let caption = to_wide("Ultra Gaming Mode — Перезагрузка ПК");
+        let (text_s, cap_s) = match lang {
+            AppLanguage::En => (
+                "Reboot the computer now?\nUnsaved data in open applications may be lost.",
+                "Ultra Gaming Mode — Reboot PC",
+            ),
+            AppLanguage::Ru => (
+                "Перезагрузить компьютер сейчас?\nНесохранённые данные в открытых программах могут быть потеряны.",
+                "Ultra Gaming Mode — Перезагрузка ПК",
+            ),
+        };
+        let text = to_wide(text_s);
+        let caption = to_wide(cap_s);
         let flags = 0x0004 | 0x0030 | 0x0100 | 0x1_0000 | 0x4_0000;
         MessageBoxW(0, text.as_ptr(), caption.as_ptr(), flags) == 6
+    }
+}
+
+pub fn confirm_reboot_dialog_win32() -> bool {
+    confirm_reboot_dialog_win32_lang(AppLanguage::Ru)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelfElevationError {
+    Cancelled,
+    Failed(String),
+}
+
+pub fn build_elevation_arguments(raw_args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(raw_args.len());
+    for arg in raw_args {
+        let trimmed = arg.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.contains([' ', '\t', '"']) {
+            let escaped = trimmed.replace('"', "\\\"");
+            parts.push(format!("\"{}\"", escaped));
+        } else {
+            parts.push(trimmed.to_string());
+        }
+    }
+    parts.join(" ")
+}
+
+pub fn relaunch_self_elevated(
+    raw_args: &[String],
+    start_in_tray: bool,
+    lang: AppLanguage,
+) -> Result<(), SelfElevationError> {
+    const ERROR_CANCELLED: u32 = 1223;
+    let exe = std::env::current_exe().map_err(|e| {
+        SelfElevationError::Failed(match lang {
+            AppLanguage::En => format!("Failed to locate executable path: {}", e),
+            AppLanguage::Ru => format!("Не удалось определить путь к приложению: {}", e),
+        })
+    })?;
+    let cleaned = super::clean_win_path(&exe);
+    let exe_str = cleaned.to_string_lossy().into_owned();
+    let params = build_elevation_arguments(raw_args);
+    let cwd = cleaned
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let op_w = to_wide("runas");
+    let file_w = to_wide(&exe_str);
+    let params_w = to_wide(&params);
+    let dir_w = to_wide(&cwd);
+    let show_cmd = if start_in_tray { 0 } else { 1 };
+
+    let hinst = unsafe {
+        ShellExecuteW(
+            0,
+            op_w.as_ptr(),
+            file_w.as_ptr(),
+            if params.is_empty() {
+                std::ptr::null()
+            } else {
+                params_w.as_ptr()
+            },
+            if cwd.is_empty() {
+                std::ptr::null()
+            } else {
+                dir_w.as_ptr()
+            },
+            show_cmd,
+        )
+    };
+
+    if hinst > 32 {
+        Ok(())
+    } else {
+        let err_code = unsafe { GetLastError() };
+        if err_code == ERROR_CANCELLED || (hinst == 5 && err_code == 0) {
+            return Err(SelfElevationError::Cancelled);
+        }
+        Err(SelfElevationError::Failed(match lang {
+            AppLanguage::En => format!(
+                "Administrator privileges are required to optimize Windows 11 (code {}, Win32 {}).",
+                hinst, err_code
+            ),
+            AppLanguage::Ru => format!(
+                "Для работы оптимизации Windows 11 требуются права администратора (код {}, Win32 {}).",
+                hinst, err_code
+            ),
+        }))
+    }
+}
+
+pub fn show_error_message_box(title: &str, message: &str) {
+    unsafe {
+        let text = to_wide(message);
+        let cap = to_wide(title);
+        let flags = 0x0000 | 0x0010 | 0x1_0000;
+        let _ = MessageBoxW(0, text.as_ptr(), cap.as_ptr(), flags);
     }
 }
 
@@ -1586,15 +1918,23 @@ pub fn query_installed_msi_product_code() -> Option<String> {
     }
 }
 
-pub fn acquire_single_instance_or_wake(wake_existing: bool) -> Option<isize> {
+pub fn acquire_single_instance_or_wake_for_mode(
+    wake_existing: bool,
+    demo_mode: bool,
+) -> Option<isize> {
     const ERROR_ALREADY_EXISTS: u32 = 183;
     const EVENT_MODIFY_STATE: u32 = 0x0002;
+    let mutex_str = if demo_mode {
+        r"Local\UltraGamingMode_Demo_v3"
+    } else {
+        r"Local\UltraGamingMode_SingleInstance_v3"
+    };
     unsafe {
-        let mutex_name = to_wide(r"Local\UltraGamingMode_SingleInstance_v3");
+        let mutex_name = to_wide(mutex_str);
         let h_mutex = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
         if h_mutex != 0 && GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(h_mutex);
-            if wake_existing {
+            if wake_existing && !demo_mode {
                 let wake_name = to_wide(r"Local\UltraGamingMode_WakeWindow_v3");
                 let h_wake = OpenEventW(EVENT_MODIFY_STATE, 0, wake_name.as_ptr());
                 if h_wake != 0 {
@@ -1606,6 +1946,10 @@ pub fn acquire_single_instance_or_wake(wake_existing: bool) -> Option<isize> {
         }
         Some(h_mutex)
     }
+}
+
+pub fn acquire_single_instance_or_wake(wake_existing: bool) -> Option<isize> {
+    acquire_single_instance_or_wake_for_mode(wake_existing, false)
 }
 
 pub fn create_wake_event() -> isize {
@@ -1623,7 +1967,7 @@ pub fn wait_wake_event_ms(handle: isize, timeout_ms: u32) -> bool {
     unsafe { WaitForSingleObject(handle, timeout_ms) == 0 }
 }
 
-pub fn set_clipboard_unicode_text(text: &str) -> Result<(), String> {
+pub fn set_clipboard_unicode_text_lang(text: &str, lang: AppLanguage) -> Result<(), String> {
     const GMEM_MOVEABLE: u32 = 0x0002;
     const CF_UNICODETEXT: u32 = 13;
 
@@ -1639,7 +1983,10 @@ pub fn set_clipboard_unicode_text(text: &str) -> Result<(), String> {
             }
         }
         if !opened {
-            return Err("Не удалось открыть буфер обмена Windows.".to_string());
+            return Err(match lang {
+                AppLanguage::En => "Failed to open Windows clipboard.".to_string(),
+                AppLanguage::Ru => "Не удалось открыть буфер обмена Windows.".to_string(),
+            });
         }
 
         let _ = EmptyClipboard();
@@ -1650,14 +1997,20 @@ pub fn set_clipboard_unicode_text(text: &str) -> Result<(), String> {
         let h_mem = GlobalAlloc(GMEM_MOVEABLE, utf16.len() * std::mem::size_of::<u16>());
         if h_mem == 0 {
             let _ = CloseClipboard();
-            return Err("Не удалось выделить память для буфера обмена Windows.".to_string());
+            return Err(match lang {
+                AppLanguage::En => "Failed to allocate Windows clipboard memory.".to_string(),
+                AppLanguage::Ru => "Не удалось выделить память для буфера обмена Windows.".to_string(),
+            });
         }
 
         let ptr = GlobalLock(h_mem);
         if ptr.is_null() {
             let _ = GlobalFree(h_mem);
             let _ = CloseClipboard();
-            return Err("Не удалось заблокировать память буфера обмена Windows.".to_string());
+            return Err(match lang {
+                AppLanguage::En => "Failed to lock Windows clipboard memory.".to_string(),
+                AppLanguage::Ru => "Не удалось заблокировать память буфера обмена Windows.".to_string(),
+            });
         }
 
         std::ptr::copy_nonoverlapping(utf16.as_ptr(), ptr, utf16.len());
@@ -1666,10 +2019,17 @@ pub fn set_clipboard_unicode_text(text: &str) -> Result<(), String> {
         if SetClipboardData(CF_UNICODETEXT, h_mem) == 0 {
             let _ = GlobalFree(h_mem);
             let _ = CloseClipboard();
-            return Err("Не удалось записать данные в буфер обмена Windows.".to_string());
+            return Err(match lang {
+                AppLanguage::En => "Failed to write text to Windows clipboard.".to_string(),
+                AppLanguage::Ru => "Не удалось записать данные в буфер обмена Windows.".to_string(),
+            });
         }
 
         let _ = CloseClipboard();
         Ok(())
     }
+}
+
+pub fn set_clipboard_unicode_text(text: &str) -> Result<(), String> {
+    set_clipboard_unicode_text_lang(text, AppLanguage::Ru)
 }

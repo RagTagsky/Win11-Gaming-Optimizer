@@ -338,6 +338,37 @@ pub fn get_autostart_status_sync() -> Result<AutostartStatus, String> {
     }
 }
 
+pub fn localize_autostart_status(mut st: AutostartStatus, lang: crate::themes::AppLanguage) -> AutostartStatus {
+    if lang == crate::themes::AppLanguage::En {
+        if !st.is_admin_session {
+            st.warning = Some(
+                "Running without administrator privileges: launch as Administrator to enable or update Windows autostart."
+                    .to_string(),
+            );
+        } else if st.task_exists && !st.path_matches {
+            st.warning = Some(
+                "Autostart task path differs from the current UltraGamingMode.exe location. Click 'Fix Path' to update the task."
+                    .to_string(),
+            );
+        }
+    }
+    st
+}
+
+pub fn get_autostart_status_sync_lang(
+    lang: crate::themes::AppLanguage,
+) -> Result<AutostartStatus, String> {
+    get_autostart_status_sync().map(|st| localize_autostart_status(st, lang))
+}
+
+pub fn set_autostart_sync_lang(
+    enabled: bool,
+    start_in_tray: bool,
+    lang: crate::themes::AppLanguage,
+) -> Result<AutostartStatus, String> {
+    set_autostart_sync(enabled, start_in_tray).map(|st| localize_autostart_status(st, lang))
+}
+
 pub fn set_autostart_sync(enabled: bool, start_in_tray: bool) -> Result<AutostartStatus, String> {
     #[cfg(not(target_os = "windows"))]
     {

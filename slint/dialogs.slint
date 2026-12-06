@@ -1,5 +1,5 @@
 import { ThemeTokens } from "theme.slint";
-import { ThemedScrollView, IconChevron } from "components.slint";
+import { ThemedScrollView, IconChevron, IconCheck } from "components.slint";
 
 export struct LogRowItem {
     timestamp: string,
@@ -59,7 +59,7 @@ export component LogConsole inherits Rectangle {
                             exp-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 accessible-role: button;
-                                accessible-label: root.expanded ? "Свернуть журнал событий" : "Развернуть журнал событий";
+                                accessible-label: root.expanded ? (ThemeTokens.is-en ? "Collapse event log" : "Свернуть журнал событий") : (ThemeTokens.is-en ? "Expand event log" : "Развернуть журнал событий");
                                 clicked => {
                                     exp-fs.focus();
                                     root.expanded = !root.expanded;
@@ -83,7 +83,7 @@ export component LogConsole inherits Rectangle {
                             }
 
                             Text {
-                                text: "Журнал событий";
+                                text: ThemeTokens.is-en ? "Event Log" : "Журнал событий";
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-primary;
@@ -133,7 +133,7 @@ export component LogConsole inherits Rectangle {
                             enabled: root.log-count > 0;
                             mouse-cursor: root.log-count > 0 ? pointer : default;
                             accessible-role: button;
-                            accessible-label: "Скопировать журнал событий";
+                            accessible-label: ThemeTokens.is-en ? "Copy event log" : "Скопировать журнал событий";
                             clicked => {
                                 root.copy-logs();
                             }
@@ -143,7 +143,7 @@ export component LogConsole inherits Rectangle {
                             padding-left: 10px;
                             padding-right: 10px;
                             Text {
-                                text: "Копировать";
+                                text: ThemeTokens.is-en ? "Copy" : "Копировать";
                                 font-size: 11px;
                                 font-weight: 500;
                                 color: root.log-count > 0 ? ThemeTokens.text-secondary : ThemeTokens.text-muted;
@@ -167,7 +167,7 @@ export component LogConsole inherits Rectangle {
                             enabled: root.log-count > 0;
                             mouse-cursor: root.log-count > 0 ? pointer : default;
                             accessible-role: button;
-                            accessible-label: "Очистить журнал";
+                            accessible-label: ThemeTokens.is-en ? "Clear event log" : "Очистить журнал";
                             clicked => {
                                 root.clear-logs();
                             }
@@ -177,7 +177,7 @@ export component LogConsole inherits Rectangle {
                             padding-left: 10px;
                             padding-right: 10px;
                             Text {
-                                text: "Очистить";
+                                text: ThemeTokens.is-en ? "Clear" : "Очистить";
                                 font-size: 11px;
                                 font-weight: 500;
                                 color: root.log-count > 0 ? ThemeTokens.text-secondary : ThemeTokens.text-muted;
@@ -211,7 +211,7 @@ export component LogConsole inherits Rectangle {
                     spacing: 4px;
 
                     if root.log-count == 0 : Text {
-                        text: "Журнал событий пуст.";
+                        text: ThemeTokens.is-en ? "Event log is empty." : "Журнал событий пуст.";
                         font-size: 11.5px;
                         color: ThemeTokens.text-muted;
                     }
@@ -277,15 +277,15 @@ export component TooltipOverlay inherits Rectangle {
 
             Rectangle {
                 width: 472px;
-                border-radius: 14px;
+                border-radius: ThemeTokens.hud-mode ? 4px : 14px;
                 background: ThemeTokens.bg-surface;
                 border-width: 1px;
                 border-color: ThemeTokens.border-strong;
-                drop-shadow-offset-y: ThemeTokens.shadow-dialog-offset-y;
-                drop-shadow-blur: ThemeTokens.shadow-dialog-blur;
-                drop-shadow-color: ThemeTokens.shadow-dialog-color;
+                drop-shadow-offset-y: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-dialog-offset-y;
+                drop-shadow-blur: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-dialog-blur;
+                drop-shadow-color: ThemeTokens.hud-mode ? transparent : ThemeTokens.shadow-dialog-color;
 
-                if ThemeTokens.has-surface-top-highlight : Rectangle {
+                if !ThemeTokens.hud-mode && ThemeTokens.has-surface-top-highlight : Rectangle {
                     x: 14px;
                     y: 1px;
                     width: max(0px, parent.width - 28px);
@@ -336,7 +336,7 @@ export component TooltipOverlay inherits Rectangle {
                                     padding-left: 10px;
                                     padding-right: 10px;
                                     Text {
-                                        text: root.safety-level == "safe" ? "Можно выключить" : (root.safety-level == "protected" ? "Нельзя выключать" : "По желанию");
+                                        text: root.safety-level == "safe" ? (ThemeTokens.is-en ? "Safe to stop" : "Можно выключить") : (root.safety-level == "protected" ? (ThemeTokens.is-en ? "Do not stop" : "Нельзя выключать") : (ThemeTokens.is-en ? "Optional" : "По желанию"));
                                         font-size: 11px;
                                         font-weight: 600;
                                         color: root.safety-level == "safe" ? ThemeTokens.status-active-text : (root.safety-level == "protected" ? ThemeTokens.status-danger-text : ThemeTokens.status-warn-text);
@@ -365,7 +365,7 @@ export component TooltipOverlay inherits Rectangle {
                             spacing: 3px;
 
                             Text {
-                                text: "Влияние отключения в Gaming Mode";
+                                text: ThemeTokens.is-en ? "Impact when disabled in Gaming Mode" : "Влияние отключения в Gaming Mode";
                                 font-size: 11px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-primary;
@@ -416,7 +416,7 @@ export component TooltipOverlay inherits Rectangle {
                                 ok-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     accessible-role: button;
-                                    accessible-label: "Закрыть описание";
+                                    accessible-label: ThemeTokens.is-en ? "Close details" : "Закрыть описание";
                                     clicked => {
                                         root.close-tooltip();
                                     }
@@ -427,7 +427,7 @@ export component TooltipOverlay inherits Rectangle {
                                 padding-left: 16px;
                                 padding-right: 16px;
                                 Text {
-                                    text: "Понятно";
+                                    text: ThemeTokens.is-en ? "Got it" : "Понятно";
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: ThemeTokens.text-on-solid;
@@ -450,9 +450,12 @@ export component ConfirmDialogOverlay inherits Rectangle {
     in property <bool> visible-confirm: false;
     in property <string> title: "";
     in property <string> description: "";
-    in property <string> confirm-label: "Подтвердить";
-    in property <string> cancel-label: "Отмена";
+    in property <string> confirm-label: "";
+    in property <string> cancel-label: "";
     in property <string> tone: "warn";
+
+    property <string> effective-confirm-label: root.confirm-label != "" ? root.confirm-label : (ThemeTokens.is-en ? "Confirm" : "Подтвердить");
+    property <string> effective-cancel-label: root.cancel-label != "" ? root.cancel-label : (ThemeTokens.is-en ? "Cancel" : "Отмена");
 
     callback confirm-accepted();
     callback confirm-cancelled();
@@ -473,15 +476,15 @@ export component ConfirmDialogOverlay inherits Rectangle {
 
             Rectangle {
                 width: 448px;
-                border-radius: 14px;
+                border-radius: ThemeTokens.hud-mode ? 4px : 14px;
                 background: ThemeTokens.bg-surface;
                 border-width: 1px;
                 border-color: ThemeTokens.border-strong;
-                drop-shadow-offset-y: ThemeTokens.shadow-dialog-offset-y;
-                drop-shadow-blur: ThemeTokens.shadow-dialog-blur;
-                drop-shadow-color: ThemeTokens.shadow-dialog-color;
+                drop-shadow-offset-y: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-dialog-offset-y;
+                drop-shadow-blur: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-dialog-blur;
+                drop-shadow-color: ThemeTokens.hud-mode ? transparent : ThemeTokens.shadow-dialog-color;
 
-                if ThemeTokens.has-surface-top-highlight : Rectangle {
+                if !ThemeTokens.hud-mode && ThemeTokens.has-surface-top-highlight : Rectangle {
                     x: 14px;
                     y: 1px;
                     width: max(0px, parent.width - 28px);
@@ -518,7 +521,7 @@ export component ConfirmDialogOverlay inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             background: cnl-ta.pressed ? ThemeTokens.bg-active : (cnl-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: cnl-fs.has-focus ? 2px : 1px;
                             border-color: cnl-fs.has-focus ? ThemeTokens.focus-ring : (cnl-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
@@ -540,7 +543,7 @@ export component ConfirmDialogOverlay inherits Rectangle {
                                 cnl-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     accessible-role: button;
-                                    accessible-label: root.cancel-label;
+                                    accessible-label: root.effective-cancel-label;
                                     clicked => {
                                         root.confirm-cancelled();
                                     }
@@ -551,7 +554,7 @@ export component ConfirmDialogOverlay inherits Rectangle {
                                 padding-left: 16px;
                                 padding-right: 16px;
                                 Text {
-                                    text: root.cancel-label;
+                                    text: root.effective-cancel-label;
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: ThemeTokens.text-primary;
@@ -562,7 +565,7 @@ export component ConfirmDialogOverlay inherits Rectangle {
 
                         Rectangle {
                             height: 34px;
-                            border-radius: 8px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                             background: root.tone == "danger" ? (acc-ta.has-hover ? ThemeTokens.status-danger-solid-hover : ThemeTokens.status-danger-solid) : (acc-ta.pressed ? ThemeTokens.accent-solid-active : (acc-ta.has-hover ? ThemeTokens.accent-solid-hover : ThemeTokens.accent-solid));
                             border-width: acc-fs.has-focus ? 2px : 0px;
                             border-color: ThemeTokens.focus-ring;
@@ -588,7 +591,7 @@ export component ConfirmDialogOverlay inherits Rectangle {
                                 acc-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     accessible-role: button;
-                                    accessible-label: root.confirm-label;
+                                    accessible-label: root.effective-confirm-label;
                                     clicked => {
                                         root.confirm-accepted();
                                     }
@@ -599,7 +602,7 @@ export component ConfirmDialogOverlay inherits Rectangle {
                                 padding-left: 16px;
                                 padding-right: 16px;
                                 Text {
-                                    text: root.confirm-label;
+                                    text: root.effective-confirm-label;
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: ThemeTokens.text-on-solid;
@@ -615,5 +618,66 @@ export component ConfirmDialogOverlay inherits Rectangle {
 
     public function focus-cancel() {
         cnl-fs.focus();
+    }
+}
+
+export component ToastOverlay inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> is-error: false;
+
+    visible: root.text != "";
+    max-width: 420px;
+    border-radius: ThemeTokens.hud-mode ? 4px : 9px;
+    background: ThemeTokens.bg-elevated;
+    border-width: 1px;
+    border-color: root.is-error ? ThemeTokens.status-danger-border : ThemeTokens.status-active-border;
+    drop-shadow-offset-y: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-card-hover-offset-y;
+    drop-shadow-blur: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-card-hover-blur;
+    drop-shadow-color: ThemeTokens.hud-mode ? transparent : ThemeTokens.shadow-card-hover-color;
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 13px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 9px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: center;
+            if !root.is-error : Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: ThemeTokens.hud-mode ? 3px : 9px;
+                background: ThemeTokens.status-active-soft;
+                border-width: 1px;
+                border-color: ThemeTokens.status-active-border;
+
+                IconCheck {
+                    x: 3.5px;
+                    y: 3.5px;
+                    size: 11px;
+                    stroke-width: 2.5px;
+                    color: ThemeTokens.status-active-text;
+                }
+            }
+
+            if root.is-error : Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: ThemeTokens.status-danger-text;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.is-error ? ThemeTokens.status-danger-text : ThemeTokens.text-primary;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
     }
 }

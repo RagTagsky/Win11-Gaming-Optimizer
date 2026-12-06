@@ -11,15 +11,16 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::backend::{
     self, AutostartStatus, InstalledServiceItem, LiveProcessesSnapshot, ServiceFeaturePack,
     ServicesLists, SystemStatus, TuningConfig, ALLOW_APP_EXIT, APP_VERSION,
-    AUTO_PURGE_RAM_POLL_SECS, MODE_ACTION_BUSY, PENDING_RESTORE_TRIGGERED, START_IN_TRAY,
-    TIMER_LOCKED,
+    AUTO_PURGE_RAM_POLL_SECS, DEMO_MODE, MODE_ACTION_BUSY, PENDING_RESTORE_TRIGGERED,
+    START_IN_TRAY, TIMER_LOCKED,
 };
 use crate::dwm::{
     apply_dwm_dark_mode, apply_dwm_window_chrome_with_options,
     apply_window_icon_from_exe_resource,
 };
 use crate::themes::{
-    all_themes, get_theme_by_id, RgbaColor, ThemeDefinition, ThemeId, ThemePreferences,
+    all_themes, detect_system_language, get_theme_by_id, AppLanguage, RgbaColor, ThemeDefinition,
+    ThemeId, ThemePreferences,
 };
 use crate::tray::{TrayCommand, TrayController, TrayStateSnapshot};
 
@@ -32,8 +33,25 @@ slint::slint! {
         ProcessRowItem,
         ServiceRowItem,
         FeaturePackItem,
-        LogRowItem
+        LogRowItem,
+        DryRunRowItem
     } from "../slint/main.slint";
+}
+
+pub fn lang_from_window(window: &MainWindow) -> AppLanguage {
+    if window.get_is_en() {
+        AppLanguage::En
+    } else {
+        AppLanguage::Ru
+    }
+}
+
+pub fn lang_from_flag(flag: &AtomicBool) -> AppLanguage {
+    if flag.load(Ordering::SeqCst) {
+        AppLanguage::En
+    } else {
+        AppLanguage::Ru
+    }
 }
 
 pub fn rgba_to_slint_color(c: RgbaColor) -> slint::Color {
@@ -45,13 +63,13 @@ pub const fn theme_polarity_to_dwm_flag(theme: &ThemeDefinition) -> bool {
     theme.is_dark
 }
 
-pub fn build_theme_card_items(active_id: ThemeId) -> [ThemeCardItem; 8] {
+pub fn build_theme_card_items_lang(active_id: ThemeId, lang: AppLanguage) -> [ThemeCardItem; 8] {
     let themes = all_themes();
     std::array::from_fn(|idx| {
         let t = &themes[idx];
         ThemeCardItem {
             id: SharedString::from(t.id_str),
-            name_ru: SharedString::from(t.name_ru),
+            name_ru: SharedString::from(t.display_name(lang)),
             is_dark: t.is_dark,
             is_active: t.id == active_id,
             preview_bg: rgba_to_slint_color(t.preview_bg),
@@ -63,6 +81,10 @@ pub fn build_theme_card_items(active_id: ThemeId) -> [ThemeCardItem; 8] {
             preview_text: rgba_to_slint_color(t.preview_text),
         }
     })
+}
+
+pub fn build_theme_card_items(active_id: ThemeId) -> [ThemeCardItem; 8] {
+    build_theme_card_items_lang(active_id, AppLanguage::Ru)
 }
 
 pub fn extract_window_hwnd(window: &MainWindow) -> Option<isize> {
@@ -157,15 +179,43 @@ pub const fn should_poll_live_ram(
     window_visible && !is_minimized && (mini_hud || active_tab == 0)
 }
 
-pub fn apply_ram_breakdown_to_window(window: &MainWindow, bd: &backend::RamBreakdown) {
+pub const fn should_poll_live_ram_with_mode(
+    window_visible: bool,
+    is_minimized: bool,
+    mini_hud: bool,
+    active_tab: i32,
+    demo_mode: bool,
+) -> bool {
+    !demo_mode && should_poll_live_ram(window_visible, is_minimized, mini_hud, active_tab)
+}
+
+pub fn apply_ram_breakdown_to_window_lang(
+    window: &MainWindow,
+    bd: &backend::RamBreakdown,
+    lang: AppLanguage,
+) {
     window.set_ram_in_use_ratio(bd.in_use_ratio);
     window.set_ram_standby_ratio(bd.standby_ratio);
-    window.set_ram_in_use_label(SharedString::from(backend::format_gb_short_ru(bd.in_use_mb)));
-    window.set_ram_standby_label(SharedString::from(backend::format_gb_short_ru(
-        bd.standby_mb,
+    window.set_ram_in_use_label(SharedString::from(backend::format_gb_short(
+        bd.in_use_mb,
+        lang,
     )));
-    window.set_ram_free_label(SharedString::from(backend::format_gb_short_ru(bd.free_mb)));
-    window.set_ram_total_label(SharedString::from(backend::format_gb_short_ru(bd.total_mb)));
+    window.set_ram_standby_label(SharedString::from(backend::format_gb_short(
+        bd.standby_mb,
+        lang,
+    )));
+    window.set_ram_free_label(SharedString::from(backend::format_gb_short(
+        bd.free_mb,
+        lang,
+    )));
+    window.set_ram_total_label(SharedString::from(backend::format_gb_short(
+        bd.total_mb,
+        lang,
+    )));
+}
+
+pub fn apply_ram_breakdown_to_window(window: &MainWindow, bd: &backend::RamBreakdown) {
+    apply_ram_breakdown_to_window_lang(window, bd, lang_from_window(window));
 }
 
 #[cfg(target_os = "windows")]
@@ -188,12 +238,16 @@ fn start_native_window_drag(window: &MainWindow) {
 #[cfg(not(target_os = "windows"))]
 fn start_native_window_drag(_window: &MainWindow) {}
 
-pub fn apply_theme_to_window(window: &MainWindow, theme_id: ThemeId) {
+pub fn apply_theme_to_window_lang(
+    window: &MainWindow,
+    theme_id: ThemeId,
+    lang: AppLanguage,
+) {
     let t = get_theme_by_id(theme_id);
     let tokens = window.global::<ThemeTokens>();
 
     tokens.set_active_theme_id(SharedString::from(t.id_str));
-    tokens.set_active_theme_name(SharedString::from(t.name_ru));
+    tokens.set_active_theme_name(SharedString::from(t.display_name(lang)));
     tokens.set_is_dark(t.is_dark);
 
     tokens.set_bg_app(rgba_to_slint_color(t.bg_app));
@@ -271,7 +325,7 @@ pub fn apply_theme_to_window(window: &MainWindow, theme_id: ThemeId) {
         tokens.set_surface_top_highlight(slint::Color::from_argb_u8(0, 0, 0, 0));
     }
 
-    let cards = build_theme_card_items(theme_id);
+    let cards = build_theme_card_items_lang(theme_id, lang);
     window.set_theme_card_0(cards[0].clone());
     window.set_theme_card_1(cards[1].clone());
     window.set_theme_card_2(cards[2].clone());
@@ -284,10 +338,50 @@ pub fn apply_theme_to_window(window: &MainWindow, theme_id: ThemeId) {
     sync_window_dwm_chrome(window, t);
 }
 
+pub fn apply_theme_to_window(window: &MainWindow, theme_id: ThemeId) {
+    apply_theme_to_window_lang(window, theme_id, lang_from_window(window));
+}
+
+pub fn apply_language_to_window(window: &MainWindow, lang: AppLanguage) {
+    window.global::<ThemeTokens>().set_is_en(lang.is_en());
+    window.set_is_en(lang.is_en());
+    let active_theme_id = {
+        let raw = window.global::<ThemeTokens>().get_active_theme_id();
+        ThemeId::parse(raw.as_str()).unwrap_or(ThemeId::Dark)
+    };
+    apply_theme_to_window_lang(window, active_theme_id, lang);
+}
+
 pub fn apply_ui_prefs_to_window(window: &MainWindow, prefs: &ThemePreferences) {
     window.global::<ThemeTokens>().set_hud_mode(prefs.hud_mode);
     window.set_hud_mode(prefs.hud_mode);
-    apply_theme_to_window(window, prefs.theme);
+    window.global::<ThemeTokens>().set_is_en(prefs.language.is_en());
+    window.set_is_en(prefs.language.is_en());
+    apply_theme_to_window_lang(window, prefs.theme, prefs.language);
+}
+
+fn dry_run_entries_to_model(entries: &[backend::DryRunEntry]) -> ModelRc<DryRunRowItem> {
+    let rows: Vec<DryRunRowItem> = entries
+        .iter()
+        .map(|e| DryRunRowItem {
+            title: SharedString::from(&e.title),
+            detail: SharedString::from(&e.detail),
+            badge: SharedString::from(&e.badge),
+            tone: SharedString::from(&e.tone),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
+pub fn apply_dry_run_preview_to_window(window: &MainWindow, preview: &backend::DryRunPreview) {
+    window.set_dry_run_hardware_summary(SharedString::from(&preview.hardware_summary));
+    window.set_dry_run_services_summary(SharedString::from(&preview.services_summary));
+    window.set_dry_run_services_sample(SharedString::from(&preview.services_sample));
+    window.set_dry_run_processes_summary(SharedString::from(&preview.processes_summary));
+    window.set_dry_run_processes_sample(SharedString::from(&preview.processes_sample));
+    window.set_dry_run_tweak_items(dry_run_entries_to_model(&preview.tweak_items));
+    window.set_dry_run_protection_items(dry_run_entries_to_model(&preview.protection_items));
+    window.set_dry_run_rollback_items(dry_run_entries_to_model(&preview.rollback_items));
 }
 
 fn now_hms_string() -> String {
@@ -296,12 +390,18 @@ fn now_hms_string() -> String {
 
 struct UiAppState {
     runtime_root: PathBuf,
+    demo_mode: bool,
+    demo_read_root: Option<PathBuf>,
     theme_prefs: ThemePreferences,
     saved_full_size: Option<slint::PhysicalSize>,
     tuning: TuningConfig,
     latest_update_info: Option<backend::UpdateInfo>,
     processes_snap: Option<LiveProcessesSnapshot>,
     services_lists: Option<ServicesLists>,
+    dry_run_loaded: bool,
+    session_started_at: Option<std::time::Instant>,
+    last_session_duration_secs: Option<u64>,
+    clean_rollback_done: bool,
     loading_processes: bool,
     loading_services: bool,
     toggling_autostart: bool,
@@ -315,6 +415,10 @@ struct UiAppState {
 }
 
 impl UiAppState {
+    fn lang(&self) -> AppLanguage {
+        self.theme_prefs.language
+    }
+
     fn push_log(&mut self, window: &MainWindow, level: &str, message: impl Into<String>) {
         self.logs.push(LogRowItem {
             timestamp: SharedString::from(now_hms_string()),
@@ -330,24 +434,43 @@ impl UiAppState {
     }
 }
 
-fn protection_label_ru(kind: Option<&str>) -> &'static str {
-    match kind {
-        Some("os_core") => "Ядро Windows",
-        Some("self_app") => "Это приложение",
-        Some("anticheat") => "Античит",
-        Some("game_client") => "Игровой клиент",
-        Some("network_bypass") => "Zapret / Сеть",
-        _ => "Защищено",
+fn protection_label_lang(kind: Option<&str>, lang: AppLanguage) -> &'static str {
+    match (kind, lang) {
+        (Some("os_core"), AppLanguage::En) => "Windows Core",
+        (Some("os_core"), AppLanguage::Ru) => "Ядро Windows",
+        (Some("self_app"), AppLanguage::En) => "This App",
+        (Some("self_app"), AppLanguage::Ru) => "Это приложение",
+        (Some("anticheat"), AppLanguage::En) => "Anti-Cheat",
+        (Some("anticheat"), AppLanguage::Ru) => "Античит",
+        (Some("game_client"), AppLanguage::En) => "Game Client",
+        (Some("game_client"), AppLanguage::Ru) => "Игровой клиент",
+        (Some("network_bypass"), AppLanguage::En) => "Zapret / Network",
+        (Some("network_bypass"), AppLanguage::Ru) => "Zapret / Сеть",
+        (_, AppLanguage::En) => "Protected",
+        (_, AppLanguage::Ru) => "Защищено",
     }
 }
 
-fn format_mem_ru(mb: f64, count: usize) -> String {
-    let mem_part = if mb >= 1024.0 {
-        format!("{:.1} ГБ", mb / 1024.0)
-    } else if mb >= 10.0 {
-        format!("{:.0} МБ", mb.round())
-    } else {
-        format!("{:.1} МБ", mb)
+fn format_mem_lang(mb: f64, count: usize, lang: AppLanguage) -> String {
+    let mem_part = match lang {
+        AppLanguage::En => {
+            if mb >= 1024.0 {
+                format!("{:.1} GB", mb / 1024.0)
+            } else if mb >= 10.0 {
+                format!("{:.0} MB", mb.round())
+            } else {
+                format!("{:.1} MB", mb)
+            }
+        }
+        AppLanguage::Ru => {
+            if mb >= 1024.0 {
+                format!("{:.1} ГБ", mb / 1024.0)
+            } else if mb >= 10.0 {
+                format!("{:.0} МБ", mb.round())
+            } else {
+                format!("{:.1} МБ", mb)
+            }
+        }
     };
     if count > 1 {
         format!("{} ×{}", mem_part, count)
@@ -356,7 +479,27 @@ fn format_mem_ru(mb: f64, count: usize) -> String {
     }
 }
 
+fn pick_lang_str<'a>(lang: AppLanguage, en: &'a str, ru: &'a str, fallback: &'a str) -> String {
+    let primary = match lang {
+        AppLanguage::En => en.trim(),
+        AppLanguage::Ru => ru.trim(),
+    };
+    if !primary.is_empty() {
+        return primary.to_string();
+    }
+    let secondary = match lang {
+        AppLanguage::En => ru.trim(),
+        AppLanguage::Ru => en.trim(),
+    };
+    if !secondary.is_empty() {
+        secondary.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
 fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
+    let lang = state.lang();
     let Some(ref snap) = state.processes_snap else {
         return;
     };
@@ -391,9 +534,10 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
         prot_kind: Option<String>,
         disable_in_gaming: bool,
         in_startup: bool,
-        summary_ru: String,
+        summary: String,
         can_disable_hint: String,
         safety_level: String,
+        search_blob: String,
     }
 
     let mut map: std::collections::HashMap<String, AggProc> = std::collections::HashMap::new();
@@ -416,16 +560,20 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
             existing.disable_in_gaming =
                 !existing.is_protected && bl_set.contains(&key) && !prot_set.contains(&key);
         } else {
+            let disp = pick_lang_str(lang, &p.display_name_en, &p.display_name, &clean);
+            let sum = pick_lang_str(lang, &p.summary_en, &p.summary_ru, "");
+            let hint = pick_lang_str(lang, &p.can_disable_hint_en, &p.can_disable_hint, "");
+            let search_blob = format!(
+                "{} {} {} {} {} {}",
+                clean, disp, p.display_name, p.display_name_en, p.summary_ru, p.summary_en
+            )
+            .to_lowercase();
             map.insert(
                 key.clone(),
                 AggProc {
                     key,
-                    name: clean.clone(),
-                    display_name: if p.display_name.trim().is_empty() {
-                        clean
-                    } else {
-                        p.display_name.clone()
-                    },
+                    name: clean,
+                    display_name: disp,
                     is_running: true,
                     total_mb: p.memory_mb,
                     count: 1,
@@ -433,9 +581,10 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
                     prot_kind: p.protection_kind.clone(),
                     disable_in_gaming: disable,
                     in_startup: in_st,
-                    summary_ru: p.summary_ru.clone(),
-                    can_disable_hint: p.can_disable_hint.clone(),
+                    summary: sum,
+                    can_disable_hint: hint,
                     safety_level: p.safety_level.clone(),
+                    search_blob,
                 },
             );
         }
@@ -456,15 +605,29 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
         let is_prot = prot_kind.is_some();
         let disable = !is_prot && bl_set.contains(&key) && !prot_set.contains(&key);
         let in_st = startup_set.contains(&key);
+        let disp = desc
+            .map(|d| pick_lang_str(lang, &d.display_name_en, &d.display_name_ru, &clean))
+            .unwrap_or_else(|| clean.clone());
+        let sum = desc
+            .map(|d| pick_lang_str(lang, &d.summary_en, &d.summary_ru, ""))
+            .unwrap_or_default();
+        let hint = desc
+            .map(|d| pick_lang_str(lang, &d.can_disable_en, &d.can_disable_ru, ""))
+            .unwrap_or_default();
+        let search_blob = match desc {
+            Some(d) => format!(
+                "{} {} {} {} {} {}",
+                clean, disp, d.display_name_ru, d.display_name_en, d.summary_ru, d.summary_en
+            )
+            .to_lowercase(),
+            None => format!("{} {}", clean, disp).to_lowercase(),
+        };
         map.insert(
             key.clone(),
             AggProc {
                 key,
-                name: clean.clone(),
-                display_name: desc
-                    .map(|d| d.display_name_ru.clone())
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(clean),
+                name: clean,
+                display_name: disp,
                 is_running: false,
                 total_mb: 0.0,
                 count: 0,
@@ -472,11 +635,12 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
                 prot_kind,
                 disable_in_gaming: disable,
                 in_startup: in_st,
-                summary_ru: desc.map(|d| d.summary_ru.clone()).unwrap_or_default(),
-                can_disable_hint: desc.map(|d| d.can_disable_ru.clone()).unwrap_or_default(),
+                summary: sum,
+                can_disable_hint: hint,
                 safety_level: desc
                     .map(|d| d.safety_level.clone())
                     .unwrap_or_else(|| "optional".to_string()),
+                search_blob,
             },
         );
     }
@@ -523,21 +687,22 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
             if q.is_empty() {
                 return true;
             }
-            i.name.to_lowercase().contains(&q)
-                || i.display_name.to_lowercase().contains(&q)
-                || i.summary_ru.to_lowercase().contains(&q)
+            i.search_blob.contains(&q)
         })
         .map(|i| ProcessRowItem {
             key: SharedString::from(&i.key),
             name: SharedString::from(&i.name),
             display_name: SharedString::from(&i.display_name),
             is_running: i.is_running,
-            memory_label: SharedString::from(format_mem_ru(i.total_mb, i.count)),
+            memory_label: SharedString::from(format_mem_lang(i.total_mb, i.count, lang)),
             is_protected: i.is_protected,
-            protection_label: SharedString::from(protection_label_ru(i.prot_kind.as_deref())),
+            protection_label: SharedString::from(protection_label_lang(
+                i.prot_kind.as_deref(),
+                lang,
+            )),
             disable_in_gaming: i.disable_in_gaming,
             in_startup: i.in_startup,
-            summary_ru: SharedString::from(&i.summary_ru),
+            summary_ru: SharedString::from(&i.summary),
             can_disable_hint: SharedString::from(&i.can_disable_hint),
             safety_level: SharedString::from(&i.safety_level),
         })
@@ -552,31 +717,39 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
     window.set_process_items(ModelRc::new(VecModel::from(rows)));
 }
 
-fn short_pack_title(id: &str, fallback: &str) -> String {
-    match id {
-        "wifi" => "Wi-Fi".to_string(),
-        "bluetooth" => "Bluetooth".to_string(),
-        "faceit" => "FACEIT AC".to_string(),
-        "camera" => "Камера".to_string(),
-        "xbox" => "Xbox / Store".to_string(),
-        "vpn" => "VPN / PPPoE".to_string(),
-        "printer" => "Принтер".to_string(),
+fn short_pack_title_lang(id: &str, fallback: &str, lang: AppLanguage) -> String {
+    match (id, lang) {
+        ("wifi", _) => "Wi-Fi".to_string(),
+        ("bluetooth", _) => "Bluetooth".to_string(),
+        ("faceit", _) => "FACEIT AC".to_string(),
+        ("camera", AppLanguage::En) => "Webcam".to_string(),
+        ("camera", AppLanguage::Ru) => "Камера".to_string(),
+        ("xbox", _) => "Xbox / Store".to_string(),
+        ("vpn", _) => "VPN / PPPoE".to_string(),
+        ("printer", AppLanguage::En) => "Printer".to_string(),
+        ("printer", AppLanguage::Ru) => "Принтер".to_string(),
         _ => fallback.to_string(),
     }
 }
 
-fn service_status_label_ru(st: &str) -> &'static str {
-    match st {
-        "Running" => "Работает",
-        "Stopped" => "Остановлена",
-        "StartPending" => "Запуск…",
-        "StopPending" => "Остановка…",
-        "Paused" => "Пауза",
+fn service_status_label_lang(st: &str, lang: AppLanguage) -> &'static str {
+    match (st, lang) {
+        ("Running", AppLanguage::En) => "Running",
+        ("Running", AppLanguage::Ru) => "Работает",
+        ("Stopped", AppLanguage::En) => "Stopped",
+        ("Stopped", AppLanguage::Ru) => "Остановлена",
+        ("StartPending", AppLanguage::En) => "Starting…",
+        ("StartPending", AppLanguage::Ru) => "Запуск…",
+        ("StopPending", AppLanguage::En) => "Stopping…",
+        ("StopPending", AppLanguage::Ru) => "Остановка…",
+        ("Paused", AppLanguage::En) => "Paused",
+        ("Paused", AppLanguage::Ru) => "Пауза",
         _ => "",
     }
 }
 
 fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
+    let lang = state.lang();
     let Some(ref lists) = state.services_lists else {
         return;
     };
@@ -600,12 +773,17 @@ fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
     let packs: Vec<FeaturePackItem> = lists
         .feature_packs
         .iter()
-        .map(|p: &ServiceFeaturePack| FeaturePackItem {
-            id: SharedString::from(&p.id),
-            title: SharedString::from(&p.title),
-            short_title: SharedString::from(short_pack_title(&p.id, &p.title)),
-            description: SharedString::from(&p.description),
-            keep_enabled_in_game: p.keep_enabled_in_game,
+        .map(|p: &ServiceFeaturePack| {
+            let title = pick_lang_str(lang, &p.title_en, &p.title, &p.id);
+            let description = pick_lang_str(lang, &p.description_en, &p.description, "");
+            let short = short_pack_title_lang(&p.id, &title, lang);
+            FeaturePackItem {
+                id: SharedString::from(&p.id),
+                title: SharedString::from(&title),
+                short_title: SharedString::from(short),
+                description: SharedString::from(&description),
+                keep_enabled_in_game: p.keep_enabled_in_game,
+            }
         })
         .collect();
     window.set_feature_packs(ModelRc::new(VecModel::from(packs)));
@@ -627,17 +805,22 @@ fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
             s.name.to_lowercase().contains(&q)
                 || s.display_name.to_lowercase().contains(&q)
                 || s.summary_ru.to_lowercase().contains(&q)
+                || s.summary_en.to_lowercase().contains(&q)
         })
-        .map(|s| ServiceRowItem {
-            name: SharedString::from(&s.name),
-            display_name: SharedString::from(&s.display_name),
-            status_label: SharedString::from(service_status_label_ru(&s.status)),
-            is_running: s.status == "Running",
-            is_core_locked: s.is_core_locked,
-            disable_in_gaming: !s.is_core_locked && s.disable_in_gaming,
-            summary_ru: SharedString::from(&s.summary_ru),
-            can_disable_hint: SharedString::from(&s.can_disable_hint),
-            safety_level: SharedString::from(&s.safety_level),
+        .map(|s| {
+            let sum = pick_lang_str(lang, &s.summary_en, &s.summary_ru, "");
+            let hint = pick_lang_str(lang, &s.can_disable_hint_en, &s.can_disable_hint, "");
+            ServiceRowItem {
+                name: SharedString::from(&s.name),
+                display_name: SharedString::from(&s.display_name),
+                status_label: SharedString::from(service_status_label_lang(&s.status, lang)),
+                is_running: s.status == "Running",
+                is_core_locked: s.is_core_locked,
+                disable_in_gaming: !s.is_core_locked && s.disable_in_gaming,
+                summary_ru: SharedString::from(&sum),
+                can_disable_hint: SharedString::from(&hint),
+                safety_level: SharedString::from(&s.safety_level),
+            }
         })
         .collect();
 
@@ -653,7 +836,60 @@ fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
     window.set_service_items(ModelRc::new(VecModel::from(rows)));
 }
 
-fn apply_status_to_window(window: &MainWindow, status: &SystemStatus) {
+fn refresh_dry_run_model(state: &mut UiAppState, window: &MainWindow) {
+    let root_opt = if state.demo_mode {
+        state.demo_read_root.as_deref()
+    } else {
+        Some(state.runtime_root.as_path())
+    };
+    let preview = backend::build_dry_run_preview(root_opt, &state.tuning, state.lang(), state.demo_mode);
+    apply_dry_run_preview_to_window(window, &preview);
+    state.dry_run_loaded = true;
+}
+
+fn default_update_status_text(lang: AppLanguage) -> String {
+    match lang {
+        AppLanguage::En => format!("Up to date: v{}.", APP_VERSION),
+        AppLanguage::Ru => format!("Установлена актуальная версия v{}.", APP_VERSION),
+    }
+}
+
+fn refresh_update_status_text(state: &UiAppState, window: &MainWindow) {
+    let lang = state.lang();
+    if window.get_is_checking_updates() || window.get_is_installing_update() {
+        return;
+    }
+    if let Some(ref info) = state.latest_update_info {
+        let msg = if info.has_update {
+            match lang {
+                AppLanguage::En => format!(
+                    "Update available: v{} (current v{}).",
+                    info.latest_version, info.current_version
+                ),
+                AppLanguage::Ru => format!(
+                    "Доступно обновление v{} (текущая v{}).",
+                    info.latest_version, info.current_version
+                ),
+            }
+        } else {
+            match lang {
+                AppLanguage::En => format!(
+                    "Up to date: v{} (latest release v{}).",
+                    info.current_version, info.latest_version
+                ),
+                AppLanguage::Ru => format!(
+                    "Установлена актуальная версия v{} (последний релиз v{}).",
+                    info.current_version, info.latest_version
+                ),
+            }
+        };
+        window.set_update_status_text(SharedString::from(msg));
+    } else if !window.get_update_is_error() {
+        window.set_update_status_text(SharedString::from(default_update_status_text(lang)));
+    }
+}
+
+fn apply_status_to_window_lang(window: &MainWindow, status: &SystemStatus, lang: AppLanguage) {
     window.set_mode(SharedString::from(&status.mode));
     window.set_active_since(SharedString::from(
         status.active_since.as_deref().unwrap_or(""),
@@ -664,13 +900,39 @@ fn apply_status_to_window(window: &MainWindow, status: &SystemStatus) {
     window.set_display_summary(SharedString::from(&status.hardware.display));
     window.set_dpc_latency(SharedString::from(&status.hardware.dpc_latency));
     window.set_mpo_status(SharedString::from(&status.hardware.mpo_status));
+    let fallback_tr = backend::tr(lang, "1.000 ms (Default)", "1.000 мс (штатный)");
     let tr = status
         .hardware
         .timer_resolution
         .as_deref()
-        .unwrap_or("1.000 мс (штатный)");
+        .unwrap_or(fallback_tr);
     window.set_timer_resolution(SharedString::from(tr));
-    window.set_timer_locked(TIMER_LOCKED.load(Ordering::SeqCst) || tr.contains("зафиксировано"));
+    let tr_low = tr.to_ascii_lowercase();
+    window.set_timer_locked(
+        TIMER_LOCKED.load(Ordering::SeqCst)
+            || tr.contains("зафиксировано")
+            || tr_low.contains("locked"),
+    );
+}
+
+fn fallback_status_from_window(window: &MainWindow) -> SystemStatus {
+    SystemStatus {
+        mode: window.get_mode().to_string(),
+        profile: "aaa".to_string(),
+        hardware: backend::HardwareInfo {
+            cpu: window.get_cpu_name().to_string(),
+            gpu: window.get_gpu_name().to_string(),
+            ram: window.get_ram_summary().to_string(),
+            display: window.get_display_summary().to_string(),
+            dpc_latency: window.get_dpc_latency().to_string(),
+            mpo_status: window.get_mpo_status().to_string(),
+            timer_resolution: Some(window.get_timer_resolution().to_string()),
+        },
+        active_since: {
+            let s = window.get_active_since().to_string();
+            if s.trim().is_empty() { None } else { Some(s) }
+        },
+    }
 }
 
 fn apply_tuning_to_window(window: &MainWindow, cfg: &TuningConfig) {
@@ -686,49 +948,194 @@ fn apply_autostart_to_window(window: &MainWindow, st: &AutostartStatus) {
     window.set_autostart_warning(SharedString::from(st.warning.as_deref().unwrap_or("")));
 }
 
+fn apply_language_change(
+    state: &mut UiAppState,
+    window: &MainWindow,
+    lang_flag: &AtomicBool,
+    new_lang: AppLanguage,
+) {
+    if state.theme_prefs.language == new_lang {
+        return;
+    }
+    state.theme_prefs.set_language(new_lang);
+    lang_flag.store(new_lang.is_en(), Ordering::SeqCst);
+    let save_res = if state.demo_mode {
+        Ok(PathBuf::new())
+    } else {
+        state.theme_prefs.save_to_runtime(&state.runtime_root)
+    };
+    apply_language_to_window(window, new_lang);
+    refresh_update_status_text(state, window);
+    refresh_processes_model(state, window);
+    refresh_services_model(state, window);
+    if state.dry_run_loaded || window.get_active_tab() == 5 {
+        refresh_dry_run_model(state, window);
+    }
+    if state.demo_mode {
+        let demo_st = backend::build_demo_system_status(new_lang);
+        apply_status_to_window_lang(window, &demo_st, new_lang);
+        window.set_timer_locked(true);
+        apply_ram_breakdown_to_window_lang(window, &backend::build_demo_ram_breakdown(), new_lang);
+    } else {
+        if let Ok(st_now) = backend::read_system_status_sync_lang(new_lang) {
+            apply_status_to_window_lang(window, &st_now, new_lang);
+        }
+        if should_poll_live_ram(
+            true,
+            window.window().is_minimized(),
+            window.get_mini_hud(),
+            window.get_active_tab(),
+        ) {
+            if let Some(bd) = backend::query_ram_breakdown_sync() {
+                apply_ram_breakdown_to_window_lang(window, &bd, new_lang);
+            }
+        }
+    }
+    state.push_log(
+        window,
+        "info",
+        backend::tr(
+            new_lang,
+            "Interface language switched to English (EN).",
+            "Язык интерфейса переключён на русский (RU).",
+        ),
+    );
+    if let Err(e) = save_res {
+        state.push_log(window, "warn", e);
+    }
+}
+
 pub fn run_native_app() {
-    let start_in_tray = std::env::args()
-        .skip(1)
-        .any(|a| a.eq_ignore_ascii_case("--tray") || a.eq_ignore_ascii_case("--minimized"));
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let launch_opts = backend::parse_launch_args(&raw_args);
+    let start_in_tray = launch_opts.start_in_tray;
+    let demo_mode = launch_opts.demo_mode;
     START_IN_TRAY.store(start_in_tray, Ordering::SeqCst);
+    DEMO_MODE.store(demo_mode, Ordering::SeqCst);
 
     #[cfg(target_os = "windows")]
-    let _single_instance_guard = match backend::win_hw::acquire_single_instance_or_wake(!start_in_tray) {
+    if !demo_mode && !backend::win_hw::is_current_process_elevated() {
+        let elev_lang = launch_opts
+            .lang_override
+            .unwrap_or_else(detect_system_language);
+        match backend::win_hw::relaunch_self_elevated(&raw_args, start_in_tray, elev_lang) {
+            Ok(()) | Err(backend::win_hw::SelfElevationError::Cancelled) => return,
+            Err(backend::win_hw::SelfElevationError::Failed(msg)) => {
+                let title = backend::tr(
+                    elev_lang,
+                    "Ultra Gaming Mode — Administrator Required",
+                    "Ultra Gaming Mode — Требуются права администратора",
+                );
+                backend::win_hw::show_error_message_box(title, &msg);
+                return;
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    let _single_instance_guard = match backend::win_hw::acquire_single_instance_or_wake_for_mode(
+        !start_in_tray,
+        demo_mode,
+    ) {
         Some(h) => h,
         None => return,
     };
 
-    let runtime_root = backend::get_workspace_root();
-    let theme_prefs = ThemePreferences::load_from_runtime(&runtime_root);
-    let initial_tuning = backend::load_tuning_from_disk(&runtime_root);
-    let initial_mode = backend::read_current_mode_fast(&runtime_root);
+    let (runtime_root, demo_read_root, mut theme_prefs, initial_tuning, initial_mode) = if demo_mode {
+        let ro_root = backend::resolve_demo_read_only_root();
+        let prefs = ThemePreferences::load_readonly(ro_root.as_deref());
+        let tuning = ro_root
+            .as_deref()
+            .map(backend::load_tuning_from_disk)
+            .unwrap_or_default();
+        (
+            ro_root.clone().unwrap_or_default(),
+            ro_root,
+            prefs,
+            tuning,
+            "Gaming".to_string(),
+        )
+    } else {
+        let root = backend::get_workspace_root();
+        let prefs = ThemePreferences::load_from_runtime(&root);
+        let tuning = backend::load_tuning_from_disk(&root);
+        let mode = backend::read_current_mode_fast(&root);
+        if mode == "Gaming" && tuning.auto_lock_timer_in_gaming {
+            let _ = backend::timer::lock_timer_resolution_05ms();
+        }
+        (root, None, prefs, tuning, mode)
+    };
 
-    if initial_mode == "Gaming" && initial_tuning.auto_lock_timer_in_gaming {
-        let _ = backend::timer::lock_timer_resolution_05ms();
+    if let Some(lang) = launch_opts.lang_override {
+        theme_prefs.set_language(lang);
+    }
+    if let Some(ref raw_theme) = launch_opts.theme_override {
+        if let Some(id) = ThemeId::parse(raw_theme) {
+            theme_prefs.select_theme(id);
+        }
+    }
+    if let Some(hud) = launch_opts.hud_override {
+        theme_prefs.set_hud_mode(hud);
     }
 
+    let active_lang = theme_prefs.language;
+    let current_lang = Arc::new(AtomicBool::new(active_lang.is_en()));
+
     let window = MainWindow::new().expect("Не удалось инициализировать нативное окно Slint");
+    window.set_demo_mode(demo_mode);
+    window.set_show_star_banner(theme_prefs.should_show_star_banner(demo_mode));
     window.set_app_version(SharedString::from(APP_VERSION));
     window.set_latest_version(SharedString::from(APP_VERSION));
-    window.set_update_status_text(SharedString::from(format!(
-        "Установлена актуальная версия v{}.",
-        APP_VERSION
-    )));
+    window.set_update_status_text(SharedString::from(default_update_status_text(active_lang)));
     apply_fonts_to_window(&window);
     apply_ui_prefs_to_window(&window, &theme_prefs);
     apply_tuning_to_window(&window, &initial_tuning);
-    let (init_disabled_services, init_disabled_processes) =
-        backend::compute_initial_disabled_counts(&runtime_root);
-    window.set_disabled_services_count(init_disabled_services as i32);
-    window.set_disabled_processes_count(init_disabled_processes as i32);
 
-    if let Ok(st) = backend::read_system_status_sync() {
-        apply_status_to_window(&window, &st);
-    }
-    if !start_in_tray {
-        if let Some(bd) = backend::query_ram_breakdown_sync() {
-            apply_ram_breakdown_to_window(&window, &bd);
+    let (init_procs_snap, init_svcs_lists) = if demo_mode {
+        let demo_status = backend::build_demo_system_status(active_lang);
+        apply_status_to_window_lang(&window, &demo_status, active_lang);
+        window.set_timer_locked(true);
+        apply_ram_breakdown_to_window_lang(
+            &window,
+            &backend::build_demo_ram_breakdown(),
+            active_lang,
+        );
+        apply_autostart_to_window(
+            &window,
+            &AutostartStatus {
+                enabled: true,
+                start_in_tray: true,
+                task_exists: true,
+                path_matches: true,
+                is_elevated_task: true,
+                current_exe_path: String::new(),
+                registered_command: None,
+                is_admin_session: true,
+                warning: None,
+            },
+        );
+        (
+            Some(backend::build_demo_processes_snapshot(demo_read_root.as_deref())),
+            Some(backend::build_demo_services_lists(demo_read_root.as_deref())),
+        )
+    } else {
+        let (init_disabled_services, init_disabled_processes) =
+            backend::compute_initial_disabled_counts(&runtime_root);
+        window.set_disabled_services_count(init_disabled_services as i32);
+        window.set_disabled_processes_count(init_disabled_processes as i32);
+        if let Ok(st) = backend::read_system_status_sync_lang(active_lang) {
+            apply_status_to_window_lang(&window, &st, active_lang);
         }
+        if !start_in_tray {
+            if let Some(bd) = backend::query_ram_breakdown_sync() {
+                apply_ram_breakdown_to_window_lang(&window, &bd, active_lang);
+            }
+        }
+        (None, None)
+    };
+
+    if let Some(tab_idx) = launch_opts.tab_override {
+        window.set_active_tab(tab_idx);
     }
 
     let window_visible = Arc::new(AtomicBool::new(!start_in_tray));
@@ -736,10 +1143,17 @@ pub fn run_native_app() {
     let sync_ram_polling = {
         let ram_poll_timer = ram_poll_timer.clone();
         let window_visible = window_visible.clone();
+        let lang_flag = current_lang.clone();
         move |w: &MainWindow| {
             let vis = window_visible.load(Ordering::SeqCst);
             let is_min = w.window().is_minimized();
-            if !should_poll_live_ram(vis, is_min, w.get_mini_hud(), w.get_active_tab()) {
+            if !should_poll_live_ram_with_mode(
+                vis,
+                is_min,
+                w.get_mini_hud(),
+                w.get_active_tab(),
+                demo_mode,
+            ) {
                 if ram_poll_timer.running() {
                     ram_poll_timer.stop();
                 }
@@ -759,11 +1173,12 @@ pub fn run_native_app() {
             }
             if !ram_poll_timer.running() {
                 if let Some(bd) = backend::query_ram_breakdown_sync() {
-                    apply_ram_breakdown_to_window(w, &bd);
+                    apply_ram_breakdown_to_window_lang(w, &bd, lang_from_flag(&lang_flag));
                 }
                 let weak_t = w.as_weak();
                 let timer_inner = ram_poll_timer.clone();
                 let vis_t = window_visible.clone();
+                let lang_t = lang_flag.clone();
                 ram_poll_timer.start(
                     slint::TimerMode::Repeated,
                     std::time::Duration::from_millis(1500),
@@ -780,18 +1195,23 @@ pub fn run_native_app() {
                             .unwrap_or(true);
                         #[cfg(not(target_os = "windows"))]
                         let hw_now = true;
-                        if !should_poll_live_ram(
+                        if !should_poll_live_ram_with_mode(
                             vis_now,
                             min_now,
                             w_tick.get_mini_hud(),
                             w_tick.get_active_tab(),
+                            demo_mode,
                         ) || !hw_now
                         {
                             timer_inner.stop();
                             return;
                         }
                         if let Some(bd) = backend::query_ram_breakdown_sync() {
-                            apply_ram_breakdown_to_window(&w_tick, &bd);
+                            apply_ram_breakdown_to_window_lang(
+                                &w_tick,
+                                &bd,
+                                lang_from_flag(&lang_t),
+                            );
                         }
                     },
                 );
@@ -799,14 +1219,26 @@ pub fn run_native_app() {
         }
     };
 
+    let session_started_at = if !demo_mode && (initial_mode == "Gaming" || initial_mode == "Armed") {
+        Some(std::time::Instant::now())
+    } else {
+        None
+    };
+
     let state = Arc::new(Mutex::new(UiAppState {
         runtime_root: runtime_root.clone(),
+        demo_mode,
+        demo_read_root: demo_read_root.clone(),
         theme_prefs,
         saved_full_size: None,
         tuning: initial_tuning,
         latest_update_info: None,
-        processes_snap: None,
-        services_lists: None,
+        processes_snap: init_procs_snap,
+        services_lists: init_svcs_lists,
+        dry_run_loaded: false,
+        session_started_at,
+        last_session_duration_secs: None,
+        clean_rollback_done: false,
         loading_processes: false,
         loading_services: false,
         toggling_autostart: false,
@@ -821,19 +1253,82 @@ pub fn run_native_app() {
 
     {
         let mut st = state.lock().unwrap();
-        st.push_log(
-            &window,
-            "info",
-            format!(
-                "Нативный интерфейс Slint инициализирован (v{}, тема «{}», профиль AAA).",
-                APP_VERSION,
-                get_theme_by_id(theme_prefs.theme).name_ru
+        let theme_name = get_theme_by_id(theme_prefs.theme).display_name(active_lang);
+        let init_msg = match (demo_mode, active_lang) {
+            (true, AppLanguage::En) => format!(
+                "Native Slint UI initialized in DEMO mode (v{}, theme \"{}\", system changes disabled).",
+                APP_VERSION, theme_name
             ),
-        );
-        for (lvl, msg) in backend::take_startup_migration_logs() {
-            st.push_log(&window, &lvl, msg);
+            (true, AppLanguage::Ru) => format!(
+                "Нативный интерфейс Slint инициализирован в ДЕМО-РЕЖИМЕ (v{}, тема «{}», системные изменения отключены).",
+                APP_VERSION, theme_name
+            ),
+            (false, AppLanguage::En) => format!(
+                "Native Slint UI initialized (v{}, theme \"{}\", AAA pipeline).",
+                APP_VERSION, theme_name
+            ),
+            (false, AppLanguage::Ru) => format!(
+                "Нативный интерфейс Slint инициализирован (v{}, тема «{}», профиль AAA).",
+                APP_VERSION, theme_name
+            ),
+        };
+        st.push_log(&window, "info", init_msg);
+        if demo_mode {
+            refresh_processes_model(&mut st, &window);
+            refresh_services_model(&mut st, &window);
+            refresh_dry_run_model(&mut st, &window);
+        } else {
+            for (lvl, msg) in backend::take_startup_migration_logs() {
+                st.push_log(&window, &lvl, msg);
+            }
+            if window.get_active_tab() == 5 {
+                refresh_dry_run_model(&mut st, &window);
+            }
         }
     }
+
+    let toast_timer = Rc::new(slint::Timer::default());
+    let show_toast = {
+        let weak = window.as_weak();
+        let toast_timer = toast_timer.clone();
+        move |msg: &str, is_error: bool| {
+            if let Some(w) = weak.upgrade() {
+                w.set_toast_is_error(is_error);
+                w.set_toast_text(SharedString::from(msg));
+            }
+            toast_timer.stop();
+            let weak_clear = weak.clone();
+            toast_timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(3500),
+                move || {
+                    if let Some(w) = weak_clear.upgrade() {
+                        w.set_toast_text(SharedString::default());
+                        w.set_toast_is_error(false);
+                    }
+                },
+            );
+        }
+    };
+
+    let reject_if_demo = {
+        let state = state.clone();
+        let show_toast = show_toast.clone();
+        move |w: &MainWindow| -> bool {
+            if !demo_mode {
+                return false;
+            }
+            let mut st = state.lock().unwrap();
+            let msg = backend::tr(
+                st.lang(),
+                "Demo mode: system changes are disabled",
+                "Демо-режим: системные изменения отключены",
+            );
+            show_toast(msg, false);
+            st.push_log(w, "info", msg);
+            true
+        }
+    };
 
     // Initialize native system tray on UI thread (with lazy retry if Explorer taskbar is not ready at logon)
     let (tray_tx, tray_rx) = mpsc::channel::<TrayCommand>();
@@ -842,20 +1337,28 @@ pub fn run_native_app() {
     let tray_tip_rx = Arc::new(Mutex::new(tray_tip_rx));
     let initial_tray_snap = TrayStateSnapshot {
         mode: initial_mode.clone(),
-        timer_locked: TIMER_LOCKED.load(Ordering::SeqCst),
+        timer_locked: if demo_mode {
+            true
+        } else {
+            TIMER_LOCKED.load(Ordering::SeqCst)
+        },
         mode_action_busy: MODE_ACTION_BUSY.load(Ordering::SeqCst),
+        lang: active_lang,
     };
     let initial_tray = match TrayController::new(&initial_tray_snap, tray_tx.clone(), None) {
         Ok(ctrl) => Some(ctrl),
         Err(e) => {
-            state.lock().unwrap().push_log(
-                &window,
-                "warn",
-                format!(
+            let warn_msg = match active_lang {
+                AppLanguage::En => format!(
+                    "System tray is currently unavailable ({}); retrying automatically.",
+                    e
+                ),
+                AppLanguage::Ru => format!(
                     "Системный трей пока недоступен ({}); повторная инициализация выполнится автоматически.",
                     e
                 ),
-            );
+            };
+            state.lock().unwrap().push_log(&window, "warn", warn_msg);
             None
         }
     };
@@ -865,11 +1368,22 @@ pub fn run_native_app() {
         let tray_controller = tray_controller.clone();
         let tray_tx = tray_tx.clone();
         let runtime_root = runtime_root.clone();
+        let lang_flag = current_lang.clone();
         move || -> bool {
+            let mode = if demo_mode {
+                "Gaming".to_string()
+            } else {
+                backend::read_current_mode_fast(&runtime_root)
+            };
             let snap = TrayStateSnapshot {
-                mode: backend::read_current_mode_fast(&runtime_root),
-                timer_locked: TIMER_LOCKED.load(Ordering::SeqCst),
+                mode,
+                timer_locked: if demo_mode {
+                    true
+                } else {
+                    TIMER_LOCKED.load(Ordering::SeqCst)
+                },
                 mode_action_busy: MODE_ACTION_BUSY.load(Ordering::SeqCst),
+                lang: lang_from_flag(&lang_flag),
             };
             let mut borrow = tray_controller.borrow_mut();
             if let Some(ref ctrl) = *borrow {
@@ -978,8 +1492,13 @@ pub fn run_native_app() {
         window.on_toggle_hud_mode(move || {
             if let Some(w) = weak.upgrade() {
                 let mut st = state.lock().unwrap();
+                let lang = st.lang();
                 let enabled = st.theme_prefs.toggle_hud_mode();
-                let save_res = st.theme_prefs.save_to_runtime(&st.runtime_root);
+                let save_res = if st.demo_mode {
+                    Ok(PathBuf::new())
+                } else {
+                    st.theme_prefs.save_to_runtime(&st.runtime_root)
+                };
                 w.global::<ThemeTokens>().set_hud_mode(enabled);
                 w.set_hud_mode(enabled);
                 let theme = get_theme_by_id(st.theme_prefs.theme);
@@ -987,10 +1506,12 @@ pub fn run_native_app() {
                 st.push_log(
                     &w,
                     "info",
-                    format!(
-                        "Тактический стиль HUD: {}.",
-                        if enabled { "Включён" } else { "Отключён" }
-                    ),
+                    match (enabled, lang) {
+                        (true, AppLanguage::En) => "Tactical HUD style: Enabled.",
+                        (false, AppLanguage::En) => "Tactical HUD style: Disabled.",
+                        (true, AppLanguage::Ru) => "Тактический стиль HUD: Включён.",
+                        (false, AppLanguage::Ru) => "Тактический стиль HUD: Отключён.",
+                    },
                 );
                 if let Err(e) = save_res {
                     st.push_log(&w, "warn", e);
@@ -1010,12 +1531,12 @@ pub fn run_native_app() {
                     w.set_is_maximized(false);
                 }
                 let cur_size = w.window().size();
-                let theme = {
+                let (theme, lang) = {
                     let mut st = state.lock().unwrap();
                     if cur_size.width >= 800 && cur_size.height >= 500 {
                         st.saved_full_size = Some(cur_size);
                     }
-                    get_theme_by_id(st.theme_prefs.theme)
+                    (get_theme_by_id(st.theme_prefs.theme), st.lang())
                 };
                 w.set_mini_hud(true);
                 w.window().set_size(slint::LogicalSize::new(388.0, 248.0));
@@ -1030,8 +1551,14 @@ pub fn run_native_app() {
                     }
                 });
                 sync_window_dwm_chrome_with_options(&w, theme, true);
-                if let Some(bd) = backend::query_ram_breakdown_sync() {
-                    apply_ram_breakdown_to_window(&w, &bd);
+                if demo_mode {
+                    apply_ram_breakdown_to_window_lang(
+                        &w,
+                        &backend::build_demo_ram_breakdown(),
+                        lang,
+                    );
+                } else if let Some(bd) = backend::query_ram_breakdown_sync() {
+                    apply_ram_breakdown_to_window_lang(&w, &bd, lang);
                 }
                 sync_ram_polling(&w);
                 w.invoke_focus_root();
@@ -1084,18 +1611,27 @@ pub fn run_native_app() {
         });
     }
 
-    // Theme Polarity Smart Toggle & 4x2 Grid Theme Selection
+    // Theme Polarity Smart Toggle, 4x2 Grid Theme Selection & Bilingual RU/EN Switching
     {
         let weak = window.as_weak();
         let state = state.clone();
         window.on_toggle_theme_polarity(move || {
             if let Some(w) = weak.upgrade() {
                 let mut st = state.lock().unwrap();
+                let lang = st.lang();
                 let next_id = st.theme_prefs.toggle_polarity();
-                let save_res = st.theme_prefs.save_to_runtime(&st.runtime_root);
+                let save_res = if st.demo_mode {
+                    Ok(PathBuf::new())
+                } else {
+                    st.theme_prefs.save_to_runtime(&st.runtime_root)
+                };
                 apply_ui_prefs_to_window(&w, &st.theme_prefs);
-                let name = get_theme_by_id(next_id).name_ru;
-                st.push_log(&w, "info", format!("Переключена тема оформления: «{}».", name));
+                let name = get_theme_by_id(next_id).display_name(lang);
+                let msg = match lang {
+                    AppLanguage::En => format!("Switched UI theme: \"{}\".", name),
+                    AppLanguage::Ru => format!("Переключена тема оформления: «{}».", name),
+                };
+                st.push_log(&w, "info", msg);
                 if let Err(e) = save_res {
                     st.push_log(&w, "warn", e);
                 }
@@ -1109,14 +1645,82 @@ pub fn run_native_app() {
             if let Some(w) = weak.upgrade() {
                 if let Some(id) = ThemeId::parse(raw_id.as_str()) {
                     let mut st = state.lock().unwrap();
+                    let lang = st.lang();
                     st.theme_prefs.select_theme(id);
-                    let save_res = st.theme_prefs.save_to_runtime(&st.runtime_root);
+                    let save_res = if st.demo_mode {
+                        Ok(PathBuf::new())
+                    } else {
+                        st.theme_prefs.save_to_runtime(&st.runtime_root)
+                    };
                     apply_ui_prefs_to_window(&w, &st.theme_prefs);
-                    let name = get_theme_by_id(id).name_ru;
-                    st.push_log(&w, "info", format!("Выбрана тема оформления: «{}».", name));
+                    let name = get_theme_by_id(id).display_name(lang);
+                    let msg = match lang {
+                        AppLanguage::En => format!("Selected UI theme: \"{}\".", name),
+                        AppLanguage::Ru => format!("Выбрана тема оформления: «{}».", name),
+                    };
+                    st.push_log(&w, "info", msg);
                     if let Err(e) = save_res {
                         st.push_log(&w, "warn", e);
                     }
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let lang_flag = current_lang.clone();
+        let sync_tray = sync_tray.clone();
+        window.on_toggle_language(move || {
+            if let Some(w) = weak.upgrade() {
+                let next_lang = {
+                    let mut st = state.lock().unwrap();
+                    let next = st.lang().toggle();
+                    apply_language_change(&mut st, &w, &lang_flag, next);
+                    next
+                };
+                let _ = sync_tray();
+                if !demo_mode && w.get_active_tab() == 3 {
+                    let weak_bg = weak.clone();
+                    std::thread::spawn(move || {
+                        if let Ok(auto_st) = backend::get_autostart_status_sync_lang(next_lang) {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w_ui) = weak_bg.upgrade() {
+                                    apply_autostart_to_window(&w_ui, &auto_st);
+                                }
+                            });
+                        }
+                    });
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let lang_flag = current_lang.clone();
+        let sync_tray = sync_tray.clone();
+        window.on_select_language(move |raw_lang| {
+            let Some(next_lang) = AppLanguage::parse(raw_lang.as_str()) else {
+                return;
+            };
+            if let Some(w) = weak.upgrade() {
+                {
+                    let mut st = state.lock().unwrap();
+                    apply_language_change(&mut st, &w, &lang_flag, next_lang);
+                }
+                let _ = sync_tray();
+                if !demo_mode && w.get_active_tab() == 3 {
+                    let weak_bg = weak.clone();
+                    std::thread::spawn(move || {
+                        if let Ok(auto_st) = backend::get_autostart_status_sync_lang(next_lang) {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w_ui) = weak_bg.upgrade() {
+                                    apply_autostart_to_window(&w_ui, &auto_st);
+                                }
+                            });
+                        }
+                    });
                 }
             }
         });
@@ -1127,6 +1731,15 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         move || {
+            if demo_mode {
+                if let Some(w) = weak.upgrade() {
+                    let mut st = state.lock().unwrap();
+                    let ro = st.demo_read_root.clone();
+                    st.processes_snap = Some(backend::build_demo_processes_snapshot(ro.as_deref()));
+                    refresh_processes_model(&mut st, &w);
+                }
+                return;
+            }
             {
                 let mut st = state.lock().unwrap();
                 if st.loading_processes {
@@ -1164,6 +1777,15 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         move || {
+            if demo_mode {
+                if let Some(w) = weak.upgrade() {
+                    let mut st = state.lock().unwrap();
+                    let ro = st.demo_read_root.clone();
+                    st.services_lists = Some(backend::build_demo_services_lists(ro.as_deref()));
+                    refresh_services_model(&mut st, &w);
+                }
+                return;
+            }
             {
                 let mut st = state.lock().unwrap();
                 if st.loading_services {
@@ -1196,16 +1818,25 @@ pub fn run_native_app() {
         }
     };
 
-    // Lazy load processes & services when switching tabs (non-blocking) + sync RAM bar polling
+    // Lazy load processes, services, autostart & Dry-Run preview when switching tabs + sync RAM bar polling
     {
         let weak = window.as_weak();
         let state = state.clone();
         let spawn_processes_refresh = spawn_processes_refresh.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
         let sync_ram_polling = sync_ram_polling.clone();
+        let lang_flag = current_lang.clone();
         window.on_tab_selected(move |tab_idx| {
             if let Some(w) = weak.upgrade() {
                 sync_ram_polling(&w);
+                if tab_idx == 5 {
+                    let mut st = state.lock().unwrap();
+                    refresh_dry_run_model(&mut st, &w);
+                    return;
+                }
+            }
+            if demo_mode {
+                return;
             }
             let (need_procs, need_svcs) = {
                 let st = state.lock().unwrap();
@@ -1220,8 +1851,9 @@ pub fn run_native_app() {
                 spawn_services_refresh();
             } else if tab_idx == 3 {
                 let weak_bg = weak.clone();
+                let lang_now = lang_from_flag(&lang_flag);
                 std::thread::spawn(move || {
-                    if let Ok(auto_st) = backend::get_autostart_status_sync() {
+                    if let Ok(auto_st) = backend::get_autostart_status_sync_lang(lang_now) {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = weak_bg.upgrade() {
                                 apply_autostart_to_window(&w, &auto_st);
@@ -1239,9 +1871,10 @@ pub fn run_native_app() {
         let state = state.clone();
         let sync_tray = sync_tray.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_toggle_mode(move || {
             let Some(w) = weak.upgrade() else { return };
-            if w.get_is_busy() {
+            if reject_if_demo(&w) || w.get_is_busy() {
                 return;
             }
             let cur_mode = w.get_mode().to_string();
@@ -1255,34 +1888,71 @@ pub fn run_native_app() {
                 "Enable"
             };
             w.set_is_busy(true);
-            state.lock().unwrap().push_log(
-                &w,
-                "info",
-                if action == "Enable" {
-                    "Включение игрового режима AAA…"
-                } else {
-                    "Возврат штатного режима Windows…"
-                },
-            );
+            let (lang, root) = {
+                let mut st = state.lock().unwrap();
+                let lang = st.lang();
+                let msg = match (action, lang) {
+                    ("Enable", AppLanguage::En) => "Enabling AAA Gaming Mode…",
+                    ("Enable", AppLanguage::Ru) => "Включение игрового режима AAA…",
+                    (_, AppLanguage::En) => "Restoring normal Windows state…",
+                    (_, AppLanguage::Ru) => "Возврат штатного режима Windows…",
+                };
+                st.push_log(&w, "info", msg);
+                (lang, st.runtime_root.clone())
+            };
             let _ = sync_tray();
 
             let weak_bg = weak.clone();
             let state_bg = state.clone();
             let refresh_svcs_done = spawn_services_refresh.clone();
             std::thread::spawn(move || {
-                let res = backend::run_execute_mode_action_sync(action);
-                let status = backend::read_system_status_sync().ok();
+                let pre_restore_elapsed = if action == "Restore" {
+                    backend::read_active_session_elapsed_secs(&root)
+                } else {
+                    None
+                };
+                let res = backend::run_execute_mode_action_sync_lang(action, lang);
+                let status = backend::read_system_status_sync_lang(lang).ok();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_is_busy(false);
-                        if let Some(st_now) = status {
-                            apply_status_to_window(&w, &st_now);
+                        let new_mode = status.as_ref().map(|s| s.mode.as_str()).unwrap_or("");
+                        if let Some(ref st_now) = status {
+                            apply_status_to_window_lang(&w, st_now, lang);
                         }
                         let should_reload_svcs = {
                             let mut st = state_bg.lock().unwrap();
                             match res {
-                                Ok(r) if r.success => st.push_log(&w, "success", r.message),
-                                Ok(r) => st.push_log(&w, "error", r.message),
+                                Ok(r) => {
+                                    let ok = r.success;
+                                    st.push_log(
+                                        &w,
+                                        if ok { "success" } else { "error" },
+                                        r.message,
+                                    );
+                                    if ok {
+                                        if action == "Enable" {
+                                            st.session_started_at = Some(std::time::Instant::now());
+                                            st.clean_rollback_done = false;
+                                        } else if action == "Restore" && new_mode == "Normal" {
+                                            let dur = pre_restore_elapsed.or_else(|| {
+                                                st.session_started_at
+                                                    .take()
+                                                    .map(|t| t.elapsed().as_secs())
+                                            });
+                                            st.session_started_at = None;
+                                            if let Some(secs) = dur {
+                                                st.last_session_duration_secs = Some(secs);
+                                            }
+                                            st.clean_rollback_done = true;
+                                            st.theme_prefs.record_clean_session_rollback();
+                                            let _ = st.theme_prefs.save_to_runtime(&st.runtime_root);
+                                            w.set_show_star_banner(
+                                                st.theme_prefs.should_show_star_banner(false),
+                                            );
+                                        }
+                                    }
+                                }
                                 Err(e) => st.push_log(&w, "error", e),
                             }
                             st.services_lists.is_some()
@@ -1302,30 +1972,60 @@ pub fn run_native_app() {
         let state = state.clone();
         let sync_tray = sync_tray.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_finish_pending_restore(move || {
             let Some(w) = weak.upgrade() else { return };
-            if w.get_is_busy() {
+            if reject_if_demo(&w) || w.get_is_busy() {
                 return;
             }
             w.set_is_busy(true);
             let _ = sync_tray();
+            let (lang, root) = {
+                let st = state.lock().unwrap();
+                (st.lang(), st.runtime_root.clone())
+            };
             let weak_bg = weak.clone();
             let state_bg = state.clone();
             let refresh_svcs_done = spawn_services_refresh.clone();
             std::thread::spawn(move || {
-                let res = backend::run_finish_pending_restore_sync();
-                let status = backend::read_system_status_sync().ok();
+                let pre_restore_elapsed = backend::read_active_session_elapsed_secs(&root);
+                let res = backend::run_finish_pending_restore_sync_lang(lang);
+                let status = backend::read_system_status_sync_lang(lang).ok();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_is_busy(false);
-                        if let Some(st_now) = status {
-                            apply_status_to_window(&w, &st_now);
+                        let new_mode = status.as_ref().map(|s| s.mode.as_str()).unwrap_or("");
+                        if let Some(ref st_now) = status {
+                            apply_status_to_window_lang(&w, st_now, lang);
                         }
                         let should_reload_svcs = {
                             let mut st = state_bg.lock().unwrap();
                             match res {
-                                Ok(r) if r.success => st.push_log(&w, "success", r.message),
-                                Ok(r) => st.push_log(&w, "error", r.message),
+                                Ok(r) => {
+                                    let ok = r.success;
+                                    st.push_log(
+                                        &w,
+                                        if ok { "success" } else { "error" },
+                                        r.message,
+                                    );
+                                    if ok && new_mode == "Normal" {
+                                        let dur = pre_restore_elapsed.or_else(|| {
+                                            st.session_started_at
+                                                .take()
+                                                .map(|t| t.elapsed().as_secs())
+                                        });
+                                        st.session_started_at = None;
+                                        if let Some(secs) = dur {
+                                            st.last_session_duration_secs = Some(secs);
+                                        }
+                                        st.clean_rollback_done = true;
+                                        st.theme_prefs.record_clean_session_rollback();
+                                        let _ = st.theme_prefs.save_to_runtime(&st.runtime_root);
+                                        w.set_show_star_banner(
+                                            st.theme_prefs.should_show_star_banner(false),
+                                        );
+                                    }
+                                }
                                 Err(e) => st.push_log(&w, "error", e),
                             }
                             st.services_lists.is_some()
@@ -1344,21 +2044,31 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let sync_tray = sync_tray.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_toggle_timer_lock(move || {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let mut st = state.lock().unwrap();
+                let lang = st.lang();
                 match backend::timer::lock_timer_resolution_05ms() {
                     Ok((cur_ms, _)) => {
                         w.set_timer_locked(true);
-                        w.set_timer_resolution(SharedString::from(format!(
-                            "{:.3} мс (зафиксировано)",
-                            cur_ms
-                        )));
-                        st.push_log(
-                            &w,
-                            "success",
-                            format!("Разрешение системного таймера зафиксировано: {:.3} мс.", cur_ms),
-                        );
+                        let label = match lang {
+                            AppLanguage::En => format!("{:.3} ms (Locked)", cur_ms),
+                            AppLanguage::Ru => format!("{:.3} мс (зафиксировано)", cur_ms),
+                        };
+                        let log_msg = match lang {
+                            AppLanguage::En => {
+                                format!("System timer resolution locked: {:.3} ms.", cur_ms)
+                            }
+                            AppLanguage::Ru => {
+                                format!("Разрешение системного таймера зафиксировано: {:.3} мс.", cur_ms)
+                            }
+                        };
+                        w.set_timer_resolution(SharedString::from(label));
+                        st.push_log(&w, "success", log_msg);
                     }
                     Err(e) => st.push_log(&w, "error", e),
                 }
@@ -1370,18 +2080,31 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let sync_tray = sync_tray.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_unlock_timer(move || {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let mut st = state.lock().unwrap();
+                let lang = st.lang();
                 match backend::timer::unlock_timer_resolution() {
                     Ok(cur_ms) => {
                         w.set_timer_locked(false);
-                        w.set_timer_resolution(SharedString::from(format!("{:.3} мс", cur_ms)));
-                        st.push_log(
-                            &w,
-                            "info",
-                            format!("Фиксация системного таймера снята ({:.3} мс).", cur_ms),
-                        );
+                        let label = match lang {
+                            AppLanguage::En => format!("{:.3} ms", cur_ms),
+                            AppLanguage::Ru => format!("{:.3} мс", cur_ms),
+                        };
+                        let log_msg = match lang {
+                            AppLanguage::En => {
+                                format!("System timer lock released ({:.3} ms).", cur_ms)
+                            }
+                            AppLanguage::Ru => {
+                                format!("Фиксация системного таймера снята ({:.3} мс).", cur_ms)
+                            }
+                        };
+                        w.set_timer_resolution(SharedString::from(label));
+                        st.push_log(&w, "info", log_msg);
                     }
                     Err(e) => st.push_log(&w, "error", e),
                 }
@@ -1398,7 +2121,16 @@ pub fn run_native_app() {
         let tray_tip_tx = tray_tip_tx.clone();
         let runtime_root = runtime_root.clone();
         let window_visible = window_visible.clone();
+        let reject_if_demo = reject_if_demo.clone();
+        let lang_flag = current_lang.clone();
         move || {
+            if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
+            } else if demo_mode {
+                return;
+            }
             {
                 let mut st = state.lock().unwrap();
                 if st.cleaning_ram {
@@ -1406,12 +2138,14 @@ pub fn run_native_app() {
                 }
                 st.cleaning_ram = true;
             }
+            let lang = lang_from_flag(&lang_flag);
             if let Some(w) = weak.upgrade() {
                 w.set_is_purging_ram(true);
             }
             if let Some(ref ctrl) = *tray_controller.borrow() {
                 let cur_mode = backend::read_current_mode_fast(&runtime_root);
-                ctrl.set_action_tooltip(&cur_mode, "Очистка кэша ОЗУ…");
+                let tip = backend::tr(lang, "Purging RAM cache…", "Очистка кэша ОЗУ…");
+                ctrl.set_action_tooltip_lang(&cur_mode, tip, lang);
             }
             let weak_bg = weak.clone();
             let state_bg = state.clone();
@@ -1419,7 +2153,7 @@ pub fn run_native_app() {
             let runtime_root_bg = runtime_root.clone();
             let vis_bg = window_visible.clone();
             std::thread::spawn(move || {
-                let res = backend::clean_memory_native_sync();
+                let res = backend::clean_memory_native_sync_lang(lang);
                 let mode_now = backend::read_current_mode_fast(&runtime_root_bg);
                 match &res {
                     Ok(ok_res) => {
@@ -1437,6 +2171,7 @@ pub fn run_native_app() {
                 let _ = slint::invoke_from_event_loop(move || {
                     let mut st = state_bg.lock().unwrap();
                     st.cleaning_ram = false;
+                    let ui_lang = st.lang();
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_is_purging_ram(false);
                         if let Some(bd) = updated_bd.or_else(|| {
@@ -1446,7 +2181,7 @@ pub fn run_native_app() {
                                 None
                             }
                         }) {
-                            apply_ram_breakdown_to_window(&w, &bd);
+                            apply_ram_breakdown_to_window_lang(&w, &bd, ui_lang);
                         }
                         match res {
                             Ok(ok_res) => st.push_log(&w, "success", ok_res.message),
@@ -1464,13 +2199,14 @@ pub fn run_native_app() {
         });
     }
 
-    // Check Updates, Install Update In-App & Open Releases Page
+    // Check Updates, Install Update In-App, Dry-Run Preview, Report Copy, Star Banner & Community Links
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_check_updates(move || {
             let Some(w) = weak.upgrade() else { return };
-            if w.get_is_checking_updates() || w.get_is_installing_update() {
+            if reject_if_demo(&w) || w.get_is_checking_updates() || w.get_is_installing_update() {
                 return;
             }
             w.set_is_checking_updates(true);
@@ -1482,6 +2218,7 @@ pub fn run_native_app() {
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_is_checking_updates(false);
                         let mut st = state_bg.lock().unwrap();
+                        let lang = st.lang();
                         match res {
                             Ok(info) => {
                                 let preview = if info.has_update {
@@ -1494,15 +2231,27 @@ pub fn run_native_app() {
                                 w.set_update_release_notes(SharedString::from(preview));
                                 w.set_update_is_error(false);
                                 let msg = if info.has_update {
-                                    format!(
-                                        "Доступно обновление v{} (текущая v{}).",
-                                        info.latest_version, info.current_version
-                                    )
+                                    match lang {
+                                        AppLanguage::En => format!(
+                                            "Update available: v{} (current v{}).",
+                                            info.latest_version, info.current_version
+                                        ),
+                                        AppLanguage::Ru => format!(
+                                            "Доступно обновление v{} (текущая v{}).",
+                                            info.latest_version, info.current_version
+                                        ),
+                                    }
                                 } else {
-                                    format!(
-                                        "Установлена актуальная версия v{} (последний релиз v{}).",
-                                        info.current_version, info.latest_version
-                                    )
+                                    match lang {
+                                        AppLanguage::En => format!(
+                                            "Up to date: v{} (latest release v{}).",
+                                            info.current_version, info.latest_version
+                                        ),
+                                        AppLanguage::Ru => format!(
+                                            "Установлена актуальная версия v{} (последний релиз v{}).",
+                                            info.current_version, info.latest_version
+                                        ),
+                                    }
                                 };
                                 st.latest_update_info = Some(info);
                                 w.set_update_status_text(SharedString::from(&msg));
@@ -1524,20 +2273,29 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let sync_ram_polling = sync_ram_polling.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_install_update(move || {
             let Some(w) = weak.upgrade() else { return };
             sync_ram_polling(&w);
-            if w.get_is_installing_update()
+            if reject_if_demo(&w)
+                || w.get_is_installing_update()
                 || w.get_is_checking_updates()
                 || w.get_is_busy()
                 || !w.get_running_repair().is_empty()
             {
                 return;
             }
-            let cached_info = state.lock().unwrap().latest_update_info.clone();
+            let (cached_info, lang) = {
+                let st = state.lock().unwrap();
+                (st.latest_update_info.clone(), st.lang())
+            };
             w.set_is_installing_update(true);
             w.set_update_is_error(false);
-            w.set_update_status_text(SharedString::from("Подготовка к загрузке обновления…"));
+            w.set_update_status_text(SharedString::from(backend::tr(
+                lang,
+                "Preparing update download…",
+                "Подготовка к загрузке обновления…",
+            )));
 
             let weak_bg = weak.clone();
             let state_bg = state.clone();
@@ -1555,6 +2313,7 @@ pub fn run_native_app() {
 
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak_bg.upgrade() else { return };
+                    let ui_lang = state_bg.lock().unwrap().lang();
                     match res {
                         Ok(prepared) => {
                             if MODE_ACTION_BUSY.load(Ordering::SeqCst)
@@ -1563,17 +2322,27 @@ pub fn run_native_app() {
                                 w.set_is_installing_update(false);
                                 w.set_update_is_error(true);
                                 let _ = std::fs::remove_dir_all(&prepared.stage_dir);
-                                let warn_msg = "Дождитесь завершения текущей системной операции перед перезапуском для обновления.";
+                                let warn_msg = backend::tr(
+                                    ui_lang,
+                                    "Wait for the active system operation to finish before restarting for update.",
+                                    "Дождитесь завершения текущей системной операции перед перезапуском для обновления.",
+                                );
                                 w.set_update_status_text(SharedString::from(warn_msg));
                                 state_bg.lock().unwrap().push_log(&w, "warn", warn_msg);
                                 return;
                             }
                             match backend::spawn_detached_update_applier(&prepared) {
                                 Ok(()) => {
-                                    let msg = format!(
-                                        "Пакет v{} проверен по SHA-256. Установка обновления и перезапуск…",
-                                        prepared.latest_version
-                                    );
+                                    let msg = match ui_lang {
+                                        AppLanguage::En => format!(
+                                            "Package v{} SHA-256 verified. Applying update and restarting…",
+                                            prepared.latest_version
+                                        ),
+                                        AppLanguage::Ru => format!(
+                                            "Пакет v{} проверен по SHA-256. Установка обновления и перезапуск…",
+                                            prepared.latest_version
+                                        ),
+                                    };
                                     w.set_update_status_text(SharedString::from(&msg));
                                     state_bg.lock().unwrap().push_log(&w, "success", msg);
                                     ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
@@ -1599,7 +2368,7 @@ pub fn run_native_app() {
             });
         });
     }
-    if !start_in_tray {
+    if !start_in_tray && !demo_mode {
         let weak_auto = window.as_weak();
         let state_auto = state.clone();
         std::thread::spawn(move || {
@@ -1611,6 +2380,7 @@ pub fn run_native_app() {
                             return;
                         }
                         let mut st = state_auto.lock().unwrap();
+                        let lang = st.lang();
                         let preview = if info.has_update {
                             backend::format_release_notes_preview(&info.release_notes)
                         } else {
@@ -1621,10 +2391,16 @@ pub fn run_native_app() {
                         w.set_update_release_notes(SharedString::from(preview));
                         if info.has_update {
                             w.set_update_is_error(false);
-                            let msg = format!(
-                                "Доступно обновление v{} (текущая v{}).",
-                                info.latest_version, info.current_version
-                            );
+                            let msg = match lang {
+                                AppLanguage::En => format!(
+                                    "Update available: v{} (current v{}).",
+                                    info.latest_version, info.current_version
+                                ),
+                                AppLanguage::Ru => format!(
+                                    "Доступно обновление v{} (текущая v{}).",
+                                    info.latest_version, info.current_version
+                                ),
+                            };
                             w.set_update_status_text(SharedString::from(&msg));
                             st.push_log(&w, "info", msg);
                         }
@@ -1637,12 +2413,156 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let show_toast = show_toast.clone();
         window.on_open_releases_page(move || {
-            let url = format!("https://github.com/{}/releases", backend::GITHUB_REPO);
-            if let Err(e) = backend::open_release_url_sync(&url) {
+            let lang = state.lock().unwrap().lang();
+            if let Err(e) = backend::open_release_url_sync_lang(backend::GITHUB_RELEASES_URL, lang) {
+                show_toast(&e, true);
                 if let Some(w) = weak.upgrade() {
                     state.lock().unwrap().push_log(&w, "error", e);
                 }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let show_toast = show_toast.clone();
+        window.on_open_github_repo(move || {
+            let lang = state.lock().unwrap().lang();
+            if let Err(e) = backend::open_release_url_sync_lang(backend::GITHUB_REPO_URL, lang) {
+                show_toast(&e, true);
+                if let Some(w) = weak.upgrade() {
+                    state.lock().unwrap().push_log(&w, "error", e);
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let show_toast = show_toast.clone();
+        window.on_open_license_page(move || {
+            let lang = state.lock().unwrap().lang();
+            if let Err(e) = backend::open_release_url_sync_lang(backend::GITHUB_LICENSE_URL, lang) {
+                show_toast(&e, true);
+                if let Some(w) = weak.upgrade() {
+                    state.lock().unwrap().push_log(&w, "error", e);
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_open_about(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_about_visible(true);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_refresh_dry_run(move || {
+            if let Some(w) = weak.upgrade() {
+                let mut st = state.lock().unwrap();
+                refresh_dry_run_model(&mut st, &w);
+                let msg = backend::tr(
+                    st.lang(),
+                    "Dry-Run preview updated.",
+                    "Предпросмотр изменений обновлён.",
+                );
+                st.push_log(&w, "info", msg);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let show_toast = show_toast.clone();
+        window.on_copy_benchmark_report(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let (lang, is_demo, root, fallback_dur, clean_rollback) = {
+                let st = state.lock().unwrap();
+                let dur = st.last_session_duration_secs.or_else(|| {
+                    st.session_started_at
+                        .as_ref()
+                        .map(|t| t.elapsed().as_secs())
+                });
+                (
+                    st.lang(),
+                    st.demo_mode,
+                    st.runtime_root.clone(),
+                    dur,
+                    st.clean_rollback_done,
+                )
+            };
+            let report = if is_demo {
+                backend::build_demo_session_report(lang)
+            } else {
+                let status = backend::read_system_status_sync_lang(lang)
+                    .unwrap_or_else(|_| fallback_status_from_window(&w));
+                backend::build_live_session_report(
+                    &root,
+                    &status,
+                    fallback_dur,
+                    clean_rollback,
+                    lang,
+                )
+            };
+            let md = backend::format_benchmark_report_markdown(&report, lang);
+            match backend::copy_text_to_clipboard_sync_lang(&md, lang) {
+                Ok(()) => {
+                    let msg = backend::tr(
+                        lang,
+                        "Report copied for Discord / Reddit!",
+                        "Отчёт скопирован для Discord / Reddit!",
+                    );
+                    show_toast(msg, false);
+                    state.lock().unwrap().push_log(&w, "success", msg);
+                }
+                Err(e) => {
+                    show_toast(&e, true);
+                    state.lock().unwrap().push_log(&w, "error", e);
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        let show_toast = show_toast.clone();
+        window.on_star_banner_open_github(move || {
+            let lang = {
+                let mut st = state.lock().unwrap();
+                st.theme_prefs.dismiss_star_prompt();
+                if !st.demo_mode {
+                    let _ = st.theme_prefs.save_to_runtime(&st.runtime_root);
+                }
+                st.lang()
+            };
+            if let Some(w) = weak.upgrade() {
+                w.set_show_star_banner(false);
+            }
+            if let Err(e) = backend::open_release_url_sync_lang(backend::GITHUB_REPO_URL, lang) {
+                show_toast(&e, true);
+                if let Some(w) = weak.upgrade() {
+                    state.lock().unwrap().push_log(&w, "error", e);
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let state = state.clone();
+        window.on_star_banner_dismiss(move || {
+            let mut st = state.lock().unwrap();
+            st.theme_prefs.dismiss_star_prompt();
+            if !st.demo_mode {
+                let _ = st.theme_prefs.save_to_runtime(&st.runtime_root);
+            }
+            if let Some(w) = weak.upgrade() {
+                w.set_show_star_banner(false);
             }
         });
     }
@@ -1692,13 +2612,23 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let spawn_processes_refresh = spawn_processes_refresh.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_set_process_mode(move |name, disable| {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let mut need_bg_load = false;
                 {
                     let mut st = state.lock().unwrap();
                     let root = st.runtime_root.clone();
-                    match backend::set_process_gaming_mode_in_root(&root, name.as_str(), disable) {
+                    let lang = st.lang();
+                    match backend::set_process_gaming_mode_in_root_lang(
+                        &root,
+                        name.as_str(),
+                        disable,
+                        lang,
+                    ) {
                         Ok(lists) => {
                             if let Some(ref mut snap) = st.processes_snap {
                                 snap.blacklist_processes = lists.blacklist_processes;
@@ -1707,19 +2637,21 @@ pub fn run_native_app() {
                             } else {
                                 need_bg_load = true;
                             }
-                            st.push_log(
-                                &w,
-                                "success",
-                                format!(
-                                    "Процесс {}: {}.",
-                                    name,
-                                    if disable {
-                                        "Выкл. в Gaming Mode"
-                                    } else {
-                                        "Без утилки"
-                                    }
-                                ),
-                            );
+                            let msg = match (disable, lang) {
+                                (true, AppLanguage::En) => {
+                                    format!("Process {}: Kill in Gaming Mode.", name)
+                                }
+                                (false, AppLanguage::En) => {
+                                    format!("Process {}: Keep Running.", name)
+                                }
+                                (true, AppLanguage::Ru) => {
+                                    format!("Процесс {}: Выкл. в Gaming Mode.", name)
+                                }
+                                (false, AppLanguage::Ru) => {
+                                    format!("Процесс {}: Без утилки.", name)
+                                }
+                            };
+                            st.push_log(&w, "success", msg);
                         }
                         Err(e) => st.push_log(&w, "error", e),
                     }
@@ -1734,8 +2666,12 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let spawn_processes_refresh = spawn_processes_refresh.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_add_process(move |raw_name| {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let clean = backend::strip_exe_suffix(raw_name.as_str()).trim().to_string();
                 if clean.is_empty() {
                     return;
@@ -1744,7 +2680,8 @@ pub fn run_native_app() {
                 {
                     let mut st = state.lock().unwrap();
                     let root = st.runtime_root.clone();
-                    match backend::set_process_gaming_mode_in_root(&root, &clean, true) {
+                    let lang = st.lang();
+                    match backend::set_process_gaming_mode_in_root_lang(&root, &clean, true, lang) {
                         Ok(lists) => {
                             w.set_new_process_name(SharedString::default());
                             if let Some(ref mut snap) = st.processes_snap {
@@ -1754,11 +2691,17 @@ pub fn run_native_app() {
                             } else {
                                 need_bg_load = true;
                             }
-                            st.push_log(
-                                &w,
-                                "success",
-                                format!("Процесс '{}' добавлен для выключения в Gaming Mode.", clean),
-                            );
+                            let msg = match lang {
+                                AppLanguage::En => format!(
+                                    "Process '{}' added to Gaming Mode kill list.",
+                                    clean
+                                ),
+                                AppLanguage::Ru => format!(
+                                    "Процесс '{}' добавлен для выключения в Gaming Mode.",
+                                    clean
+                                ),
+                            };
+                            st.push_log(&w, "success", msg);
                         }
                         Err(e) => st.push_log(&w, "error", e),
                     }
@@ -1804,8 +2747,12 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_toggle_feature_pack(move |pack_id, keep| {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let root = {
                     let st = state.lock().unwrap();
                     st.runtime_root.clone()
@@ -1814,6 +2761,7 @@ pub fn run_native_app() {
                     Ok(offline_lists) => {
                         {
                             let mut st = state.lock().unwrap();
+                            let lang = st.lang();
                             if let Some(ref prev) = st.services_lists {
                                 let status_map: std::collections::HashMap<String, String> = prev
                                     .all_installed_services
@@ -1832,19 +2780,21 @@ pub fn run_native_app() {
                                 st.services_lists = Some(offline_lists);
                                 refresh_services_model(&mut st, &w);
                             }
-                            st.push_log(
-                                &w,
-                                "success",
-                                format!(
-                                    "Пресет служб '{}': {}.",
-                                    pack_id,
-                                    if keep {
-                                        "Без утилки"
-                                    } else {
-                                        "Выкл. в Gaming Mode"
-                                    }
-                                ),
-                            );
+                            let msg = match (keep, lang) {
+                                (true, AppLanguage::En) => {
+                                    format!("Service preset '{}': Keep Running.", pack_id)
+                                }
+                                (false, AppLanguage::En) => {
+                                    format!("Service preset '{}': Pause in Gaming Mode.", pack_id)
+                                }
+                                (true, AppLanguage::Ru) => {
+                                    format!("Пресет служб '{}': Без утилки.", pack_id)
+                                }
+                                (false, AppLanguage::Ru) => {
+                                    format!("Пресет служб '{}': Выкл. в Gaming Mode.", pack_id)
+                                }
+                            };
+                            st.push_log(&w, "success", msg);
                         }
                         if cfg!(target_os = "windows") {
                             spawn_services_refresh();
@@ -1859,8 +2809,12 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_set_service_mode(move |name, disable| {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let root = {
                     let st = state.lock().unwrap();
                     st.runtime_root.clone()
@@ -1869,6 +2823,7 @@ pub fn run_native_app() {
                     Ok(offline_lists) => {
                         {
                             let mut st = state.lock().unwrap();
+                            let lang = st.lang();
                             if let Some(ref prev) = st.services_lists {
                                 let status_map: std::collections::HashMap<String, String> = prev
                                     .all_installed_services
@@ -1887,19 +2842,21 @@ pub fn run_native_app() {
                                 st.services_lists = Some(offline_lists);
                                 refresh_services_model(&mut st, &w);
                             }
-                            st.push_log(
-                                &w,
-                                "success",
-                                format!(
-                                    "Служба {}: {}.",
-                                    name,
-                                    if disable {
-                                        "Выкл. в Gaming Mode"
-                                    } else {
-                                        "Без утилки"
-                                    }
-                                ),
-                            );
+                            let msg = match (disable, lang) {
+                                (true, AppLanguage::En) => {
+                                    format!("Service {}: Pause in Gaming Mode.", name)
+                                }
+                                (false, AppLanguage::En) => {
+                                    format!("Service {}: Keep Running.", name)
+                                }
+                                (true, AppLanguage::Ru) => {
+                                    format!("Служба {}: Выкл. в Gaming Mode.", name)
+                                }
+                                (false, AppLanguage::Ru) => {
+                                    format!("Служба {}: Без утилки.", name)
+                                }
+                            };
+                            st.push_log(&w, "success", msg);
                         }
                         if cfg!(target_os = "windows") {
                             spawn_services_refresh();
@@ -1915,34 +2872,50 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_toggle_autostart(move |enabled, start_in_tray| {
-            {
+            if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
+            } else if demo_mode {
+                return;
+            }
+            let lang = {
                 let mut st = state.lock().unwrap();
                 if st.toggling_autostart {
                     return;
                 }
                 st.toggling_autostart = true;
-            }
+                st.lang()
+            };
             let weak_bg = weak.clone();
             let state_bg = state.clone();
             std::thread::spawn(move || {
-                let res = backend::set_autostart_sync(enabled, start_in_tray);
+                let res = backend::set_autostart_sync_lang(enabled, start_in_tray, lang);
                 let _ = slint::invoke_from_event_loop(move || {
                     let mut st = state_bg.lock().unwrap();
                     st.toggling_autostart = false;
+                    let ui_lang = st.lang();
                     if let Some(w) = weak_bg.upgrade() {
                         match res {
                             Ok(auto_st) => {
                                 apply_autostart_to_window(&w, &auto_st);
-                                st.push_log(
-                                    &w,
-                                    "success",
-                                    if auto_st.enabled {
+                                let msg = match (auto_st.enabled, ui_lang) {
+                                    (true, AppLanguage::En) => {
+                                        "Elevated Windows logon autostart enabled."
+                                    }
+                                    (false, AppLanguage::En) => {
+                                        "Windows logon autostart disabled."
+                                    }
+                                    (true, AppLanguage::Ru) => {
                                         "Повышенный автозапуск вместе с Windows включён."
-                                    } else {
+                                    }
+                                    (false, AppLanguage::Ru) => {
                                         "Автозапуск вместе с Windows отключён."
-                                    },
-                                );
+                                    }
+                                };
+                                st.push_log(&w, "success", msg);
                             }
                             Err(e) => {
                                 w.set_autostart_warning(SharedString::from(&e));
@@ -1957,9 +2930,14 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_toggle_auto_lock_timer(move || {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let mut st = state.lock().unwrap();
+                let lang = st.lang();
                 let mut candidate = st.tuning.clone();
                 candidate.auto_lock_timer_in_gaming = !candidate.auto_lock_timer_in_gaming;
                 match backend::write_tuning_config_sync(candidate) {
@@ -1967,14 +2945,13 @@ pub fn run_native_app() {
                         st.tuning = saved;
                         apply_tuning_to_window(&w, &st.tuning);
                         let enabled = st.tuning.auto_lock_timer_in_gaming;
-                        st.push_log(
-                            &w,
-                            "info",
-                            format!(
-                                "Автофиксация таймера 0.500 мс: {}.",
-                                if enabled { "Вкл" } else { "Выкл" }
-                            ),
-                        );
+                        let msg = match (enabled, lang) {
+                            (true, AppLanguage::En) => "Auto-lock 0.500 ms timer: Enabled.",
+                            (false, AppLanguage::En) => "Auto-lock 0.500 ms timer: Disabled.",
+                            (true, AppLanguage::Ru) => "Автофиксация таймера 0.500 мс: Вкл.",
+                            (false, AppLanguage::Ru) => "Автофиксация таймера 0.500 мс: Выкл.",
+                        };
+                        st.push_log(&w, "info", msg);
                     }
                     Err(e) => {
                         apply_tuning_to_window(&w, &st.tuning);
@@ -1987,9 +2964,14 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_toggle_auto_purge_ram(move || {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let mut st = state.lock().unwrap();
+                let lang = st.lang();
                 let mut candidate = st.tuning.clone();
                 candidate.auto_purge_ram_in_gaming = !candidate.auto_purge_ram_in_gaming;
                 match backend::write_tuning_config_sync(candidate) {
@@ -1997,14 +2979,13 @@ pub fn run_native_app() {
                         st.tuning = saved;
                         apply_tuning_to_window(&w, &st.tuning);
                         let enabled = st.tuning.auto_purge_ram_in_gaming;
-                        st.push_log(
-                            &w,
-                            "info",
-                            format!(
-                                "Автоочистка Standby-кэша ОЗУ: {}.",
-                                if enabled { "Вкл" } else { "Выкл" }
-                            ),
-                        );
+                        let msg = match (enabled, lang) {
+                            (true, AppLanguage::En) => "Smart Standby RAM auto-purge: Enabled.",
+                            (false, AppLanguage::En) => "Smart Standby RAM auto-purge: Disabled.",
+                            (true, AppLanguage::Ru) => "Автоочистка Standby-кэша ОЗУ: Вкл.",
+                            (false, AppLanguage::Ru) => "Автоочистка Standby-кэша ОЗУ: Выкл.",
+                        };
+                        st.push_log(&w, "info", msg);
                     }
                     Err(e) => {
                         apply_tuning_to_window(&w, &st.tuning);
@@ -2017,9 +2998,14 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_set_ram_threshold(move |mb| {
             if let Some(w) = weak.upgrade() {
+                if reject_if_demo(&w) {
+                    return;
+                }
                 let mut st = state.lock().unwrap();
+                let lang = st.lang();
                 let mut candidate = st.tuning.clone();
                 candidate.auto_purge_ram_threshold_mb = mb as u32;
                 match backend::write_tuning_config_sync(candidate) {
@@ -2027,11 +3013,15 @@ pub fn run_native_app() {
                         st.tuning = saved;
                         apply_tuning_to_window(&w, &st.tuning);
                         let threshold = st.tuning.auto_purge_ram_threshold_mb;
-                        st.push_log(
-                            &w,
-                            "info",
-                            format!("Порог автоочистки ОЗУ установлен: {} МБ.", threshold),
-                        );
+                        let msg = match lang {
+                            AppLanguage::En => {
+                                format!("Free RAM auto-purge threshold set: {} MB.", threshold)
+                            }
+                            AppLanguage::Ru => {
+                                format!("Порог автоочистки ОЗУ установлен: {} МБ.", threshold)
+                            }
+                        };
+                        st.push_log(&w, "info", msg);
                     }
                     Err(e) => {
                         apply_tuning_to_window(&w, &st.tuning);
@@ -2047,24 +3037,26 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
+        let reject_if_demo = reject_if_demo.clone();
         move |kind: String| {
             let Some(w) = weak.upgrade() else { return };
-            if !w.get_running_repair().is_empty() {
+            if reject_if_demo(&w) || !w.get_running_repair().is_empty() {
                 return;
             }
             w.set_running_repair(SharedString::from(&kind));
+            let lang = state.lock().unwrap().lang();
             let weak_bg = weak.clone();
             let state_bg = state.clone();
             let refresh_svcs_done = spawn_services_refresh.clone();
             let kind_clone = kind.clone();
             std::thread::spawn(move || {
-                let res = backend::execute_emergency_repair_sync(&kind_clone);
-                let status = backend::read_system_status_sync().ok();
+                let res = backend::execute_emergency_repair_sync_lang(&kind_clone, lang);
+                let status = backend::read_system_status_sync_lang(lang).ok();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_running_repair(SharedString::default());
                         if let Some(st_now) = status {
-                            apply_status_to_window(&w, &st_now);
+                            apply_status_to_window_lang(&w, &st_now, lang);
                         }
                         let should_reload_svcs = {
                             let mut st = state_bg.lock().unwrap();
@@ -2116,12 +3108,17 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let run_repair_action = run_repair_action.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_confirm_action(move |action| {
             let act = action.to_string();
             if act == "reboot" {
                 if let Some(w) = weak.upgrade() {
+                    if reject_if_demo(&w) {
+                        return;
+                    }
                     let mut st = state.lock().unwrap();
-                    match backend::reboot_pc_sync() {
+                    let lang = st.lang();
+                    match backend::reboot_pc_sync_lang(lang) {
                         Ok(r) => st.push_log(&w, "warn", r.message),
                         Err(e) => st.push_log(&w, "error", e),
                     }
@@ -2134,13 +3131,22 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let reject_if_demo = reject_if_demo.clone();
         window.on_open_backups_folder(move || {
             let Some(w) = weak.upgrade() else { return };
-            match backend::open_backups_folder_sync() {
+            if reject_if_demo(&w) {
+                return;
+            }
+            let lang = state.lock().unwrap().lang();
+            match backend::open_backups_folder_sync_lang(lang) {
                 Ok(()) => state.lock().unwrap().push_log(
                     &w,
                     "info",
-                    "Открыта папка логов и резервных копий (Backups).",
+                    backend::tr(
+                        lang,
+                        "Opened logs and backups folder (Backups).",
+                        "Открыта папка логов и резервных копий (Backups).",
+                    ),
                 ),
                 Err(e) => state.lock().unwrap().push_log(&w, "error", e),
             }
@@ -2149,14 +3155,16 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
+        let show_toast = show_toast.clone();
         window.on_copy_logs(move || {
             let Some(w) = weak.upgrade() else { return };
-            let formatted = {
+            let (formatted, lang) = {
                 let st = state.lock().unwrap();
                 if st.logs.is_empty() {
                     return;
                 }
-                st.logs
+                let text = st
+                    .logs
                     .iter()
                     .map(|l| {
                         format!(
@@ -2167,14 +3175,23 @@ pub fn run_native_app() {
                         )
                     })
                     .collect::<Vec<_>>()
-                    .join("\r\n")
+                    .join("\r\n");
+                (text, st.lang())
             };
-            match backend::copy_text_to_clipboard_sync(&formatted) {
-                Ok(()) => state
-                    .lock()
-                    .unwrap()
-                    .push_log(&w, "info", "Журнал событий скопирован в буфер обмена."),
-                Err(e) => state.lock().unwrap().push_log(&w, "error", e),
+            match backend::copy_text_to_clipboard_sync_lang(&formatted, lang) {
+                Ok(()) => {
+                    let msg = backend::tr(
+                        lang,
+                        "Event log copied to clipboard.",
+                        "Журнал событий скопирован в буфер обмена.",
+                    );
+                    show_toast(msg, false);
+                    state.lock().unwrap().push_log(&w, "info", msg);
+                }
+                Err(e) => {
+                    show_toast(&e, true);
+                    state.lock().unwrap().push_log(&w, "error", e);
+                }
             }
         });
     }
@@ -2204,15 +3221,18 @@ pub fn run_native_app() {
         let window_visible = window_visible.clone();
         let ram_poll_timer = ram_poll_timer.clone();
         let sync_ram_polling = sync_ram_polling.clone();
+        let lang_flag = current_lang.clone();
+        let reject_if_demo = reject_if_demo.clone();
         poll_timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(250),
             move || {
                 let _ = sync_tray();
+                let lang_now = lang_from_flag(&lang_flag);
                 if let Ok(tip_rx) = tray_tip_rx.lock() {
                     for (mode_str, detail) in tip_rx.try_iter() {
                         if let Some(ref ctrl) = *tray_controller.borrow() {
-                            ctrl.set_action_tooltip(&mode_str, &detail);
+                            ctrl.set_action_tooltip_lang(&mode_str, &detail, lang_now);
                         }
                     }
                 }
@@ -2223,11 +3243,12 @@ pub fn run_native_app() {
                     }
                     if window_visible.load(Ordering::SeqCst)
                         && !ram_poll_timer.running()
-                        && should_poll_live_ram(
+                        && should_poll_live_ram_with_mode(
                             true,
                             w.window().is_minimized(),
                             w.get_mini_hud(),
                             w.get_active_tab(),
+                            demo_mode,
                         )
                     {
                         sync_ram_polling(&w);
@@ -2265,6 +3286,13 @@ pub fn run_native_app() {
                             trigger_clean_ram();
                         }
                         TrayCommand::ToggleTimer => {
+                            if let Some(w) = weak.upgrade() {
+                                if reject_if_demo(&w) {
+                                    continue;
+                                }
+                            } else if demo_mode {
+                                continue;
+                            }
                             let timer_res = if TIMER_LOCKED.load(Ordering::SeqCst) {
                                 backend::timer::unlock_timer_resolution().map(|ms| (false, ms))
                             } else {
@@ -2272,27 +3300,50 @@ pub fn run_native_app() {
                                     .map(|(ms, _)| (true, ms))
                             };
                             if let Some(w) = weak.upgrade() {
-                                if let Ok(st) = backend::read_system_status_sync() {
-                                    apply_status_to_window(&w, &st);
+                                if let Ok(st) = backend::read_system_status_sync_lang(lang_now) {
+                                    apply_status_to_window_lang(&w, &st, lang_now);
                                 }
                                 let mut st = state.lock().unwrap();
                                 match timer_res {
-                                    Ok((true, ms)) => st.push_log(
-                                        &w,
-                                        "success",
-                                        format!("Таймер из трея зафиксирован: {:.3} мс.", ms),
-                                    ),
-                                    Ok((false, ms)) => st.push_log(
-                                        &w,
-                                        "info",
-                                        format!("Фиксация таймера из трея снята ({:.3} мс).", ms),
-                                    ),
+                                    Ok((true, ms)) => {
+                                        let msg = match lang_now {
+                                            AppLanguage::En => format!(
+                                                "Timer locked from tray: {:.3} ms.",
+                                                ms
+                                            ),
+                                            AppLanguage::Ru => format!(
+                                                "Таймер из трея зафиксирован: {:.3} мс.",
+                                                ms
+                                            ),
+                                        };
+                                        st.push_log(&w, "success", msg);
+                                    }
+                                    Ok((false, ms)) => {
+                                        let msg = match lang_now {
+                                            AppLanguage::En => format!(
+                                                "Timer lock released from tray ({:.3} ms).",
+                                                ms
+                                            ),
+                                            AppLanguage::Ru => format!(
+                                                "Фиксация таймера из трея снята ({:.3} мс).",
+                                                ms
+                                            ),
+                                        };
+                                        st.push_log(&w, "info", msg);
+                                    }
                                     Err(e) => st.push_log(&w, "error", e),
                                 }
                             }
                             let _ = sync_tray();
                         }
                         TrayCommand::RebootPc => {
+                            if let Some(w) = weak.upgrade() {
+                                if reject_if_demo(&w) {
+                                    continue;
+                                }
+                            } else if demo_mode {
+                                continue;
+                            }
                             if REBOOT_DIALOG_OPEN
                                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                                 .is_ok()
@@ -2308,8 +3359,8 @@ pub fn run_native_app() {
                                     }
                                     let _guard = ResetGuard;
                                     #[cfg(target_os = "windows")]
-                                    if backend::win_hw::confirm_reboot_dialog_win32() {
-                                        let rb_res = backend::reboot_pc_sync();
+                                    if backend::win_hw::confirm_reboot_dialog_win32_lang(lang_now) {
+                                        let rb_res = backend::reboot_pc_sync_lang(lang_now);
                                         let _ = slint::invoke_from_event_loop(move || {
                                             if let Some(w) = weak_bg.upgrade() {
                                                 let mut st = state_bg.lock().unwrap();
@@ -2322,7 +3373,7 @@ pub fn run_native_app() {
                                     }
                                     #[cfg(not(target_os = "windows"))]
                                     {
-                                        let _ = (weak_bg, state_bg);
+                                        let _ = (weak_bg, state_bg, lang_now);
                                     }
                                 });
                             }
@@ -2340,12 +3391,13 @@ pub fn run_native_app() {
         );
     }
 
-    // Background watcher thread: Single-instance wake event, active_state.json changes, 60s Standby RAM auto-purge
-    {
+    // Background watcher thread (live mode only): Single-instance wake event, active_state.json changes, 60s Standby RAM auto-purge
+    if !demo_mode {
         let weak_watcher = window.as_weak();
         let state_watcher = state.clone();
         let tray_tx_watcher = tray_tx.clone();
         let runtime_root_watcher = runtime_root.clone();
+        let lang_flag_watcher = current_lang.clone();
         std::thread::spawn(move || {
             #[cfg(target_os = "windows")]
             let wake_event = backend::win_hw::create_wake_event();
@@ -2366,19 +3418,41 @@ pub fn run_native_app() {
                     .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                     .is_ok()
             {
-                let restore_res = backend::run_finish_pending_restore_sync();
-                let st_after = backend::read_system_status_sync().ok();
+                let lang = lang_from_flag(&lang_flag_watcher);
+                let pre_restore_elapsed =
+                    backend::read_active_session_elapsed_secs(&runtime_root_watcher);
+                let restore_res = backend::run_finish_pending_restore_sync_lang(lang);
+                let st_after = backend::read_system_status_sync_lang(lang).ok();
                 let weak_ui = weak_watcher.clone();
                 let state_ui = state_watcher.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_ui.upgrade() {
-                        if let Some(st_now) = st_after {
-                            apply_status_to_window(&w, &st_now);
+                        let new_mode = st_after.as_ref().map(|s| s.mode.as_str()).unwrap_or("");
+                        if let Some(ref st_now) = st_after {
+                            apply_status_to_window_lang(&w, st_now, lang);
                         }
                         let mut st = state_ui.lock().unwrap();
                         match restore_res {
-                            Ok(r) if r.success => st.push_log(&w, "success", r.message),
-                            Ok(r) => st.push_log(&w, "error", r.message),
+                            Ok(r) => {
+                                let ok = r.success;
+                                st.push_log(
+                                    &w,
+                                    if ok { "success" } else { "error" },
+                                    r.message,
+                                );
+                                if ok && new_mode == "Normal" {
+                                    st.session_started_at = None;
+                                    if let Some(secs) = pre_restore_elapsed {
+                                        st.last_session_duration_secs = Some(secs);
+                                    }
+                                    st.clean_rollback_done = true;
+                                    st.theme_prefs.record_clean_session_rollback();
+                                    let _ = st.theme_prefs.save_to_runtime(&st.runtime_root);
+                                    w.set_show_star_banner(
+                                        st.theme_prefs.should_show_star_banner(false),
+                                    );
+                                }
+                            }
                             Err(e) => st.push_log(&w, "error", e),
                         }
                     }
@@ -2410,10 +3484,11 @@ pub fn run_native_app() {
                     last_sig = sig;
                     backend::invalidate_active_state_cache();
                     let weak_ui = weak_watcher.clone();
+                    let lang_now = lang_from_flag(&lang_flag_watcher);
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak_ui.upgrade() {
-                            if let Ok(st) = backend::read_system_status_sync() {
-                                apply_status_to_window(&w, &st);
+                            if let Ok(st) = backend::read_system_status_sync_lang(lang_now) {
+                                apply_status_to_window_lang(&w, &st, lang_now);
                             }
                         }
                     });
@@ -2467,10 +3542,54 @@ pub fn run_native_app() {
     }
 
     if !start_in_tray {
+        if !demo_mode {
+            match launch_opts.tab_override {
+                Some(1) => spawn_processes_refresh(),
+                Some(2) => spawn_services_refresh(),
+                Some(3) => {
+                    let weak_bg = window.as_weak();
+                    std::thread::spawn(move || {
+                        if let Ok(auto_st) = backend::get_autostart_status_sync_lang(active_lang) {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = weak_bg.upgrade() {
+                                    apply_autostart_to_window(&w, &auto_st);
+                                }
+                            });
+                        }
+                    });
+                }
+                _ => {}
+            }
+        }
         window_visible.store(true, Ordering::SeqCst);
+        if launch_opts.mini_hud {
+            window.set_mini_hud(true);
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(388.0, 248.0));
+        }
         let _ = window.show();
+        if launch_opts.mini_hud {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(388.0, 248.0));
+            let weak_defer = window.as_weak();
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if let Some(w_def) = weak_defer.upgrade() {
+                    if w_def.get_mini_hud() {
+                        w_def
+                            .window()
+                            .set_size(slint::LogicalSize::new(388.0, 248.0));
+                    }
+                }
+            });
+        }
         window.invoke_focus_root();
-        sync_window_dwm_chrome(&window, get_theme_by_id(theme_prefs.theme));
+        sync_window_dwm_chrome_with_options(
+            &window,
+            get_theme_by_id(theme_prefs.theme),
+            theme_prefs.hud_mode || launch_opts.mini_hud,
+        );
         sync_ram_polling(&window);
     }
 
@@ -2623,19 +3742,25 @@ mod tests {
 
     #[test]
     fn test_should_poll_live_ram_strict_zero_background() {
-        for tab in 0..=4 {
+        for tab in 0..=5 {
             assert!(!should_poll_live_ram(false, false, false, tab));
             assert!(!should_poll_live_ram(false, false, true, tab));
             assert!(!should_poll_live_ram(true, true, false, tab));
             assert!(!should_poll_live_ram(true, true, true, tab));
+            assert!(!should_poll_live_ram_with_mode(true, false, false, tab, true));
+            assert!(!should_poll_live_ram_with_mode(true, false, true, tab, true));
         }
 
         assert!(should_poll_live_ram(true, false, false, 0));
-        for tab in 1..=4 {
+        assert!(should_poll_live_ram_with_mode(true, false, false, 0, false));
+        for tab in 1..=5 {
             assert!(!should_poll_live_ram(true, false, false, tab));
+            assert!(!should_poll_live_ram_with_mode(true, false, false, tab, false));
             assert!(should_poll_live_ram(true, false, true, tab));
+            assert!(should_poll_live_ram_with_mode(true, false, true, tab, false));
         }
         assert!(should_poll_live_ram(true, false, true, 0));
+        assert!(should_poll_live_ram_with_mode(true, false, true, 0, false));
     }
 
     #[test]
@@ -2706,6 +3831,66 @@ mod tests {
                 .expect("write hud_dashboard_960x680.png");
             std::fs::write(dir.join("mini_hud_388x248.png"), &mini_png)
                 .expect("write mini_hud_388x248.png");
+        }
+    }
+
+    #[test]
+    fn test_bilingual_switching_across_all_8_themes_and_preview_about_rendering() {
+        let (window, sw_window) = init_headless_window(860, 600);
+        apply_fonts_to_window(&window);
+        let bd = backend::build_demo_ram_breakdown();
+
+        for lang in [AppLanguage::Ru, AppLanguage::En] {
+            for t in all_themes() {
+                let mut prefs = ThemePreferences::default_with_language(lang);
+                prefs.select_theme(t.id);
+                apply_ui_prefs_to_window(&window, &prefs);
+                assert_eq!(window.get_is_en(), lang.is_en());
+                assert_eq!(window.global::<ThemeTokens>().get_is_en(), lang.is_en());
+                assert_eq!(
+                    window.global::<ThemeTokens>().get_active_theme_name().as_str(),
+                    t.display_name(lang)
+                );
+                assert_eq!(
+                    window.get_theme_card_0().name_ru.as_str(),
+                    all_themes()[0].display_name(lang)
+                );
+                assert_eq!(
+                    window.get_theme_card_7().name_ru.as_str(),
+                    all_themes()[7].display_name(lang)
+                );
+            }
+
+            apply_language_to_window(&window, lang);
+            apply_ram_breakdown_to_window(&window, &bd);
+            let total_lbl = window.get_ram_total_label().to_string();
+            if lang == AppLanguage::En {
+                assert!(total_lbl.ends_with("GB"));
+            } else {
+                assert!(total_lbl.ends_with("ГБ"));
+            }
+
+            let demo_status = backend::build_demo_system_status(lang);
+            apply_status_to_window_lang(&window, &demo_status, lang);
+            window.set_demo_mode(true);
+            window.set_show_star_banner(true);
+            window.set_toast_text(SharedString::from(backend::tr(
+                lang,
+                "Report copied for Discord / Reddit!",
+                "Отчёт скопирован для Discord / Reddit!",
+            )));
+            window.set_mini_hud(false);
+            window.set_active_tab(0);
+            let _ = render_software_frame(&window, &sw_window, 860, 600);
+
+            let preview = backend::build_dry_run_preview(None, &TuningConfig::default(), lang, true);
+            apply_dry_run_preview_to_window(&window, &preview);
+            window.set_active_tab(5);
+            let _ = render_software_frame(&window, &sw_window, 960, 680);
+
+            window.set_about_visible(true);
+            let _ = render_software_frame(&window, &sw_window, 960, 680);
+            window.set_about_visible(false);
         }
     }
 }

@@ -1,0 +1,49 @@
+name: "💡 Feature Request / Предложить улучшение"
+description: "Suggest a safe optimization, hardware guard, or UI improvement / Предложить новую функцию или защиту"
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Приоритет проекта — измеряемое снижение задержек фреймтайма/DPC и 100% обратимость без потери стабильности ОС.
+        Project priority: measurable frame-pacing/DPC gains and 100% reversibility without breaking OS features.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area / Область"
+      options:
+        - "Kernel / Scheduler / Timers (Ядро, планировщик, таймеры)"
+        - "GPU / DisplayPort / DWM (Графика и вывод кадра)"
+        - "Network / Zapret / DPI Safety (Сеть и защита DPI)"
+        - "UI / Slint / Localization (Интерфейс и локализация)"
+        - "Packaging / CLI / Automation (Пакеты и CLI)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem or Bottleneck / Проблема или узкое место"
+      description: "What bottleneck or friction does this solve? / Какую задачу или задержку это решает?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed Solution / Предлагаемое решение"
+      description: "Include exact registry paths, Win32/NTAPI calls, or rollback requirements if applicable."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: "Architecture & Safety Alignment / Соответствие принципам проекта"
+      options:
+        - label: "Can be cleanly snapshotted and reverted via Backups/active_state.json / Полностью обратимо через снимок состояния"
+          required: false
+        - label: "Does not violate FACEIT / Vanguard / EAC or Zapret / WinDivert safety / Безопасно для античитов и Zapret"
+          required: false

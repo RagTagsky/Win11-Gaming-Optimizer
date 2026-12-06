@@ -6,9 +6,10 @@ import { ProcessesView, ProcessRowItem } from "processes.slint";
 import { ServicesView, ServiceRowItem, FeaturePackItem } from "services.slint";
 import { SettingsView } from "settings.slint";
 import { MaintenanceView } from "maintenance.slint";
-import { LogConsole, LogRowItem, TooltipOverlay, ConfirmDialogOverlay } from "dialogs.slint";
+import { DryRunPreviewView, DryRunRowItem, AboutOverlay } from "preview_about.slint";
+import { LogConsole, LogRowItem, TooltipOverlay, ConfirmDialogOverlay, ToastOverlay } from "dialogs.slint";
 
-export { ThemeTokens, ThemeCardItem, ProcessRowItem, ServiceRowItem, FeaturePackItem, LogRowItem }
+export { ThemeTokens, ThemeCardItem, ProcessRowItem, ServiceRowItem, FeaturePackItem, LogRowItem, DryRunRowItem }
 
 component NavTabItem inherits Rectangle {
     in property <string> label;
@@ -44,9 +45,9 @@ component NavTabItem inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: root.badge-count >= 0 ? 9px : 12px;
-        spacing: 6px;
+        padding-left: 10px;
+        padding-right: root.badge-count >= 0 ? 8px : 10px;
+        spacing: 5px;
         alignment: center;
 
         Text {
@@ -95,7 +96,7 @@ export component MainWindow inherits Window {
     default-font-family: ThemeTokens.font-sans;
     default-font-size: 13px;
 
-    // Navigation, Tactical HUD & Window State
+    // Navigation, Tactical HUD, Language & Window State
     in-out property <int> active-tab: 0;
     in-out property <bool> is-maximized: false;
     in-out property <bool> dwm-border-active: false;
@@ -104,16 +105,30 @@ export component MainWindow inherits Window {
     changed hud-mode => {
         ThemeTokens.hud-mode = self.hud-mode;
     }
-    in-out property <string> app-version: "4.2.0";
+    in-out property <bool> is-en: false;
+    changed is-en => {
+        ThemeTokens.is-en = self.is-en;
+    }
+    in-out property <bool> demo-mode: false;
+    in-out property <bool> show-star-banner: false;
+    in-out property <bool> about-visible: false;
+    changed about-visible => {
+        if (self.about-visible) {
+            about-modal.focus-primary();
+        }
+    }
+    in-out property <string> toast-text: "";
+    in-out property <bool> toast-is-error: false;
+    in-out property <string> app-version: "4.3.0";
 
     // Dashboard & Hardware State
     in-out property <string> mode: "Normal";
     in-out property <string> active-since: "";
     in-out property <bool> is-busy: false;
     in-out property <bool> timer-locked: false;
-    in-out property <string> cpu-name: "Определение процессора…";
-    in-out property <string> gpu-name: "Определение видеоадаптера…";
-    in-out property <string> ram-summary: "Определение объёма ОЗУ…";
+    in-out property <string> cpu-name: ThemeTokens.is-en ? "Detecting CPU…" : "Определение процессора…";
+    in-out property <string> gpu-name: ThemeTokens.is-en ? "Detecting GPU…" : "Определение видеоадаптера…";
+    in-out property <string> ram-summary: ThemeTokens.is-en ? "Detecting RAM…" : "Определение объёма ОЗУ…";
     in-out property <float> ram-in-use-ratio: 0.0;
     in-out property <float> ram-standby-ratio: 0.0;
     in-out property <string> ram-in-use-label: "—";
@@ -121,19 +136,29 @@ export component MainWindow inherits Window {
     in-out property <string> ram-free-label: "—";
     in-out property <string> ram-total-label: "—";
     in-out property <bool> is-purging-ram: false;
-    in-out property <string> display-summary: "Основной дисплей";
-    in-out property <string> dpc-latency: "Потоковый DPC (оптимально)";
-    in-out property <string> mpo-status: "Штатный конвейер DWM (без мерцания)";
-    in-out property <string> timer-resolution: "1.000 мс (штатный)";
-    in-out property <string> latest-version: "4.2.0";
+    in-out property <string> display-summary: ThemeTokens.is-en ? "Primary Display" : "Основной дисплей";
+    in-out property <string> dpc-latency: ThemeTokens.is-en ? "Threaded DPC (optimal)" : "Потоковый DPC (оптимально)";
+    in-out property <string> mpo-status: ThemeTokens.is-en ? "Native DWM pipeline (flicker-free)" : "Штатный конвейер DWM (без мерцания)";
+    in-out property <string> timer-resolution: ThemeTokens.is-en ? "1.000 ms (default)" : "1.000 мс (штатный)";
+    in-out property <string> latest-version: "4.3.0";
     in-out property <bool> has-update: false;
     in-out property <bool> is-checking-updates: false;
     in-out property <bool> is-installing-update: false;
     in-out property <bool> update-is-error: false;
-    in-out property <string> update-status-text: "Установлена актуальная версия v" + root.app-version + ".";
+    in-out property <string> update-status-text: ThemeTokens.is-en ? ("Up to date: v" + root.app-version + ".") : ("Установлена актуальная версия v" + root.app-version + ".");
     in-out property <string> update-release-notes: "";
     in-out property <int> disabled-services-count: 205;
     in-out property <int> disabled-processes-count: 40;
+
+    // Dry-Run Preview State
+    in-out property <string> dry-run-hardware-summary: "";
+    in-out property <string> dry-run-services-summary: "";
+    in-out property <string> dry-run-services-sample: "";
+    in-out property <string> dry-run-processes-summary: "";
+    in-out property <string> dry-run-processes-sample: "";
+    in-out property <[DryRunRowItem]> dry-run-tweak-items: [];
+    in-out property <[DryRunRowItem]> dry-run-protection-items: [];
+    in-out property <[DryRunRowItem]> dry-run-rollback-items: [];
 
     // Processes State
     in-out property <[ProcessRowItem]> process-items: [];
@@ -208,8 +233,8 @@ export component MainWindow inherits Window {
     }
     in-out property <string> confirm-title: "";
     in-out property <string> confirm-description: "";
-    in-out property <string> confirm-ok-label: "Подтвердить";
-    in-out property <string> confirm-cancel-label: "Отмена";
+    in-out property <string> confirm-ok-label: ThemeTokens.is-en ? "Confirm" : "Подтвердить";
+    in-out property <string> confirm-cancel-label: ThemeTokens.is-en ? "Cancel" : "Отмена";
     in-out property <string> confirm-tone: "warn";
     in-out property <string> pending-confirm-action: "";
 
@@ -222,11 +247,13 @@ export component MainWindow inherits Window {
     callback toggle-hud-mode();
     callback tab-selected(int);
 
-    // Theme Callbacks
+    // Theme & Language Callbacks
     callback toggle-theme-polarity();
     callback select-theme(string);
+    callback toggle-language();
+    callback select-language(string);
 
-    // Dashboard Callbacks
+    // Dashboard, Dry-Run, Links & Community Callbacks
     callback toggle-mode();
     callback finish-pending-restore();
     callback request-reboot-pc();
@@ -236,6 +263,13 @@ export component MainWindow inherits Window {
     callback check-updates();
     callback install-update();
     callback open-releases-page();
+    callback copy-benchmark-report();
+    callback open-github-repo();
+    callback open-license-page();
+    callback open-about();
+    callback star-banner-open-github();
+    callback star-banner-dismiss();
+    callback refresh-dry-run();
 
     // Processes Callbacks
     callback process-filter-changed(string);
@@ -282,20 +316,24 @@ export component MainWindow inherits Window {
                     root.tooltip-visible = false;
                     return accept;
                 }
+                if (root.about-visible) {
+                    root.about-visible = false;
+                    return accept;
+                }
                 if (root.mini-hud) {
                     root.toggle-mini-hud();
                     return accept;
                 }
             }
-            if (event.text == Key.F10 && !root.confirm-visible && !root.tooltip-visible) {
+            if (event.text == Key.F10 && !root.confirm-visible && !root.tooltip-visible && !root.about-visible) {
                 root.toggle-mini-hud();
                 return accept;
             }
-            if (event.text == Key.Return && root.tooltip-visible && !root.confirm-visible) {
+            if (event.text == Key.Return && root.tooltip-visible && !root.confirm-visible && !root.about-visible) {
                 root.tooltip-visible = false;
                 return accept;
             }
-            if (event.text == Key.F5 && !root.confirm-visible && !root.tooltip-visible && !root.mini-hud) {
+            if (event.text == Key.F5 && !root.confirm-visible && !root.tooltip-visible && !root.about-visible && !root.mini-hud) {
                 if (root.active-tab == 0) {
                     root.check-updates();
                     return accept;
@@ -306,6 +344,10 @@ export component MainWindow inherits Window {
                 }
                 if (root.active-tab == 2) {
                     root.refresh-services();
+                    return accept;
+                }
+                if (root.active-tab == 5) {
+                    root.refresh-dry-run();
                     return accept;
                 }
             }
@@ -371,6 +413,8 @@ export component MainWindow inherits Window {
             is-busy: root.is-busy || root.running-repair != "";
             is-maximized: root.is-maximized;
             mini-hud: root.mini-hud;
+            demo-mode: root.demo-mode;
+            is-en: root.is-en;
             drag-window => { root.drag-window(); }
             install-update => {
                 root.active-tab = 0;
@@ -378,6 +422,8 @@ export component MainWindow inherits Window {
             }
             toggle-mini-hud => { root.toggle-mini-hud(); }
             toggle-theme-polarity => { root.toggle-theme-polarity(); }
+            toggle-language => { root.toggle-language(); }
+            open-github-repo => { root.open-github-repo(); }
             minimize-window => { root.minimize-window(); }
             toggle-maximize-window => { root.toggle-maximize-window(); }
             close-to-tray => { root.close-to-tray(); }
@@ -390,7 +436,7 @@ export component MainWindow inherits Window {
             background: ThemeTokens.surface-top-highlight;
         }
 
-        // 2. Navigation Bar with 5 Russian Tabs
+        // 2. Navigation Bar with 6 Localized Tabs
         Rectangle {
             height: 44px;
             background: ThemeTokens.bg-surface;
@@ -405,13 +451,13 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
-                spacing: 6px;
+                spacing: 5px;
                 alignment: start;
 
                 VerticalLayout {
                     alignment: center;
                     NavTabItem {
-                        label: "Обзор";
+                        label: ThemeTokens.is-en ? "Overview" : "Обзор";
                         active: root.active-tab == 0;
                         clicked => {
                             root.active-tab = 0;
@@ -423,7 +469,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     NavTabItem {
-                        label: "Процессы";
+                        label: ThemeTokens.is-en ? "Processes" : "Процессы";
                         badge-count: root.disabled-processes-count;
                         active: root.active-tab == 1;
                         clicked => {
@@ -436,7 +482,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     NavTabItem {
-                        label: "Службы";
+                        label: ThemeTokens.is-en ? "Services" : "Службы";
                         badge-count: root.disabled-services-count;
                         active: root.active-tab == 2;
                         clicked => {
@@ -449,7 +495,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     NavTabItem {
-                        label: "Настройки";
+                        label: ThemeTokens.is-en ? "Settings" : "Настройки";
                         active: root.active-tab == 3;
                         clicked => {
                             root.active-tab = 3;
@@ -461,11 +507,23 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     NavTabItem {
-                        label: "Обслуживание";
+                        label: ThemeTokens.is-en ? "Maintenance" : "Обслуживание";
                         active: root.active-tab == 4;
                         clicked => {
                             root.active-tab = 4;
                             root.tab-selected(4);
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    NavTabItem {
+                        label: ThemeTokens.is-en ? "Preview" : "Предпросмотр";
+                        active: root.active-tab == 5;
+                        clicked => {
+                            root.active-tab = 5;
+                            root.tab-selected(5);
                         }
                     }
                 }
@@ -508,14 +566,15 @@ export component MainWindow inherits Window {
                 update-release-notes: root.update-release-notes;
                 disabled-services-count: root.disabled-services-count;
                 disabled-processes-count: root.disabled-processes-count;
+                show-star-banner: root.show-star-banner;
 
                 toggle-mode => { root.toggle-mode(); }
                 finish-pending-restore => { root.finish-pending-restore(); }
                 reboot-pc => {
-                    root.confirm-title = "Перезагрузить компьютер?";
-                    root.confirm-description = "Система выполнит перезагрузку через 2 секунды. Все несохранённые данные в открытых программах будут потеряны.";
-                    root.confirm-ok-label = "Перезагрузить ПК";
-                    root.confirm-cancel-label = "Отмена";
+                    root.confirm-title = ThemeTokens.is-en ? "Reboot PC?" : "Перезагрузить компьютер?";
+                    root.confirm-description = ThemeTokens.is-en ? "The system will reboot in 2 seconds. Any unsaved work in open applications will be lost." : "Система выполнит перезагрузку через 2 секунды. Все несохранённые данные в открытых программах будут потеряны.";
+                    root.confirm-ok-label = ThemeTokens.is-en ? "Reboot PC" : "Перезагрузить ПК";
+                    root.confirm-cancel-label = ThemeTokens.is-en ? "Cancel" : "Отмена";
                     root.confirm-tone = "warn";
                     root.pending-confirm-action = "reboot";
                     root.confirm-visible = true;
@@ -526,6 +585,13 @@ export component MainWindow inherits Window {
                 check-updates => { root.check-updates(); }
                 install-update => { root.install-update(); }
                 open-releases-page => { root.open-releases-page(); }
+                copy-benchmark-report => { root.copy-benchmark-report(); }
+                open-preview-tab => {
+                    root.active-tab = 5;
+                    root.tab-selected(5);
+                }
+                star-banner-open-github => { root.star-banner-open-github(); }
+                star-banner-dismiss => { root.star-banner-dismiss(); }
             }
 
             if root.active-tab == 1 : ProcessesView {
@@ -611,6 +677,8 @@ export component MainWindow inherits Window {
                 auto-purge-ram-threshold-mb: root.auto-purge-ram-threshold-mb;
 
                 select-theme(id) => { root.select-theme(id); }
+                select-language(lang) => { root.select-language(lang); }
+                open-about => { root.open-about(); }
                 toggle-hud-mode => { root.toggle-hud-mode(); }
                 toggle-mini-hud => { root.toggle-mini-hud(); }
                 toggle-autostart(en, tray) => { root.toggle-autostart(en, tray); }
@@ -631,30 +699,48 @@ export component MainWindow inherits Window {
                 dismiss-status => { root.repair-status-text = ""; }
                 request-critical-repair(kind) => {
                     if (kind == "shaders") {
-                        root.confirm-title = "Очистить кэш шейдеров GPU?";
-                        root.confirm-description = "Будут удалены временные файлы кэша DirectX, NVIDIA, AMD и Intel. При первом запуске игр возможна повторная компиляция шейдеров.";
-                        root.confirm-ok-label = "Очистить шейдеры";
+                        root.confirm-title = ThemeTokens.is-en ? "Flush GPU shader cache?" : "Очистить кэш шейдеров GPU?";
+                        root.confirm-description = ThemeTokens.is-en ? "Temporary DirectX, NVIDIA, AMD, and Intel shader caches will be deleted. Games may recompile shaders on next launch." : "Будут удалены временные файлы кэша DirectX, NVIDIA, AMD и Intel. При первом запуске игр возможна повторная компиляция шейдеров.";
+                        root.confirm-ok-label = ThemeTokens.is-en ? "Flush Shaders" : "Очистить шейдеры";
                         root.confirm-tone = "warn";
                     } else if (kind == "display") {
-                        root.confirm-title = "Сбросить графическую подсистему Windows?";
-                        root.confirm-description = "Экран кратковременно погаснет на 1–2 секунды во время перезапуска DWM. Активные полноэкранные игры могут свернуться.";
-                        root.confirm-ok-label = "Сбросить дисплей";
+                        root.confirm-title = ThemeTokens.is-en ? "Reset Windows display stack?" : "Сбросить графическую подсистему Windows?";
+                        root.confirm-description = ThemeTokens.is-en ? "The screen will go dark briefly for 1–2 seconds while DWM restarts. Active fullscreen games may minimize." : "Экран кратковременно погаснет на 1–2 секунды во время перезапуска DWM. Активные полноэкранные игры могут свернуться.";
+                        root.confirm-ok-label = ThemeTokens.is-en ? "Reset Display" : "Сбросить дисплей";
                         root.confirm-tone = "warn";
                     } else if (kind == "debloat") {
-                        root.confirm-title = "Применить Win11 Debloat?";
-                        root.confirm-description = "Внесёт изменения в политику телеметрии, фоновые виджеты Windows 11 и планировщик задач. Исходные значения сохраняются для отката.";
-                        root.confirm-ok-label = "Применить Debloat";
+                        root.confirm-title = ThemeTokens.is-en ? "Apply Win11 Debloat?" : "Применить Win11 Debloat?";
+                        root.confirm-description = ThemeTokens.is-en ? "Modifies Windows 11 telemetry policies, background widgets, and scheduled tasks. Original values are backed up for rollback." : "Внесёт изменения в политику телеметрии, фоновые виджеты Windows 11 и планировщик задач. Исходные значения сохраняются для отката.";
+                        root.confirm-ok-label = ThemeTokens.is-en ? "Apply Debloat" : "Применить Debloat";
                         root.confirm-tone = "danger";
                     } else {
-                        root.confirm-title = "Вернуть стандартные параметры Windows 11?";
-                        root.confirm-description = "Отменит применённые ранее твики Win11 Debloat и восстановит системные компоненты ОС по умолчанию.";
-                        root.confirm-ok-label = "Вернуть параметры ОС";
+                        root.confirm-title = ThemeTokens.is-en ? "Restore Windows 11 defaults?" : "Вернуть стандартные параметры Windows 11?";
+                        root.confirm-description = ThemeTokens.is-en ? "Reverts previously applied Win11 Debloat tweaks and restores default OS components." : "Отменит применённые ранее твики Win11 Debloat и восстановит системные компоненты ОС по умолчанию.";
+                        root.confirm-ok-label = ThemeTokens.is-en ? "Restore Defaults" : "Вернуть параметры ОС";
                         root.confirm-tone = "warn";
                     }
-                    root.confirm-cancel-label = "Отмена";
+                    root.confirm-cancel-label = ThemeTokens.is-en ? "Cancel" : "Отмена";
                     root.pending-confirm-action = kind;
                     root.confirm-visible = true;
                 }
+            }
+
+            if root.active-tab == 5 : DryRunPreviewView {
+                width: 100%;
+                height: 100%;
+                demo-mode: root.demo-mode;
+                hardware-summary: root.dry-run-hardware-summary;
+                services-summary: root.dry-run-services-summary;
+                services-sample: root.dry-run-services-sample;
+                processes-summary: root.dry-run-processes-summary;
+                processes-sample: root.dry-run-processes-sample;
+                tweak-items: root.dry-run-tweak-items;
+                protection-items: root.dry-run-protection-items;
+                rollback-items: root.dry-run-rollback-items;
+
+                refresh-dry-run => { root.refresh-dry-run(); }
+                copy-benchmark-report => { root.copy-benchmark-report(); }
+                open-about => { root.open-about(); }
             }
         }
 
@@ -668,7 +754,21 @@ export component MainWindow inherits Window {
         }
     }
 
-    // 5. Tooltip Modal Overlay
+    // 5. About Modal Overlay
+    about-modal := AboutOverlay {
+        width: 100%;
+        height: 100%;
+        visible-about: root.about-visible;
+        app-version: root.app-version;
+        demo-mode: root.demo-mode;
+        close-about => { root.about-visible = false; }
+        open-github-repo => { root.open-github-repo(); }
+        open-license-page => { root.open-license-page(); }
+        open-releases-page => { root.open-releases-page(); }
+        copy-benchmark-report => { root.copy-benchmark-report(); }
+    }
+
+    // 6. Tooltip Modal Overlay
     tooltip-modal := TooltipOverlay {
         width: 100%;
         height: 100%;
@@ -682,7 +782,7 @@ export component MainWindow inherits Window {
         close-tooltip => { root.tooltip-visible = false; }
     }
 
-    // 6. Confirmation Dialog Modal Overlay
+    // 7. Confirmation Dialog Modal Overlay
     confirm-modal := ConfirmDialogOverlay {
         width: 100%;
         height: 100%;
@@ -701,6 +801,15 @@ export component MainWindow inherits Window {
             root.confirm-action(root.pending-confirm-action);
             root.pending-confirm-action = "";
         }
+    }
+
+    // 8. Non-Intrusive Bottom-Right Toast Overlay (zero glass/blur)
+    ToastOverlay {
+        x: parent.width - self.width - 16px;
+        y: parent.height - self.height - (root.mini-hud ? 10px : (root.log-expanded ? 188px : 48px));
+        max-width: root.mini-hud ? 356px : 420px;
+        text: root.toast-text;
+        is-error: root.toast-is-error;
     }
 
         // Crisp 1px frameless window border (shown on Win10 / offscreen; hidden when Win11 DWM border or maximized)

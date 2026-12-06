@@ -193,11 +193,93 @@ impl Default for ThemeId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    #[default]
+    Ru,
+    En,
+}
+
+impl AppLanguage {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ru => "ru",
+            Self::En => "en",
+        }
+    }
+
+    pub const fn is_en(self) -> bool {
+        matches!(self, Self::En)
+    }
+
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Ru => Self::En,
+            Self::En => Self::Ru,
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ru" | "ru-ru" | "ru-by" | "ru-kz" | "ru-md" => Some(Self::Ru),
+            "en" | "en-us" | "en-gb" => Some(Self::En),
+            _ => None,
+        }
+    }
+}
+
+pub const fn language_from_win32_langid(langid: u16) -> AppLanguage {
+    // Primary language IDs for Russian and CIS locales default to Russian
+    match langid & 0x03FF {
+        0x19 | 0x22 | 0x23 | 0x28 | 0x2b | 0x2c | 0x37 | 0x3f | 0x40 | 0x42 | 0x43 => {
+            AppLanguage::Ru
+        }
+        _ => AppLanguage::En,
+    }
+}
+
+pub fn detect_system_language() -> AppLanguage {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+            fn GetUserDefaultLCID() -> u32;
+        }
+        let ui_lang = unsafe { GetUserDefaultUILanguage() };
+        let lcid_lang = (unsafe { GetUserDefaultLCID() } & 0xFFFF) as u16;
+        if language_from_win32_langid(ui_lang) == AppLanguage::Ru
+            || language_from_win32_langid(lcid_lang) == AppLanguage::Ru
+        {
+            AppLanguage::Ru
+        } else {
+            AppLanguage::En
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(var) {
+                let low = val.trim().to_ascii_lowercase();
+                if low == "ru" || low.starts_with("ru_") || low.starts_with("ru-") {
+                    return AppLanguage::Ru;
+                }
+                if !low.is_empty() && low != "c" && low != "posix" {
+                    return AppLanguage::En;
+                }
+            }
+        }
+        AppLanguage::Ru
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeDefinition {
     pub id: ThemeId,
     pub id_str: &'static str,
     pub name_ru: &'static str,
+    pub name_en: &'static str,
     pub is_dark: bool,
     pub boot_bg: RgbaColor,
     pub boot_text: RgbaColor,
@@ -466,6 +548,7 @@ static THEMES: [ThemeDefinition; 8] = [
         id: ThemeId::Dark,
         id_str: "dark",
         name_ru: "Тёмная классика",
+        name_en: "Dark Classic",
         is_dark: true,
         boot_bg: RgbaColor::hex("#0c0f14", 0x0c, 0x0f, 0x14),
         boot_text: RgbaColor::hex("#f1f5f9", 0xf1, 0xf5, 0xf9),
@@ -536,6 +619,7 @@ static THEMES: [ThemeDefinition; 8] = [
         id: ThemeId::OledObsidian,
         id_str: "oled-obsidian",
         name_ru: "OLED Обсидиан",
+        name_en: "OLED Obsidian",
         is_dark: true,
         boot_bg: RgbaColor::hex("#000000", 0x00, 0x00, 0x00),
         boot_text: RgbaColor::hex("#f3f6fa", 0xf3, 0xf6, 0xfa),
@@ -606,6 +690,7 @@ static THEMES: [ThemeDefinition; 8] = [
         id: ThemeId::EmeraldOps,
         id_str: "emerald-ops",
         name_ru: "Тактический изумруд",
+        name_en: "Tactical Emerald",
         is_dark: true,
         boot_bg: RgbaColor::hex("#090e0d", 0x09, 0x0e, 0x0d),
         boot_text: RgbaColor::hex("#edf6f2", 0xed, 0xf6, 0xf2),
@@ -690,6 +775,7 @@ static THEMES: [ThemeDefinition; 8] = [
         id: ThemeId::GraphiteAmber,
         id_str: "graphite-amber",
         name_ru: "Спокойный графит",
+        name_en: "Calm Graphite",
         is_dark: true,
         boot_bg: RgbaColor::hex("#141518", 0x14, 0x15, 0x18),
         boot_text: RgbaColor::hex("#f3f1ec", 0xf3, 0xf1, 0xec),
@@ -774,6 +860,7 @@ static THEMES: [ThemeDefinition; 8] = [
         id: ThemeId::MidnightViolet,
         id_str: "midnight-violet",
         name_ru: "Глубокая ночь",
+        name_en: "Midnight Violet",
         is_dark: true,
         boot_bg: RgbaColor::hex("#0d0c16", 0x0d, 0x0c, 0x16),
         boot_text: RgbaColor::hex("#f3f1fc", 0xf3, 0xf1, 0xfc),
@@ -858,6 +945,7 @@ static THEMES: [ThemeDefinition; 8] = [
         id: ThemeId::Light,
         id_str: "light",
         name_ru: "Светлая классика",
+        name_en: "Light Classic",
         is_dark: false,
         boot_bg: RgbaColor::hex("#f3f6fa", 0xf3, 0xf6, 0xfa),
         boot_text: RgbaColor::hex("#0f172a", 0x0f, 0x17, 0x2a),
@@ -928,6 +1016,7 @@ static THEMES: [ThemeDefinition; 8] = [
         id: ThemeId::DaylightWarm,
         id_str: "daylight-warm",
         name_ru: "Тёплая дневная",
+        name_en: "Daylight Warm",
         is_dark: false,
         boot_bg: RgbaColor::hex("#f3efe6", 0xf3, 0xef, 0xe6),
         boot_text: RgbaColor::hex("#1f1c17", 0x1f, 0x1c, 0x17),
@@ -998,6 +1087,7 @@ static THEMES: [ThemeDefinition; 8] = [
         id: ThemeId::FrostSlate,
         id_str: "frost-slate",
         name_ru: "Северный лёд",
+        name_en: "Frost Slate",
         is_dark: false,
         boot_bg: RgbaColor::hex("#e8eef5", 0xe8, 0xee, 0xf5),
         boot_text: RgbaColor::hex("#141e30", 0x14, 0x1e, 0x30),
@@ -1079,6 +1169,15 @@ static THEMES: [ThemeDefinition; 8] = [
     },
 ];
 
+impl ThemeDefinition {
+    pub const fn display_name(&self, lang: AppLanguage) -> &'static str {
+        match lang {
+            AppLanguage::En => self.name_en,
+            AppLanguage::Ru => self.name_ru,
+        }
+    }
+}
+
 pub const fn all_themes() -> &'static [ThemeDefinition; 8] {
     &THEMES
 }
@@ -1102,22 +1201,22 @@ pub fn get_theme(id: &str) -> &'static ThemeDefinition {
         .unwrap_or(&THEMES[0])
 }
 
+pub const STAR_PROMPT_SESSION_THRESHOLD: u32 = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemePreferences {
     pub theme: ThemeId,
     pub last_dark_theme: ThemeId,
     pub last_light_theme: ThemeId,
     pub hud_mode: bool,
+    pub language: AppLanguage,
+    pub star_prompt_dismissed: bool,
+    pub successful_sessions_count: u32,
 }
 
 impl Default for ThemePreferences {
     fn default() -> Self {
-        Self {
-            theme: ThemeId::Dark,
-            last_dark_theme: ThemeId::Dark,
-            last_light_theme: ThemeId::Light,
-            hud_mode: false,
-        }
+        Self::default_with_language(AppLanguage::Ru)
     }
 }
 
@@ -1131,6 +1230,12 @@ struct RawThemePreferences {
     last_light: Option<String>,
     #[serde(rename = "hud_mode", default)]
     hud_mode: bool,
+    #[serde(default)]
+    language: Option<AppLanguage>,
+    #[serde(default)]
+    star_prompt_dismissed: bool,
+    #[serde(default)]
+    successful_sessions_count: u32,
 }
 
 fn is_target_dir_writable(dir: &Path) -> bool {
@@ -1171,12 +1276,17 @@ fn is_primary_writable(primary: &Path) -> bool {
 
 fn write_preferences_file(path: &Path, prefs: &ThemePreferences) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            format!(
-                "Не удалось создать каталог настроек темы {}: {}",
+        std::fs::create_dir_all(parent).map_err(|e| match prefs.language {
+            AppLanguage::En => format!(
+                "Failed to create UI settings directory {}: {}",
                 parent.display(),
                 e
-            )
+            ),
+            AppLanguage::Ru => format!(
+                "Не удалось создать каталог настроек интерфейса {}: {}",
+                parent.display(),
+                e
+            ),
         })?;
     }
     let raw = RawThemePreferences {
@@ -1184,9 +1294,14 @@ fn write_preferences_file(path: &Path, prefs: &ThemePreferences) -> Result<(), S
         last_dark: Some(prefs.last_dark_theme.as_str().to_string()),
         last_light: Some(prefs.last_light_theme.as_str().to_string()),
         hud_mode: prefs.hud_mode,
+        language: Some(prefs.language),
+        star_prompt_dismissed: prefs.star_prompt_dismissed,
+        successful_sessions_count: prefs.successful_sessions_count,
     };
-    let json = serde_json::to_string_pretty(&raw)
-        .map_err(|e| format!("Ошибка сериализации настроек темы: {}", e))?;
+    let json = serde_json::to_string_pretty(&raw).map_err(|e| match prefs.language {
+        AppLanguage::En => format!("Failed to serialize UI settings: {}", e),
+        AppLanguage::Ru => format!("Ошибка сериализации настроек интерфейса: {}", e),
+    })?;
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     if std::fs::write(&tmp, json.as_bytes()).is_ok() {
         if std::fs::rename(&tmp, path).is_ok() {
@@ -1194,8 +1309,10 @@ fn write_preferences_file(path: &Path, prefs: &ThemePreferences) -> Result<(), S
         }
         let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::write(path, json.as_bytes())
-        .map_err(|e| format!("Не удалось записать {}: {}", path.display(), e))
+    std::fs::write(path, json.as_bytes()).map_err(|e| match prefs.language {
+        AppLanguage::En => format!("Failed to write {}: {}", path.display(), e),
+        AppLanguage::Ru => format!("Не удалось записать {}: {}", path.display(), e),
+    })
 }
 
 pub fn default_fallback_settings_path() -> Option<PathBuf> {
@@ -1213,10 +1330,26 @@ pub fn default_fallback_settings_path() -> Option<PathBuf> {
 }
 
 impl ThemePreferences {
+    pub const fn default_with_language(language: AppLanguage) -> Self {
+        Self {
+            theme: ThemeId::Dark,
+            last_dark_theme: ThemeId::Dark,
+            last_light_theme: ThemeId::Light,
+            hud_mode: false,
+            language,
+            star_prompt_dismissed: false,
+            successful_sessions_count: 0,
+        }
+    }
+
     pub fn from_json_str(raw: &str) -> Self {
+        Self::from_json_str_with_default(raw, AppLanguage::Ru)
+    }
+
+    pub fn from_json_str_with_default(raw: &str, fallback_language: AppLanguage) -> Self {
         let clean = raw.trim_start_matches('\u{feff}');
         let Ok(parsed) = serde_json::from_str::<RawThemePreferences>(clean) else {
-            return Self::default();
+            return Self::default_with_language(fallback_language);
         };
 
         let theme = parsed
@@ -1266,31 +1399,83 @@ impl ThemePreferences {
             last_dark_theme,
             last_light_theme,
             hud_mode: parsed.hud_mode,
+            language: parsed.language.unwrap_or(fallback_language),
+            star_prompt_dismissed: parsed.star_prompt_dismissed,
+            successful_sessions_count: parsed.successful_sessions_count,
         }
     }
 
-    pub fn load_from_paths(primary: &Path, fallback: Option<&Path>) -> Self {
+    pub const fn should_show_star_banner(&self, demo_mode: bool) -> bool {
+        !demo_mode
+            && !self.star_prompt_dismissed
+            && self.successful_sessions_count >= STAR_PROMPT_SESSION_THRESHOLD
+    }
+
+    pub fn set_language(&mut self, language: AppLanguage) -> AppLanguage {
+        self.language = language;
+        language
+    }
+
+    pub fn toggle_language(&mut self) -> AppLanguage {
+        self.language = self.language.toggle();
+        self.language
+    }
+
+    pub fn record_clean_session_rollback(&mut self) -> u32 {
+        self.successful_sessions_count = self.successful_sessions_count.saturating_add(1);
+        self.successful_sessions_count
+    }
+
+    pub fn dismiss_star_prompt(&mut self) {
+        self.star_prompt_dismissed = true;
+    }
+
+    pub fn load_from_paths_with_default(
+        primary: &Path,
+        fallback: Option<&Path>,
+        fallback_language: AppLanguage,
+    ) -> Self {
         let primary_writable = is_primary_writable(primary);
         if primary_writable {
             if let Ok(raw) = std::fs::read_to_string(primary) {
-                return Self::from_json_str(&raw);
+                return Self::from_json_str_with_default(&raw, fallback_language);
             }
             if let Some(fb) = fallback {
                 if let Ok(raw) = std::fs::read_to_string(fb) {
-                    return Self::from_json_str(&raw);
+                    return Self::from_json_str_with_default(&raw, fallback_language);
                 }
             }
         } else {
             if let Some(fb) = fallback {
                 if let Ok(raw) = std::fs::read_to_string(fb) {
-                    return Self::from_json_str(&raw);
+                    return Self::from_json_str_with_default(&raw, fallback_language);
                 }
             }
             if let Ok(raw) = std::fs::read_to_string(primary) {
-                return Self::from_json_str(&raw);
+                return Self::from_json_str_with_default(&raw, fallback_language);
             }
         }
-        Self::default()
+        Self::default_with_language(fallback_language)
+    }
+
+    pub fn load_from_paths(primary: &Path, fallback: Option<&Path>) -> Self {
+        Self::load_from_paths_with_default(primary, fallback, detect_system_language())
+    }
+
+    pub fn load_readonly(runtime_root: Option<&Path>) -> Self {
+        let fallback_language = detect_system_language();
+        if let Some(root) = runtime_root {
+            let primary = root.join("Config").join("ui_settings.json");
+            if let Ok(raw) = std::fs::read_to_string(&primary) {
+                return Self::from_json_str_with_default(&raw, fallback_language);
+            }
+        }
+        if let Some(fb) = default_fallback_settings_path() {
+            if let Ok(raw) = std::fs::read_to_string(&fb) {
+                return Self::from_json_str_with_default(&raw, fallback_language);
+            }
+        }
+        Self::default_with_language(fallback_language)
     }
 
     pub fn save_to_paths(&self, primary: &Path, fallback: Option<&Path>) -> Result<PathBuf, String> {
@@ -1412,6 +1597,91 @@ mod tests {
         let loaded_off = ThemePreferences::load_from_paths(&settings_path, None);
         assert!(!loaded_off.hud_mode);
         assert_eq!(loaded_off.theme, ThemeId::OledObsidian);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_locale_mapping_bilingual_themes_and_star_prompt_persistence() {
+        assert_eq!(language_from_win32_langid(0x0419), AppLanguage::Ru); // ru-RU
+        assert_eq!(language_from_win32_langid(0x0819), AppLanguage::Ru); // ru-MD
+        assert_eq!(language_from_win32_langid(0x0409), AppLanguage::En); // en-US
+        assert_eq!(language_from_win32_langid(0x0407), AppLanguage::En); // de-DE
+        assert_eq!(language_from_win32_langid(0x0411), AppLanguage::En); // ja-JP
+
+        for t in all_themes() {
+            assert!(!t.name_en.trim().is_empty());
+            assert!(!t.name_ru.trim().is_empty());
+            assert_eq!(t.display_name(AppLanguage::En), t.name_en);
+            assert_eq!(t.display_name(AppLanguage::Ru), t.name_ru);
+        }
+
+        // Legacy file without language/star fields respects fallback auto-detected language
+        let auto_en = ThemePreferences::from_json_str_with_default(r#"{"theme":"dark"}"#, AppLanguage::En);
+        assert_eq!(auto_en.language, AppLanguage::En);
+        assert!(!auto_en.star_prompt_dismissed);
+        assert_eq!(auto_en.successful_sessions_count, 0);
+        assert!(!auto_en.should_show_star_banner(false));
+
+        let auto_ru = ThemePreferences::from_json_str_with_default(r#"{"theme":"dark"}"#, AppLanguage::Ru);
+        assert_eq!(auto_ru.language, AppLanguage::Ru);
+
+        // Threshold = 2 clean rollbacks, hidden in demo_mode, permanently dismissed on action
+        let mut prefs = auto_en;
+        assert_eq!(prefs.record_clean_session_rollback(), 1);
+        assert!(!prefs.should_show_star_banner(false));
+        assert_eq!(prefs.record_clean_session_rollback(), 2);
+        assert!(prefs.should_show_star_banner(false));
+        assert!(!prefs.should_show_star_banner(true)); // never in demo mode
+
+        prefs.set_language(AppLanguage::Ru);
+        prefs.dismiss_star_prompt();
+        assert!(!prefs.should_show_star_banner(false));
+
+        let tmp_dir =
+            std::env::temp_dir().join(format!("ugm_star_lang_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let settings_path = tmp_dir.join("Config").join("ui_settings.json");
+
+        prefs.save_to_paths(&settings_path, None).unwrap();
+        let bytes = std::fs::read(&settings_path).unwrap();
+        assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+
+        let reloaded = ThemePreferences::load_from_paths(&settings_path, None);
+        assert_eq!(reloaded.language, AppLanguage::Ru);
+        assert!(reloaded.star_prompt_dismissed);
+        assert_eq!(reloaded.successful_sessions_count, 2);
+        assert!(!reloaded.should_show_star_banner(false));
+
+        // First-run / missing file / legacy file without explicit language honors fallback locale
+        let missing_path = tmp_dir.join("missing_ui_settings.json");
+        let missing_en =
+            ThemePreferences::load_from_paths_with_default(&missing_path, None, AppLanguage::En);
+        assert_eq!(missing_en.language, AppLanguage::En);
+        let missing_ru =
+            ThemePreferences::load_from_paths_with_default(&missing_path, None, AppLanguage::Ru);
+        assert_eq!(missing_ru.language, AppLanguage::Ru);
+
+        let legacy_no_lang = tmp_dir.join("legacy_no_lang.json");
+        std::fs::write(&legacy_no_lang, br#"{"theme":"emerald-ops"}"#).unwrap();
+        let legacy_en = ThemePreferences::load_from_paths_with_default(
+            &legacy_no_lang,
+            None,
+            AppLanguage::En,
+        );
+        assert_eq!(legacy_en.theme, ThemeId::EmeraldOps);
+        assert_eq!(legacy_en.language, AppLanguage::En);
+
+        // Explicit language in ui_settings.json overrides fallback locale
+        let explicit_ru = tmp_dir.join("explicit_ru.json");
+        std::fs::write(&explicit_ru, br#"{"theme":"dark","language":"ru"}"#).unwrap();
+        let loaded_explicit =
+            ThemePreferences::load_from_paths_with_default(&explicit_ru, None, AppLanguage::En);
+        assert_eq!(loaded_explicit.language, AppLanguage::Ru);
+
+        let ro = ThemePreferences::load_readonly(Some(&tmp_dir));
+        assert_eq!(ro.language, detect_system_language());
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

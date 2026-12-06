@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod autostart;
 pub mod config;
+pub mod preview;
 pub mod processes;
 pub mod timer;
 pub mod types;
@@ -11,6 +12,7 @@ pub mod win_hw;
 pub use actions::*;
 pub use autostart::*;
 pub use config::*;
+pub use preview::*;
 pub use processes::*;
 pub use types::*;
 pub use updater::*;
@@ -33,6 +35,7 @@ pub(crate) use types::normalize_safety_level;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::themes::AppLanguage;
 
     #[test]
     fn test_core_protection_guards() {
@@ -194,5 +197,142 @@ mod tests {
             assert!(live.in_use_ratio + live.standby_ratio <= 1.0);
             assert!(!win_hw::is_window_visible_non_iconic(0));
         }
+    }
+
+    #[test]
+    fn test_dry_run_preview_bilingual_protections_and_rollback() {
+        for lang in [AppLanguage::Ru, AppLanguage::En] {
+            let preview = build_dry_run_preview(None, &TuningConfig::default(), lang, true);
+            assert!(!preview.hardware_summary.trim().is_empty());
+            assert!(!preview.services_summary.trim().is_empty());
+            assert!(!preview.processes_summary.trim().is_empty());
+            assert!(preview.tweak_items.len() >= 4);
+            assert!(preview.protection_items.len() >= 3);
+            assert!(preview.rollback_items.len() >= 3);
+
+            let prot_blob = preview
+                .protection_items
+                .iter()
+                .map(|p| format!("{} {} {}", p.title, p.detail, p.badge))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(prot_blob.contains("Zapret") || prot_blob.contains("zapret"));
+            assert!(prot_blob.contains("WinDivert"));
+            assert!(prot_blob.contains("FACEIT") || prot_blob.contains("Vanguard"));
+
+            let roll_blob = preview
+                .rollback_items
+                .iter()
+                .map(|r| format!("{} {} {}", r.title, r.detail, r.badge))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(roll_blob.contains("active_state.json"));
+            assert!(roll_blob.contains("RunOnce"));
+            assert!(roll_blob.contains("SYSTEM"));
+        }
+    }
+
+    #[test]
+    fn test_benchmark_report_markdown_scrubs_pii_and_keeps_signature() {
+        let scrubbed_secret = sanitize_report_field_with_secrets(
+            r"Ryzen 7 on GAMING-RIG-42 C:\Users\SecretPlayer\Desktop\cs2.exe /home/alice/games",
+            &["GAMING-RIG-42", "SecretPlayer"],
+        );
+        assert!(!scrubbed_secret.contains("SecretPlayer"));
+        assert!(!scrubbed_secret.contains("GAMING-RIG-42"));
+        assert!(!scrubbed_secret.contains(r"C:\Users\SecretPlayer"));
+        assert!(!scrubbed_secret.contains("/home/alice"));
+        assert!(scrubbed_secret.contains("[redacted-path]"));
+        assert!(scrubbed_secret.contains("[redacted]"));
+
+        let user_path = r"C:\Users\SensitiveName\Games\CS2";
+        let report = SessionReport {
+            os_version: "Windows 11 24H2 (Build 26100.2605)".to_string(),
+            cpu: format!("AMD Ryzen 7 7800X3D ({})", user_path),
+            gpu: "NVIDIA GeForce RTX 4080 SUPER".to_string(),
+            standby_cleared_mb: 4300.8,
+            timer_status: "0.500 ms (Locked)".to_string(),
+            duration: "01:48:24".to_string(),
+            watchdog_status: "Armed (HKLM\\RunOnce + SYSTEM Watchdog)".to_string(),
+            profile_label: "CS2 (Counter-Strike 2)".to_string(),
+        };
+
+        for lang in [AppLanguage::Ru, AppLanguage::En] {
+            let md = format_benchmark_report_markdown(&report, lang);
+            assert!(md.contains("```markdown"));
+            assert!(md.contains(REPORT_SIGNATURE));
+            assert!(!md.contains("SensitiveName"));
+            assert!(md.contains("[redacted-path]"));
+            if let Ok(uname) = std::env::var("USERNAME") {
+                if uname.trim().len() >= 2 {
+                    assert!(!md.contains(uname.trim()));
+                }
+            }
+            if let Ok(cname) = std::env::var("COMPUTERNAME") {
+                if cname.trim().len() >= 2 {
+                    assert!(!md.contains(cname.trim()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_launch_args_demo_mode_and_overrides() {
+        let defaults = parse_launch_args::<Vec<&str>, &str>(Vec::new());
+        assert_eq!(defaults, LaunchOptions::default());
+
+        let parsed = parse_launch_args([
+            "--demo-mode",
+            "--lang=en",
+            "--theme",
+            "emerald-ops",
+            "--hud",
+            "--mini-hud",
+            "--tab=5",
+        ]);
+        assert!(parsed.demo_mode);
+        assert!(!parsed.start_in_tray);
+        assert_eq!(parsed.lang_override, Some(AppLanguage::En));
+        assert_eq!(parsed.theme_override.as_deref(), Some("emerald-ops"));
+        assert_eq!(parsed.hud_override, Some(true));
+        assert!(parsed.mini_hud);
+        assert_eq!(parsed.tab_override, Some(5));
+
+        let alt = parse_launch_args(["--demo", "--tray", "--no-hud", "--lang", "ru", "--tab=99"]);
+        assert!(alt.demo_mode);
+        assert!(alt.start_in_tray);
+        assert_eq!(alt.lang_override, Some(AppLanguage::Ru));
+        assert_eq!(alt.hud_override, Some(false));
+        assert_eq!(alt.tab_override, Some(5));
+    }
+
+    #[test]
+    fn test_demo_builders_realistic_and_bilingual() {
+        let st_ru = build_demo_system_status(AppLanguage::Ru);
+        let st_en = build_demo_system_status(AppLanguage::En);
+        assert_eq!(st_ru.mode, "Gaming");
+        assert_eq!(st_en.mode, "Gaming");
+        assert!(st_ru.profile.contains("CS2"));
+        assert_ne!(st_ru.hardware.ram, st_en.hardware.ram);
+
+        let bd = build_demo_ram_breakdown();
+        assert_eq!(bd.total_mb, 32768);
+        assert!(bd.in_use_ratio + bd.standby_ratio <= 1.0);
+
+        let procs = build_demo_processes_snapshot(None);
+        assert!(procs.processes.iter().any(|p| p.name.eq_ignore_ascii_case("cs2")));
+        assert!(procs
+            .processes
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case("winws2") && p.is_protected));
+        assert!(procs
+            .processes
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case("FACEITClient") && p.is_protected));
+
+        let svcs = build_demo_services_lists(None);
+        assert!(!svcs.blacklist.is_empty());
+        assert!(!svcs.all_installed_services.is_empty());
+        assert!(!svcs.feature_packs.is_empty());
     }
 }

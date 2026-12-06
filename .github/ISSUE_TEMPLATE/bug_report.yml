@@ -1,0 +1,82 @@
+name: "🐛 Bug Report / Сообщить об ошибке"
+description: "Report an unexpected bug, UI glitch, or rollback issue / Сообщить об ошибке или проблеме отката"
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за отчёт! Заполните поля ниже — это поможет быстрее воспроизвести проблему без лишних уточнений.
+        Thanks for reporting! Fill in the fields below so we can reproduce and fix the issue quickly.
+
+  - type: dropdown
+    id: package-type
+    attributes:
+      label: "Package Type / Тип пакета"
+      options:
+        - "Portable (UltraGamingMode.exe)"
+        - "NSIS Installer (UltraGamingMode-Setup.exe)"
+        - "WiX Installer (UltraGamingMode.msi)"
+        - "Built from source (cargo build --release)"
+    validations:
+      required: true
+
+  - type: input
+    id: app-version
+    attributes:
+      label: "App Version / Версия приложения"
+      placeholder: "v4.3.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os-version
+    attributes:
+      label: "Windows Version & Build / Версия и сборка Windows"
+      placeholder: "Windows 11 Pro 24H2 (Build 26100)"
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: "Hardware (CPU / GPU / RAM) / Конфигурация ПК"
+      placeholder: "Ryzen 7 7800X3D · RTX 4070 Super · 32 GB DDR5"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Describe the Bug / Описание проблемы"
+      description: "What happened vs. what you expected / Что произошло и что ожидалось"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to Reproduce / Шаги для воспроизведения"
+      placeholder: |
+        1. Launch Ultra Gaming Mode
+        2. Open tab '...'
+        3. Click '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Event Log or Backups\\verify-*.log / Журнал событий или отчёт"
+      description: "Use the 'Копировать / Copy' button in the bottom log console. Avoid pasting personal paths if sensitive."
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Pre-flight Checks / Базовая проверка"
+      options:
+        - label: "I verified this is not caused by third-party tweakers or modified Windows ISO / Не использовались сторонние вырезанные ISO или другие твикеры"
+          required: false
+        - label: "I checked existing open/closed issues / Проверил(а), что похожей задачи ещё нет"
+          required: true

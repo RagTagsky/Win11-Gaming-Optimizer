@@ -1,12 +1,25 @@
 use super::*;
+use crate::themes::AppLanguage;
 use std::path::Path;
 
 pub fn read_process_lists_from_root(root: &Path) -> Result<ProcessConfigLists, String> {
+    read_process_lists_from_root_lang(root, AppLanguage::Ru)
+}
+
+pub fn read_process_lists_from_root_lang(
+    root: &Path,
+    lang: AppLanguage,
+) -> Result<ProcessConfigLists, String> {
     let path = root.join("Config").join("startup_apps.json");
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|e| format!("Не удалось прочитать {}: {}", path.display(), e))?;
+    let raw = std::fs::read_to_string(&path).map_err(|e| match lang {
+        AppLanguage::En => format!("Failed to read {}: {}", path.display(), e),
+        AppLanguage::Ru => format!("Не удалось прочитать {}: {}", path.display(), e),
+    })?;
     let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("Ошибка разбора {}: {}", path.display(), e))?;
+        .map_err(|e| match lang {
+            AppLanguage::En => format!("Failed to parse {}: {}", path.display(), e),
+            AppLanguage::Ru => format!("Ошибка разбора {}: {}", path.display(), e),
+        })?;
 
     let blacklist_processes = val
         .get("BlacklistProcesses")
@@ -137,26 +150,50 @@ pub fn set_process_gaming_mode_in_root(
     process_name: &str,
     disable_in_gaming: bool,
 ) -> Result<ProcessConfigLists, String> {
+    set_process_gaming_mode_in_root_lang(root, process_name, disable_in_gaming, AppLanguage::Ru)
+}
+
+pub fn set_process_gaming_mode_in_root_lang(
+    root: &Path,
+    process_name: &str,
+    disable_in_gaming: bool,
+    lang: AppLanguage,
+) -> Result<ProcessConfigLists, String> {
     let clean_name = strip_exe_suffix(process_name).trim().to_string();
     if !is_safe_identifier(&clean_name) {
-        return Err(format!("Недопустимое имя процесса: '{}'", process_name));
+        return Err(match lang {
+            AppLanguage::En => format!("Invalid process name: '{}'", process_name),
+            AppLanguage::Ru => format!("Недопустимое имя процесса: '{}'", process_name),
+        });
     }
     if disable_in_gaming && is_protected_process_name(&clean_name) {
-        return Err(format!(
-            "Процесс '{}' защищён системой, античитом или приложением и не может отключаться в Gaming Mode.",
-            clean_name
-        ));
+        return Err(match lang {
+            AppLanguage::En => format!(
+                "Process '{}' is protected by Windows, anti-cheat, or the app and cannot be stopped in Gaming Mode.",
+                clean_name
+            ),
+            AppLanguage::Ru => format!(
+                "Процесс '{}' защищён системой, античитом или приложением и не может отключаться в Gaming Mode.",
+                clean_name
+            ),
+        });
     }
 
     let path = root.join("Config").join("startup_apps.json");
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|e| format!("Не удалось прочитать {}: {}", path.display(), e))?;
+    let raw = std::fs::read_to_string(&path).map_err(|e| match lang {
+        AppLanguage::En => format!("Failed to read {}: {}", path.display(), e),
+        AppLanguage::Ru => format!("Не удалось прочитать {}: {}", path.display(), e),
+    })?;
     let mut doc: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("Ошибка разбора {}: {}", path.display(), e))?;
+        .map_err(|e| match lang {
+            AppLanguage::En => format!("Failed to parse {}: {}", path.display(), e),
+            AppLanguage::Ru => format!("Ошибка разбора {}: {}", path.display(), e),
+        })?;
 
-    let obj = doc
-        .as_object_mut()
-        .ok_or_else(|| "Некорректная структура startup_apps.json".to_string())?;
+    let obj = doc.as_object_mut().ok_or_else(|| match lang {
+        AppLanguage::En => "Invalid startup_apps.json structure".to_string(),
+        AppLanguage::Ru => "Некорректная структура startup_apps.json".to_string(),
+    })?;
 
     if !obj.contains_key("BlacklistProcesses") {
         obj.insert(
@@ -563,23 +600,37 @@ pub fn startup_entry_matches_process(
     false
 }
 
-pub fn build_process_tooltip_meta(
+pub struct ProcessTooltipMeta {
+    pub display_name_ru: String,
+    pub display_name_en: String,
+    pub summary_ru: String,
+    pub summary_en: String,
+    pub can_disable_ru: String,
+    pub can_disable_en: String,
+    pub safety_level: String,
+}
+
+pub fn build_process_tooltip_meta_bilingual(
     name: &str,
     protection_kind: Option<&str>,
     curated: Option<&ProcessDescriptionEntry>,
     exe_meta: &ExeMetadata,
-) -> (String, String, String, String) {
+) -> ProcessTooltipMeta {
     let is_protected = protection_kind.is_some();
-    let display_name = curated
+    let display_name_ru = curated
         .map(|c| c.display_name_ru.trim())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .or_else(|| exe_meta.display_name.clone().filter(|s| !s.trim().is_empty()))
         .unwrap_or_else(|| name.to_string());
+    let display_name_en = curated
+        .map(|c| c.display_name_en.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| exe_meta.display_name.clone().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| name.to_string());
 
-    let summary_ru = if let Some(c) = curated.filter(|c| !c.summary_ru.trim().is_empty()) {
-        c.summary_ru.clone()
-    } else if let Some(fd) = exe_meta
+    let exe_desc = if let Some(fd) = exe_meta
         .file_description
         .as_deref()
         .map(str::trim)
@@ -591,9 +642,9 @@ pub fn build_process_tooltip_meta(
             .map(str::trim)
             .filter(|s| !s.is_empty() && !fd.to_lowercase().contains(&s.to_lowercase()))
         {
-            format!("{} ({}).", fd, comp)
+            Some(format!("{} ({}).", fd, comp))
         } else {
-            format!("{}.", fd)
+            Some(format!("{}.", fd))
         }
     } else if let Some(pn) = exe_meta
         .product_name
@@ -607,10 +658,18 @@ pub fn build_process_tooltip_meta(
             .map(str::trim)
             .filter(|s| !s.is_empty() && !pn.to_lowercase().contains(&s.to_lowercase()))
         {
-            format!("{} ({}).", pn, comp)
+            Some(format!("{} ({}).", pn, comp))
         } else {
-            format!("{}.", pn)
+            Some(format!("{}.", pn))
         }
+    } else {
+        None
+    };
+
+    let summary_ru = if let Some(c) = curated.filter(|c| !c.summary_ru.trim().is_empty()) {
+        c.summary_ru.clone()
+    } else if let Some(ref desc) = exe_desc {
+        desc.clone()
     } else if is_protected {
         match protection_kind {
             Some("anticheat") => format!("Процесс античита ({}).", name),
@@ -623,7 +682,23 @@ pub fn build_process_tooltip_meta(
         format!("Фоновый процесс сторонней программы ({}.exe).", name)
     };
 
-    let can_disable_hint = if let Some(c) = curated.filter(|c| !c.can_disable_ru.trim().is_empty()) {
+    let summary_en = if let Some(c) = curated.filter(|c| !c.summary_en.trim().is_empty()) {
+        c.summary_en.clone()
+    } else if let Some(desc) = exe_desc {
+        desc
+    } else if is_protected {
+        match protection_kind {
+            Some("anticheat") => format!("Anti-cheat process ({}).", name),
+            Some("game_client") => format!("Game client component ({}).", name),
+            Some("network_bypass") => format!("Zapret DPI bypass component ({}).", name),
+            Some("self_app") => "Ultra Gaming Mode application process.".to_string(),
+            _ => format!("Windows kernel system process ({}).", name),
+        }
+    } else {
+        format!("Third-party background application ({}.exe).", name)
+    };
+
+    let can_disable_ru = if let Some(c) = curated.filter(|c| !c.can_disable_ru.trim().is_empty()) {
         c.can_disable_ru.clone()
     } else if is_protected {
         match protection_kind {
@@ -645,12 +720,52 @@ pub fn build_process_tooltip_meta(
             .to_string()
     };
 
+    let can_disable_en = if let Some(c) = curated.filter(|c| !c.can_disable_en.trim().is_empty()) {
+        c.can_disable_en.clone()
+    } else if is_protected {
+        match protection_kind {
+            Some("anticheat") => {
+                "Protected as an anti-cheat — stopping it will break online game launches."
+                    .to_string()
+            }
+            Some("game_client") => {
+                "Protected as a game client — required for reliable game launches.".to_string()
+            }
+            Some("network_bypass") => {
+                "Protected as a DPI bypass (Zapret) — stays running in Gaming Mode.".to_string()
+            }
+            Some("self_app") => "This application is protected from self-termination.".to_string(),
+            _ => "Windows core component — cannot be stopped.".to_string(),
+        }
+    } else {
+        "Third-party application. Stop in Gaming Mode if not needed while playing (its startup entry will also be temporarily paused)."
+            .to_string()
+    };
+
     let safety_level = normalize_safety_level(
         curated.map(|c| c.safety_level.as_str()).unwrap_or("optional"),
         is_protected,
     );
 
-    (display_name, summary_ru, can_disable_hint, safety_level)
+    ProcessTooltipMeta {
+        display_name_ru,
+        display_name_en,
+        summary_ru,
+        summary_en,
+        can_disable_ru,
+        can_disable_en,
+        safety_level,
+    }
+}
+
+pub fn build_process_tooltip_meta(
+    name: &str,
+    protection_kind: Option<&str>,
+    curated: Option<&ProcessDescriptionEntry>,
+    exe_meta: &ExeMetadata,
+) -> (String, String, String, String) {
+    let m = build_process_tooltip_meta_bilingual(name, protection_kind, curated, exe_meta);
+    (m.display_name_ru, m.summary_ru, m.can_disable_ru, m.safety_level)
 }
 
 pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
@@ -697,13 +812,12 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
             #[cfg(not(target_os = "windows"))]
             let exe_meta = ExeMetadata::default();
             let curated = lookup_process_description(&proc_desc_map, &name);
-            let (display_name, summary_ru, can_disable_hint, safety_level) =
-                build_process_tooltip_meta(
-                    &name,
-                    protection_kind.as_deref(),
-                    curated,
-                    &exe_meta,
-                );
+            let meta = build_process_tooltip_meta_bilingual(
+                &name,
+                protection_kind.as_deref(),
+                curated,
+                &exe_meta,
+            );
             let is_blacklisted = cfg
                 .blacklist_processes
                 .iter()
@@ -719,7 +833,8 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
             ProcessItem {
                 pid,
                 name,
-                display_name,
+                display_name: meta.display_name_ru,
+                display_name_en: meta.display_name_en,
                 executable_path,
                 protection_kind,
                 memory_mb,
@@ -727,9 +842,11 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
                 is_blacklisted,
                 is_startup_protected,
                 in_startup,
-                summary_ru,
-                can_disable_hint,
-                safety_level,
+                summary_ru: meta.summary_ru,
+                summary_en: meta.summary_en,
+                can_disable_hint: meta.can_disable_ru,
+                can_disable_hint_en: meta.can_disable_en,
+                safety_level: meta.safety_level,
             }
         })
         .collect();
@@ -749,15 +866,18 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
         }
         let prot_kind = classify_process_protection(clean);
         let curated = lookup_process_description(&proc_desc_map, clean);
-        let (disp, sum, hint, lvl) =
-            build_process_tooltip_meta(clean, prot_kind, curated, &ExeMetadata::default());
+        let meta =
+            build_process_tooltip_meta_bilingual(clean, prot_kind, curated, &ExeMetadata::default());
         process_descriptions.insert(
             clean.to_lowercase(),
             ProcessDescriptionEntry {
-                display_name_ru: disp,
-                summary_ru: sum,
-                can_disable_ru: hint,
-                safety_level: lvl,
+                display_name_ru: meta.display_name_ru,
+                display_name_en: meta.display_name_en,
+                summary_ru: meta.summary_ru,
+                summary_en: meta.summary_en,
+                can_disable_ru: meta.can_disable_ru,
+                can_disable_en: meta.can_disable_en,
+                safety_level: meta.safety_level,
                 protection_kind: prot_kind.map(|s| s.to_string()),
             },
         );

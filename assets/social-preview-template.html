@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ultra Gaming Mode — GitHub Social Preview (1280×640)</title>
+  <style>
+    :root {
+      --bg-app: #0c0f14;
+      --bg-surface: #131720;
+      --bg-elevated: #1b202c;
+      --border-subtle: #242b38;
+      --border-strong: #374156;
+      --text-primary: #f1f5f9;
+      --text-secondary: #a3b3c9;
+      --text-muted: #8293ab;
+      --accent-solid: #2563eb;
+      --accent-text: #74b4fc;
+      --accent-soft: #14223a;
+      --accent-border: #2a4574;
+      --active-text: #34d399;
+      --active-soft: #102a25;
+      --active-border: #215747;
+      --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "Cascadia Code", "Consolas", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #07090d;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      gap: 16px;
+    }
+
+    body.capture-mode {
+      padding: 0;
+      gap: 0;
+      background: var(--bg-app);
+      overflow: hidden;
+    }
+
+    body.capture-mode .toolbar,
+    body.capture-mode .capture-hint {
+      display: none !important;
+    }
+
+    .toolbar {
+      width: 1280px;
+      max-width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .toolbar-title {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--accent-text);
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .toolbar-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .btn {
+      appearance: none;
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 7px 12px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+
+    .btn:hover {
+      background: #232a38;
+      border-color: var(--accent-text);
+    }
+
+    .btn-primary {
+      background: var(--accent-solid);
+      border-color: var(--accent-solid);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: #1d4ed8;
+      border-color: #60a5fa;
+    }
+
+    .lang-toggle {
+      display: inline-flex;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--bg-app);
+    }
+
+    .lang-btn {
+      appearance: none;
+      background: transparent;
+      color: var(--text-secondary);
+      border: none;
+      padding: 6px 11px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .lang-btn.active {
+      background: var(--accent-solid);
+      color: #ffffff;
+    }
+
+    .frame-wrapper {
+      position: relative;
+      width: 1280px;
+      height: 640px;
+      flex-shrink: 0;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+
+    body.capture-mode .frame-wrapper {
+      box-shadow: none;
+    }
+
+    #preview-frame {
+      position: relative;
+      width: 1280px;
+      height: 640px;
+      background: var(--bg-app);
+      border: 1px solid var(--border-subtle);
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 560px 1fr;
+      padding: 44px 48px;
+      gap: 36px;
+    }
+
+    /* Subtle tactical HUD grid lines (opaque solid, zero glass/blur) */
+    #preview-frame::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, #131822 1px, transparent 1px),
+        linear-gradient(to bottom, #131822 1px, transparent 1px);
+      background-size: 40px 40px;
+      opacity: 0.55;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Outer HUD frame brackets */
+    .hud-corner {
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .hud-corner.tl { top: 14px; left: 14px; border-top: 2px solid var(--accent-text); border-left: 2px solid var(--accent-text); }
+    .hud-corner.tr { top: 14px; right: 14px; border-top: 2px solid var(--accent-text); border-right: 2px solid var(--accent-text); }
+    .hud-corner.bl { bottom: 14px; left: 14px; border-bottom: 2px solid var(--accent-text); border-left: 2px solid var(--accent-text); }
+    .hud-corner.br { bottom: 14px; right: 14px; border-bottom: 2px solid var(--accent-text); border-right: 2px solid var(--accent-text); }
+
+    .left-col {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100%;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .brand-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 6px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      padding: 6px;
+      object-fit: contain;
+    }
+
+    .brand-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .repo-slug {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--accent-text);
+      letter-spacing: 0.03em;
+    }
+
+    .app-name {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      line-height: 1.1;
+    }
+
+    .headline-block {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+      padding: 4px 10px;
+      background: var(--active-soft);
+      border: 1px solid var(--active-border);
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--active-text);
+      letter-spacing: 0.04em;
+    }
+
+    .eyebrow-dot {
+      width: 7px;
+      height: 7px;
+      background: var(--active-text);
+      border-radius: 1px;
+    }
+
+    .headline {
+      font-size: 36px;
+      font-weight: 800;
+      line-height: 1.14;
+      letter-spacing: -0.025em;
+      color: var(--text-primary);
+    }
+
+    .subheadline {
+      font-size: 16px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+      max-width: 530px;
+    }
+
+    .badges-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .badge {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 4px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .badge.accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    .badge.safe {
+      background: var(--active-soft);
+      border-color: var(--active-border);
+      color: var(--active-text);
+    }
+
+    .telemetry-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding-top: 6px;
+    }
+
+    .stat-card {
+      position: relative;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 4px;
+      padding: 10px 12px;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 4px;
+    }
+
+    .stat-value {
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .stat-value.green {
+      color: var(--active-text);
+    }
+
+    .right-col {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      height: 100%;
+    }
+
+    .shot-shell {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .shot-shell.dragover {
+      border-color: var(--accent-text);
+      background: #172133;
+    }
+
+    .shot-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .shot-status {
+      color: var(--active-text);
+      font-weight: 600;
+    }
+
+    .shot-viewport {
+      position: relative;
+      flex: 1;
+      background: var(--bg-app);
+      border: 1px solid var(--border-subtle);
+      border-radius: 4px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .shot-viewport img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top center;
+      display: block;
+    }
+
+    .drop-banner {
+      position: absolute;
+      inset: 0;
+      background: rgba(12, 15, 20, 0.88);
+      border: 2px dashed var(--accent-text);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--accent-text);
+      pointer-events: none;
+    }
+
+    .shot-shell.dragover .drop-banner {
+      display: flex;
+    }
+
+    .capture-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    @media print {
+      @page {
+        size: 1280px 640px;
+        margin: 0;
+      }
+      body {
+        padding: 0 !important;
+        margin: 0 !important;
+        background: var(--bg-app) !important;
+      }
+      .toolbar,
+      .capture-hint {
+        display: none !important;
+      }
+      .frame-wrapper {
+        box-shadow: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <span class="toolbar-title">SOCIAL PREVIEW GENERATOR · 1280×640</span>
+      <span class="toolbar-sub" id="toolbar-sub">Перетащите скриншот на макет или выберите PNG/WebP</span>
+    </div>
+    <div class="toolbar-actions">
+      <div class="lang-toggle" role="group" aria-label="Language toggle">
+        <button type="button" class="lang-btn active" id="btn-ru">RU</button>
+        <button type="button" class="lang-btn" id="btn-en">EN</button>
+      </div>
+      <label class="btn" for="shot-file-input" id="btn-upload-label">Заменить скриншот…</label>
+      <input type="file" id="shot-file-input" accept="image/*" hidden />
+      <button type="button" class="btn" id="btn-reset-shot">Сбросить</button>
+      <button type="button" class="btn btn-primary" id="btn-capture-mode">Чистый кадр 1280×640</button>
+      <button type="button" class="btn" id="btn-print">Печать / PDF</button>
+    </div>
+  </div>
+
+  <div class="frame-wrapper">
+    <div id="preview-frame" role="region" aria-label="1280x640 GitHub Social Preview">
+      <div class="hud-corner tl"></div>
+      <div class="hud-corner tr"></div>
+      <div class="hud-corner bl"></div>
+      <div class="hud-corner br"></div>
+
+      <div class="left-col">
+        <div class="brand-row">
+          <img class="brand-icon" src="icons/128x128@2x.png" alt="Ultra Gaming Mode" />
+          <div class="brand-meta">
+            <span class="repo-slug">github.com/RagTagsky/Win11-Gaming-Optimizer</span>
+            <h1 class="app-name">Ultra Gaming Mode</h1>
+          </div>
+        </div>
+
+        <div class="headline-block">
+          <div class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            <span id="txt-eyebrow">OPEN SOURCE · WINDOWS 11 / 10 x64</span>
+          </div>
+          <h2 class="headline" id="txt-headline">Нативный оптимизатор фреймтайма и задержек ядра</h2>
+          <p class="subheadline" id="txt-subheadline">
+            Стабильный 1% Low без WebView2 и стекла DWM. Полный откат через JSON-снимок, сторож HKLM\RunOnce и встроенная защита Zapret / WinDivert.
+          </p>
+        </div>
+
+        <div class="badges-grid">
+          <span class="badge accent">Rust + Slint</span>
+          <span class="badge">Zero WebView2</span>
+          <span class="badge">HKLM\RunOnce Watchdog</span>
+          <span class="badge safe">FACEIT / Vanguard Safe</span>
+        </div>
+
+        <div class="telemetry-strip">
+          <div class="stat-card">
+            <div class="stat-label" id="lbl-stat1">Ресурсы в трее</div>
+            <div class="stat-value green" id="val-stat1">0.0% CPU</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label" id="lbl-stat2">Системный таймер</div>
+            <div class="stat-value" id="val-stat2">0.500 мс</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label" id="lbl-stat3">Белый список</div>
+            <div class="stat-value" id="val-stat3">95 служб</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="right-col">
+        <div class="shot-shell" id="drop-zone">
+          <div class="shot-topbar">
+            <span>TACTICAL HUD · 960×680 · OPAQUE DWM</span>
+            <span class="shot-status" id="shot-status">ACTIVE_PROFILE: AAA</span>
+          </div>
+          <div class="shot-viewport">
+            <img id="shot-img" src="screenshots/hero-dashboard.png" alt="Ultra Gaming Mode Dashboard" />
+            <div class="drop-banner" id="drop-banner">Отпустите изображение для замены скриншота</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="capture-hint" id="capture-hint">
+    Совет: нажмите «Чистый кадр 1280×640» (выход по Esc) или снимите DOM-узел #preview-frame в DevTools для точного PNG 1280×640.
+  </p>
+
+  <script>
+    (function () {
+      var copy = {
+        ru: {
+          toolbarSub: "Перетащите скриншот на макет или выберите PNG/WebP",
+          uploadLabel: "Заменить скриншот…",
+          resetBtn: "Сбросить",
+          captureBtn: "Чистый кадр 1280×640",
+          printBtn: "Печать / PDF",
+          eyebrow: "OPEN SOURCE · WINDOWS 11 / 10 x64",
+          headline: "Нативный оптимизатор фреймтайма и задержек ядра",
+          subheadline: "Стабильный 1% Low без WebView2 и стекла DWM. Полный откат через JSON-снимок, сторож HKLM\\RunOnce и встроенная защита Zapret / WinDivert.",
+          stat1Lbl: "Ресурсы в трее",
+          stat1Val: "0.0% CPU",
+          stat2Lbl: "Системный таймер",
+          stat2Val: "0.500 мс",
+          stat3Lbl: "Белый список",
+          stat3Val: "95 служб",
+          dropBanner: "Отпустите изображение для замены скриншота",
+          hint: "Совет: нажмите «Чистый кадр 1280×640» (выход по Esc) или снимите DOM-узел #preview-frame в DevTools для точного PNG 1280×640."
+        },
+        en: {
+          toolbarSub: "Drag & drop any screenshot onto the frame or pick a PNG/WebP file",
+          uploadLabel: "Replace Screenshot…",
+          resetBtn: "Reset",
+          captureBtn: "Clean 1280×640 Frame",
+          printBtn: "Print / PDF",
+          eyebrow: "OPEN SOURCE · WINDOWS 11 / 10 x64",
+          headline: "Native Frame-Time & Kernel Latency Optimizer",
+          subheadline: "Zero WebView2 and zero DWM glass overhead. 100% reversible via JSON snapshots, HKLM\\RunOnce crash watchdog, and built-in Zapret / WinDivert protection.",
+          stat1Lbl: "Tray Idle Overhead",
+          stat1Val: "0.0% CPU",
+          stat2Lbl: "Timer Resolution",
+          stat2Val: "0.500 ms",
+          stat3Lbl: "Immutable Whitelist",
+          stat3Val: "95 Services",
+          dropBanner: "Drop image to replace preview screenshot",
+          hint: "Tip: click 'Clean 1280×640 Frame' (press Esc to exit) or capture the #preview-frame node in DevTools for exact 1280×640 PNG export."
+        }
+      };
+
+      var defaultSrc = "screenshots/hero-dashboard.png";
+      var activeObjectUrl = null;
+      var shotImg = document.getElementById("shot-img");
+      var dropZone = document.getElementById("drop-zone");
+      var fileInput = document.getElementById("shot-file-input");
+
+      function setLang(lang) {
+        var c = copy[lang] || copy.ru;
+        document.documentElement.lang = lang;
+        document.getElementById("btn-ru").classList.toggle("active", lang === "ru");
+        document.getElementById("btn-en").classList.toggle("active", lang === "en");
+        document.getElementById("toolbar-sub").textContent = c.toolbarSub;
+        document.getElementById("btn-upload-label").textContent = c.uploadLabel;
+        document.getElementById("btn-reset-shot").textContent = c.resetBtn;
+        document.getElementById("btn-capture-mode").textContent = c.captureBtn;
+        document.getElementById("btn-print").textContent = c.printBtn;
+        document.getElementById("txt-eyebrow").textContent = c.eyebrow;
+        document.getElementById("txt-headline").textContent = c.headline;
+        document.getElementById("txt-subheadline").textContent = c.subheadline;
+        document.getElementById("lbl-stat1").textContent = c.stat1Lbl;
+        document.getElementById("val-stat1").textContent = c.stat1Val;
+        document.getElementById("lbl-stat2").textContent = c.stat2Lbl;
+        document.getElementById("val-stat2").textContent = c.stat2Val;
+        document.getElementById("lbl-stat3").textContent = c.stat3Lbl;
+        document.getElementById("val-stat3").textContent = c.stat3Val;
+        document.getElementById("drop-banner").textContent = c.dropBanner;
+        document.getElementById("capture-hint").textContent = c.hint;
+      }
+
+      function applyFile(file) {
+        if (!file || !file.type.startsWith("image/")) return;
+        if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+        activeObjectUrl = URL.createObjectURL(file);
+        shotImg.src = activeObjectUrl;
+      }
+
+      document.getElementById("btn-ru").addEventListener("click", function () { setLang("ru"); });
+      document.getElementById("btn-en").addEventListener("click", function () { setLang("en"); });
+
+      fileInput.addEventListener("change", function (e) {
+        if (e.target.files && e.target.files[0]) applyFile(e.target.files[0]);
+      });
+
+      document.getElementById("btn-reset-shot").addEventListener("click", function () {
+        if (activeObjectUrl) {
+          URL.revokeObjectURL(activeObjectUrl);
+          activeObjectUrl = null;
+        }
+        fileInput.value = "";
+        shotImg.src = defaultSrc;
+      });
+
+      document.getElementById("btn-capture-mode").addEventListener("click", function () {
+        document.body.classList.add("capture-mode");
+      });
+
+      document.getElementById("btn-print").addEventListener("click", function () {
+        window.print();
+      });
+
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && document.body.classList.contains("capture-mode")) {
+          document.body.classList.remove("capture-mode");
+        }
+      });
+
+      ["dragenter", "dragover"].forEach(function (ev) {
+        dropZone.addEventListener(ev, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          dropZone.classList.add("dragover");
+        });
+      });
+
+      ["dragleave", "drop"].forEach(function (ev) {
+        dropZone.addEventListener(ev, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          dropZone.classList.remove("dragover");
+        });
+      });
+
+      dropZone.addEventListener("drop", function (e) {
+        var files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files[0]) applyFile(files[0]);
+      });
+
+      setLang("ru");
+    })();
+  </script>
+</body>
+</html>

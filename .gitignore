@@ -90,3 +90,6 @@ $RECYCLE.BIN/
 *.pfx
 *.cer
 *.crt
+
+# ── Local Launch & Community Outreach Drafts ──────────────────────────────────
+LAUNCH_KIT.md

@@ -964,10 +964,18 @@ pub fn check_for_updates_sync() -> Result<UpdateInfo, String> {
     }
 }
 
-pub fn open_release_url_sync(url: &str) -> Result<(), String> {
+pub fn open_release_url_sync_lang(url: &str, lang: crate::themes::AppLanguage) -> Result<(), String> {
     let trimmed = url.trim().to_string();
     if !is_allowed_github_url(&trimmed) {
-        return Err("Открытие разрешено только для официальных URL GitHub этого репозитория.".to_string());
+        return Err(match lang {
+            crate::themes::AppLanguage::En => {
+                "Only official GitHub URLs for this repository are permitted.".to_string()
+            }
+            crate::themes::AppLanguage::Ru => {
+                "Открытие разрешено только для официальных URL GitHub этого репозитория."
+                    .to_string()
+            }
+        });
     }
     let explorer = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
@@ -976,6 +984,13 @@ pub fn open_release_url_sync(url: &str) -> Result<(), String> {
     Command::new(&explorer)
         .arg(&trimmed)
         .spawn()
-        .map_err(|e| format!("Не удалось открыть браузер: {}", e))?;
+        .map_err(|e| match lang {
+            crate::themes::AppLanguage::En => format!("Failed to launch browser: {}", e),
+            crate::themes::AppLanguage::Ru => format!("Не удалось открыть браузер: {}", e),
+        })?;
     Ok(())
+}
+
+pub fn open_release_url_sync(url: &str) -> Result<(), String> {
+    open_release_url_sync_lang(url, crate::themes::AppLanguage::Ru)
 }

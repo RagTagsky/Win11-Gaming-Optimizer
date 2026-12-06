@@ -1,0 +1,925 @@
+import { ThemeTokens } from "theme.slint";
+import {
+    SurfaceCard,
+    ThemedScrollView,
+    IconBolt,
+    IconCpu,
+    IconShield,
+    IconShare,
+    IconInfo,
+    IconExternal,
+    IconGithub,
+    IconClose,
+} from "components.slint";
+
+export struct DryRunRowItem {
+    title: string,
+    detail: string,
+    badge: string,
+    tone: string,
+}
+
+component DryRunSectionCard inherits SurfaceCard {
+    in property <string> heading;
+    in property <string> subtitle;
+    in property <[DryRunRowItem]> items: [];
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+
+        VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: root.heading;
+                font-size: 14px;
+                font-weight: 600;
+                color: ThemeTokens.text-primary;
+            }
+
+            if root.subtitle != "" : Text {
+                text: root.subtitle;
+                font-size: 11.5px;
+                color: ThemeTokens.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.items.length == 0 : Rectangle {
+            height: 44px;
+            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
+            background: ThemeTokens.bg-elevated;
+            border-width: 1px;
+            border-color: ThemeTokens.border-subtle;
+
+            Text {
+                text: ThemeTokens.is-en ? "Loading preview plan…" : "Подготовка плана предпросмотра…";
+                font-size: 12px;
+                color: ThemeTokens.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        for row in root.items : Rectangle {
+            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
+            background: ThemeTokens.bg-elevated;
+            border-width: 1px;
+            border-color: row.tone == "active" ? ThemeTokens.status-active-border : (row.tone == "warn" ? ThemeTokens.status-warn-border : (row.tone == "danger" ? ThemeTokens.status-danger-border : ThemeTokens.border-subtle));
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 3px;
+                    alignment: center;
+
+                    Text {
+                        text: row.title;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: ThemeTokens.text-primary;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: row.detail;
+                        font-size: 11.5px;
+                        color: ThemeTokens.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if row.badge != "" : VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 22px;
+                        border-radius: ThemeTokens.hud-mode ? 4px : 11px;
+                        background: row.tone == "active" ? ThemeTokens.status-active-soft : (row.tone == "warn" ? ThemeTokens.status-warn-soft : (row.tone == "danger" ? ThemeTokens.status-danger-soft : (row.tone == "accent" ? ThemeTokens.accent-soft : ThemeTokens.bg-surface)));
+                        border-width: 1px;
+                        border-color: row.tone == "active" ? ThemeTokens.status-active-border : (row.tone == "warn" ? ThemeTokens.status-warn-border : (row.tone == "danger" ? ThemeTokens.status-danger-border : (row.tone == "accent" ? ThemeTokens.accent-border : ThemeTokens.border-subtle)));
+
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            Text {
+                                text: row.badge;
+                                font-family: ThemeTokens.font-mono;
+                                font-size: 10.5px;
+                                font-weight: 600;
+                                color: row.tone == "active" ? ThemeTokens.status-active-text : (row.tone == "warn" ? ThemeTokens.status-warn-text : (row.tone == "danger" ? ThemeTokens.status-danger-text : (row.tone == "accent" ? ThemeTokens.accent-text : ThemeTokens.text-secondary)));
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component AboutLinkButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> show-github-icon: false;
+    in property <bool> show-share-icon: false;
+    in property <bool> show-external-icon: true;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    height: 36px;
+    border-radius: ThemeTokens.hud-mode ? 4px : 8px;
+    background: btn-ta.pressed ? ThemeTokens.bg-active : (btn-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
+    border-width: 1px;
+    border-color: btn-fs.has-focus ? ThemeTokens.focus-ring : (btn-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
+
+    btn-fs := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+
+        btn-ta := TouchArea {
+            mouse-cursor: pointer;
+            accessible-role: button;
+            accessible-label: root.label;
+            clicked => {
+                btn-fs.focus();
+                root.clicked();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        alignment: center;
+
+        if root.show-github-icon : VerticalLayout {
+            alignment: center;
+            IconGithub {
+                size: 14px;
+                color: ThemeTokens.text-primary;
+            }
+        }
+
+        if root.show-share-icon : VerticalLayout {
+            alignment: center;
+            IconShare {
+                size: 13.5px;
+                color: ThemeTokens.accent-text;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 600;
+            color: ThemeTokens.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.show-external-icon && !root.show-share-icon : VerticalLayout {
+            alignment: center;
+            IconExternal {
+                size: 12px;
+                color: ThemeTokens.text-muted;
+            }
+        }
+    }
+}
+
+export component DryRunPreviewView inherits Rectangle {
+    in property <bool> demo-mode: false;
+    in property <string> hardware-summary: "";
+    in property <string> services-summary: "";
+    in property <string> services-sample: "";
+    in property <string> processes-summary: "";
+    in property <string> processes-sample: "";
+    in property <[DryRunRowItem]> tweak-items: [];
+    in property <[DryRunRowItem]> protection-items: [];
+    in property <[DryRunRowItem]> rollback-items: [];
+
+    callback refresh-dry-run();
+    callback copy-benchmark-report();
+    callback open-about();
+
+    background: transparent;
+
+    ThemedScrollView {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            // 1. Header Card
+            SurfaceCard {
+                HorizontalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        alignment: center;
+
+                        Text {
+                            text: ThemeTokens.is-en ? "Preview Changes (Dry-Run)" : "Предпросмотр изменений (Dry-Run)";
+                            font-size: 14.5px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                        }
+
+                        Text {
+                            text: ThemeTokens.is-en ? "Inspect every registry tweak, service/process rule, protection guard, and rollback trigger before applying Gaming Mode." : "Полный обзор твиков реестра, правил для служб/процессов, активной защиты и механизмов отката до включения Gaming Mode.";
+                            font-size: 12px;
+                            color: ThemeTokens.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 7px;
+                            alignment: end;
+
+                            // Refresh button
+                            Rectangle {
+                                height: 32px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                                background: ref-ta.pressed ? ThemeTokens.bg-active : (ref-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
+                                border-width: 1px;
+                                border-color: ref-fs.has-focus ? ThemeTokens.focus-ring : (ref-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
+
+                                ref-fs := FocusScope {
+                                    key-pressed(event) => {
+                                        if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                            root.refresh-dry-run();
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+
+                                    ref-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        accessible-role: button;
+                                        accessible-label: ThemeTokens.is-en ? "Refresh Dry-Run preview" : "Обновить предпросмотр изменений";
+                                        clicked => {
+                                            ref-fs.focus();
+                                            root.refresh-dry-run();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 11px;
+                                    Text {
+                                        text: ThemeTokens.is-en ? "Refresh" : "Обновить";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: ThemeTokens.text-primary;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // Copy Benchmark / Session Report button
+                            Rectangle {
+                                height: 32px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                                background: rep-ta.pressed ? ThemeTokens.bg-active : (rep-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.accent-soft);
+                                border-width: 1px;
+                                border-color: rep-fs.has-focus ? ThemeTokens.focus-ring : (rep-ta.has-hover ? ThemeTokens.accent-solid : ThemeTokens.accent-border);
+
+                                rep-fs := FocusScope {
+                                    key-pressed(event) => {
+                                        if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                            root.copy-benchmark-report();
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+
+                                    rep-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        accessible-role: button;
+                                        accessible-label: ThemeTokens.is-en ? "Copy session benchmark report" : "Копировать отчёт о сессии";
+                                        clicked => {
+                                            rep-fs.focus();
+                                            root.copy-benchmark-report();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 11px;
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconShare {
+                                            size: 13px;
+                                            color: ThemeTokens.accent-text;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: ThemeTokens.is-en ? "Copy Report" : "Копировать отчёт";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: ThemeTokens.accent-text;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // About button
+                            Rectangle {
+                                height: 32px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                                background: abt-ta.pressed ? ThemeTokens.bg-active : (abt-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
+                                border-width: 1px;
+                                border-color: abt-fs.has-focus ? ThemeTokens.focus-ring : (abt-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
+
+                                abt-fs := FocusScope {
+                                    key-pressed(event) => {
+                                        if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
+                                            root.open-about();
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+
+                                    abt-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        accessible-role: button;
+                                        accessible-label: ThemeTokens.is-en ? "Open About & Integrity dialog" : "Открыть окно О программе";
+                                        clicked => {
+                                            abt-fs.focus();
+                                            root.open-about();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 11px;
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconInfo {
+                                            size: 13.5px;
+                                            color: ThemeTokens.accent-text;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: ThemeTokens.is-en ? "About" : "О программе";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: ThemeTokens.text-primary;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Adaptive Hardware Profile Card
+            SurfaceCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconCpu {
+                                size: 15px;
+                                color: ThemeTokens.accent-text;
+                            }
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: ThemeTokens.is-en ? "Adaptive Hardware Profile" : "Адаптивный профиль оборудования";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+
+                        if root.demo-mode : Rectangle {
+                            height: 20px;
+                            border-radius: 5px;
+                            background: ThemeTokens.status-warn-soft;
+                            border-width: 1px;
+                            border-color: ThemeTokens.status-warn-border;
+
+                            HorizontalLayout {
+                                padding-left: 7px;
+                                padding-right: 7px;
+                                Text {
+                                    text: "DEMO";
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    color: ThemeTokens.status-warn-text;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: root.hardware-summary != "" ? root.hardware-summary : (ThemeTokens.is-en ? "Detecting CPU threads, RAM capacity, and GPU vendor…" : "Определение потоков ЦП, объёма ОЗУ и видеоадаптера…");
+                        font-family: ThemeTokens.font-mono;
+                        font-size: 11.5px;
+                        color: ThemeTokens.accent-text;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // 3. Services & Processes Summary Cards
+            HorizontalLayout {
+                spacing: 12px;
+
+                SurfaceCard {
+                    horizontal-stretch: 1;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+
+                        Text {
+                            text: ThemeTokens.is-en ? "Windows Services Plan" : "План по службам Windows";
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                        }
+
+                        Text {
+                            text: root.services-summary != "" ? root.services-summary : (ThemeTokens.is-en ? "Reading services whitelist and target rules…" : "Чтение белого списка и целевых служб…");
+                            font-size: 12px;
+                            color: ThemeTokens.text-secondary;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
+                            background: ThemeTokens.bg-elevated;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border-subtle;
+
+                            VerticalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: root.services-sample != "" ? root.services-sample : "—";
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: 11px;
+                                    color: ThemeTokens.text-muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SurfaceCard {
+                    horizontal-stretch: 1;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+
+                        Text {
+                            text: ThemeTokens.is-en ? "Background Processes & Startup" : "Фоновые процессы и автозагрузка";
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                        }
+
+                        Text {
+                            text: root.processes-summary != "" ? root.processes-summary : (ThemeTokens.is-en ? "Reading background blacklist and startup targets…" : "Чтение списка фоновых приложений и автозагрузки…");
+                            font-size: 12px;
+                            color: ThemeTokens.text-secondary;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 8px;
+                            background: ThemeTokens.bg-elevated;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border-subtle;
+
+                            VerticalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: root.processes-sample != "" ? root.processes-sample : "—";
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: 11px;
+                                    color: ThemeTokens.text-muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Tweaks Section
+            DryRunSectionCard {
+                heading: ThemeTokens.is-en ? "Registry, Timers, Power, GPU & Network Tweaks" : "Твики реестра, таймеров, питания, GPU и сети";
+                subtitle: ThemeTokens.is-en ? "Applied deterministically during Gaming Mode and reverted cleanly via JSON snapshot." : "Применяются детерминированно при входе в Gaming Mode и полностью откатываются по JSON-снимку.";
+                items: root.tweak-items;
+            }
+
+            // 5. Protection Section
+            DryRunSectionCard {
+                heading: ThemeTokens.is-en ? "Protected Systems (Zapret / WinDivert / Anti-Cheat / OS Core)" : "Активная защита (Zapret / WinDivert / Античиты / Ядро ОС)";
+                subtitle: ThemeTokens.is-en ? "Critical system services, DPI bypass drivers, and anti-cheats are strictly excluded from interference." : "Базовые службы ОС, драйверы DPI-обхода и античиты жёстко защищены от остановки и вмешательства.";
+                items: root.protection-items;
+            }
+
+            // 6. Rollback & Crash Safety Section
+            DryRunSectionCard {
+                heading: ThemeTokens.is-en ? "Rollback & Crash Auto-Recovery" : "Обратимость и автооткат после сбоя";
+                subtitle: ThemeTokens.is-en ? "Zero permanent lock-in: atomic backups, RunOnce + SYSTEM Watchdog, and 1-click Normal Mode restore." : "Никаких необратимых правок: атомарные бэкапы, RunOnce + задача SYSTEM и возврат в один клик.";
+                items: root.rollback-items;
+            }
+        }
+    }
+}
+
+export component AboutOverlay inherits Rectangle {
+    in property <bool> visible-about: false;
+    in property <string> app-version: "4.3.0";
+    in property <bool> demo-mode: false;
+
+    callback close-about();
+    callback open-github-repo();
+    callback open-license-page();
+    callback open-releases-page();
+    callback copy-benchmark-report();
+
+    visible: root.visible-about;
+    background: ThemeTokens.backdrop-overlay;
+
+    TouchArea {
+        clicked => {
+            root.close-about();
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 584px;
+                border-radius: ThemeTokens.hud-mode ? 4px : 14px;
+                background: ThemeTokens.bg-surface;
+                border-width: 1px;
+                border-color: ThemeTokens.border-strong;
+                drop-shadow-offset-y: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-dialog-offset-y;
+                drop-shadow-blur: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-dialog-blur;
+                drop-shadow-color: ThemeTokens.hud-mode ? transparent : ThemeTokens.shadow-dialog-color;
+
+                if !ThemeTokens.hud-mode && ThemeTokens.has-surface-top-highlight : Rectangle {
+                    x: 14px;
+                    y: 1px;
+                    width: max(0px, parent.width - 28px);
+                    height: 1px;
+                    background: ThemeTokens.surface-top-highlight;
+                }
+
+                TouchArea {}
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+
+                    // Header Row
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 8px;
+                                background: ThemeTokens.accent-solid;
+
+                                IconBolt {
+                                    x: 8px;
+                                    y: 8px;
+                                    size: 16px;
+                                    color: ThemeTokens.text-on-solid;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            alignment: center;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: "Ultra Gaming Mode";
+                                    font-size: 16px;
+                                    font-weight: 600;
+                                    color: ThemeTokens.text-primary;
+                                    vertical-alignment: center;
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 20px;
+                                        border-radius: 5px;
+                                        background: ThemeTokens.accent-soft;
+                                        border-width: 1px;
+                                        border-color: ThemeTokens.accent-border;
+
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: "v" + root.app-version;
+                                                font-family: ThemeTokens.font-mono;
+                                                font-size: 10.5px;
+                                                font-weight: 600;
+                                                color: ThemeTokens.accent-text;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.demo-mode : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 20px;
+                                        border-radius: 5px;
+                                        background: ThemeTokens.status-warn-soft;
+                                        border-width: 1px;
+                                        border-color: ThemeTokens.status-warn-border;
+
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: "DEMO";
+                                                font-family: ThemeTokens.font-mono;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                color: ThemeTokens.status-warn-text;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: ThemeTokens.is-en ? "Open-source Windows 11 Gaming Optimizer" : "Открытый оптимизатор игрового режима Windows 11";
+                                font-size: 12px;
+                                color: ThemeTokens.text-secondary;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: start;
+                            Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                                background: xbtn-ta.pressed ? ThemeTokens.bg-active : (xbtn-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
+                                border-width: 1px;
+                                border-color: xbtn-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle;
+
+                                xbtn-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    accessible-role: button;
+                                    accessible-label: ThemeTokens.is-en ? "Close About dialog" : "Закрыть окно О программе";
+                                    clicked => { root.close-about(); }
+                                }
+
+                                IconClose {
+                                    x: 9px;
+                                    y: 9px;
+                                    size: 10px;
+                                    color: ThemeTokens.text-secondary;
+                                }
+                            }
+                        }
+                    }
+
+                    // Architecture & Integrity Badges
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+
+                        for badge in [
+                            { label-ru: "Native Rust + Slint", label-en: "Native Rust + Slint", active: true },
+                            { label-ru: "Zero WebView2", label-en: "Zero WebView2", active: true },
+                            { label-ru: "Без телеметрии", label-en: "Zero Telemetry", active: true },
+                            { label-ru: "SHA-256 автообновление", label-en: "SHA-256 Self-Updater", active: false },
+                        ] : Rectangle {
+                            height: 24px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 12px;
+                            background: badge.active ? ThemeTokens.status-active-soft : ThemeTokens.accent-soft;
+                            border-width: 1px;
+                            border-color: badge.active ? ThemeTokens.status-active-border : ThemeTokens.accent-border;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text {
+                                    text: ThemeTokens.is-en ? badge.label-en : badge.label-ru;
+                                    font-family: ThemeTokens.font-mono;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    color: badge.active ? ThemeTokens.status-active-text : ThemeTokens.accent-text;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // Transparency & Rollback Box
+                    Rectangle {
+                        border-radius: ThemeTokens.hud-mode ? 4px : 8px;
+                        background: ThemeTokens.bg-elevated;
+                        border-width: 1px;
+                        border-color: ThemeTokens.border-subtle;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 7px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconShield {
+                                        size: 14px;
+                                        color: ThemeTokens.status-active-text;
+                                    }
+                                }
+
+                                Text {
+                                    text: ThemeTokens.is-en ? "Integrity, Privacy & Reversibility" : "Целостность, приватность и обратимость";
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    color: ThemeTokens.text-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: ThemeTokens.is-en ? "Zero analytics, zero background polling when hidden in tray, and strict SHA-256 verification on self-updates. Every system tweak is backed up to active_state.json with HKLM\\RunOnce + SYSTEM Watchdog recovery." : "Никакой аналитики, 0% опросов в фоне в трее и обязательная SHA-256 проверка при автообновлении. Все системные изменения сохраняются в active_state.json с Watchdog-защитой (HKLM\\RunOnce + SYSTEM).";
+                                font-size: 11.5px;
+                                color: ThemeTokens.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Direct Links & Report Grid (2x2)
+                    GridLayout {
+                        spacing: 8px;
+
+                        AboutLinkButton {
+                            row: 0;
+                            col: 0;
+                            label: ThemeTokens.is-en ? "Source Code (GitHub)" : "Исходный код (GitHub)";
+                            show-github-icon: true;
+                            show-external-icon: true;
+                            clicked => { root.open-github-repo(); }
+                        }
+
+                        AboutLinkButton {
+                            row: 0;
+                            col: 1;
+                            label: ThemeTokens.is-en ? "MIT License" : "Лицензия MIT";
+                            show-external-icon: true;
+                            clicked => { root.open-license-page(); }
+                        }
+
+                        AboutLinkButton {
+                            row: 1;
+                            col: 0;
+                            label: "GitHub Releases";
+                            show-external-icon: true;
+                            clicked => { root.open-releases-page(); }
+                        }
+
+                        AboutLinkButton {
+                            row: 1;
+                            col: 1;
+                            label: ThemeTokens.is-en ? "Copy Session Report" : "Копировать отчёт о сессии";
+                            show-share-icon: true;
+                            show-external-icon: false;
+                            clicked => { root.copy-benchmark-report(); }
+                        }
+                    }
+
+                    // Footer Close Button
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "RagTagsky/Win11-Gaming-Optimizer · MIT";
+                            font-family: ThemeTokens.font-mono;
+                            font-size: 11px;
+                            color: ThemeTokens.text-muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Rectangle {
+                            height: 32px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 7px;
+                            background: close-ta.pressed ? ThemeTokens.accent-solid-active : (close-ta.has-hover ? ThemeTokens.accent-solid-hover : ThemeTokens.accent-solid);
+                            border-width: close-fs.has-focus ? 2px : 0px;
+                            border-color: ThemeTokens.focus-ring;
+
+                            close-fs := FocusScope {
+                                enabled: root.visible-about;
+                                key-pressed(event) => {
+                                    if (event.text == Key.Escape || event.text == Key.Return || event.text == " " || event.text == "\n") {
+                                        root.close-about();
+                                        return accept;
+                                    }
+                                    if (event.text == Key.Tab || event.text == Key.Backtab) {
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+
+                                close-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    accessible-role: button;
+                                    accessible-label: ThemeTokens.is-en ? "Close About dialog" : "Закрыть";
+                                    clicked => {
+                                        root.close-about();
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                Text {
+                                    text: ThemeTokens.is-en ? "Close" : "Закрыть";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: ThemeTokens.text-on-solid;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public function focus-primary() {
+        close-fs.focus();
+    }
+}

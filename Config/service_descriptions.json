@@ -3,1642 +3,2298 @@
   "Descriptions": {
     "Spooler": {
       "summaryRu": "Диспетчер очереди печати: отправляет документы и PDF-задания на локальные и сетевые принтеры.",
+      "summaryEn": "Print Spooler: sends print jobs and PDF documents to local and network printers.",
       "canDisableRu": "Можно смело отключать, если вы не печатаете на принтере и не сохраняете документы через виртуальный PDF-принтер во время игры.",
+      "canDisableEn": "Safe to stop if you don't print documents or save PDFs via virtual printer while gaming.",
       "safetyLevel": "optional"
     },
     "PrintNotify": {
       "summaryRu": "Расширения и всплывающие уведомления о состоянии принтеров и ошибках печати.",
+      "summaryEn": "Printer status notifications and popups.",
       "canDisableRu": "Можно отключать полностью, если не пользуетесь печатью документов.",
+      "canDisableEn": "Safe to stop if not printing documents.",
       "safetyLevel": "optional"
     },
     "Fax": {
       "summaryRu": "Служба отправки и приёма факсов через модем.",
+      "summaryEn": "Sends and receives faxes over a modem.",
       "canDisableRu": "Можно отключать всегда — на современных игровых ПК не используется.",
+      "canDisableEn": "Always safe to stop — unused on modern gaming PCs.",
       "safetyLevel": "safe"
     },
     "StiSvc": {
       "summaryRu": "Служба загрузки изображений Windows (WIA): работа с физическими сканерами и старыми камерами.",
+      "summaryEn": "Windows Image Acquisition (WIA): interfaces with physical scanners and legacy cameras.",
       "canDisableRu": "Можно отключать, если не используете планшетный сканер или USB-фотоаппарат во время игровой сессии.",
+      "canDisableEn": "Safe to stop unless using a flatbed scanner or USB camera during your session.",
       "safetyLevel": "optional"
     },
     "WiaRpc": {
       "summaryRu": "Обработка событий кнопок сканеров и старых устройств захвата изображений.",
+      "summaryEn": "Processes scanner button events and legacy imaging devices.",
       "canDisableRu": "Можно отключать, если не подключаете документ-сканер.",
+      "canDisableEn": "Safe to stop unless connecting a document scanner.",
       "safetyLevel": "optional"
     },
     "WSearch": {
       "summaryRu": "Windows Search: фоновое индексирование файлов диска для мгновенного поиска по содержимому.",
+      "summaryEn": "Windows Search: background file content indexing for instant search.",
       "canDisableRu": "Очень желательно отключать в играх (снижает лишнюю нагрузку I/O на диск и микрофризы); при отключении классический поиск файлов по именам продолжит работать, но чуть медленнее.",
+      "canDisableEn": "Recommended to stop in games (reduces disk I/O spikes and micro-stutters); filename search still works.",
       "safetyLevel": "safe"
     },
     "SysMain": {
       "summaryRu": "SysMain (Superfetch): заранее подгружает часто используемые приложения в оперативную память.",
+      "summaryEn": "SysMain (Superfetch): preloads frequently used apps into RAM.",
       "canDisableRu": "Можно и полезно отключать перед игрой (особенно на HDD и при 8–16 ГБ ОЗУ), чтобы система не нагружала диск и ОЗУ фоновой предзагрузкой.",
+      "canDisableEn": "Recommended to stop before gaming (especially on HDDs or 8–16 GB RAM) to avoid background disk/RAM churn.",
       "safetyLevel": "safe"
     },
     "wuauserv": {
       "summaryRu": "Центр обновления Windows: проверка, загрузка и установка обновлений ОС в фоне.",
+      "summaryEn": "Windows Update: checks, downloads, and installs OS updates in the background.",
       "canDisableRu": "Рекомендуется временно отключать на время игры, чтобы загрузка патчей Windows не вызывала лаги сети и просадки FPS. После выхода из режима включится обратно.",
+      "canDisableEn": "Recommended to pause during gaming so Windows updates don't spike ping or drop FPS; restores afterward.",
       "safetyLevel": "safe"
     },
     "bits": {
       "summaryRu": "Фоновая интеллектуальная служба передачи (BITS): скачивание обновлений Windows и приложений Microsoft Store.",
+      "summaryEn": "Background Intelligent Transfer Service (BITS): downloads Windows and Microsoft Store updates.",
       "canDisableRu": "Можно отключать на время игры — в этот момент не будут скачиваться обновления Windows и MS Store.",
+      "canDisableEn": "Safe to pause while gaming — pauses OS and Store background downloads.",
       "safetyLevel": "safe"
     },
     "dosvc": {
       "summaryRu": "Оптимизация доставки: скачивание и P2P-раздача обновлений Windows другим ПК в локальной сети или интернете.",
+      "summaryEn": "Delivery Optimization: downloads and P2P-shares Windows updates across LAN or internet.",
       "canDisableRu": "Рекомендуется отключать — убирает скрытый фоновый трафик и нагрузку на сетевой канал.",
+      "canDisableEn": "Recommended to stop — eliminates hidden background upload/download traffic.",
       "safetyLevel": "safe"
     },
     "UsoSvc": {
       "summaryRu": "Оркестратор обновлений Windows: координирует расписание скачивания и перезагрузок.",
+      "summaryEn": "Update Orchestrator Service: schedules Windows Update downloads and reboots.",
       "canDisableRu": "Можно отключать на время игры; на сетевые игры и стабильность ОС не влияет.",
+      "canDisableEn": "Safe to pause while gaming; no effect on online games or OS stability.",
       "safetyLevel": "safe"
     },
     "WaaSMedicSvc": {
       "summaryRu": "Служба восстановления Центра обновления Windows (следит за активностью обновлений).",
+      "summaryEn": "Windows Update Medic Service: monitors and repairs Windows Update components.",
       "canDisableRu": "Можно отключать в игровой сессии, если не устанавливаете системные обновления.",
+      "canDisableEn": "Safe to pause during a gaming session when not installing updates.",
       "safetyLevel": "safe"
     },
     "DiagTrack": {
       "summaryRu": "Функциональные возможности для подключённых пользователей и телеметрия (сбор диагностических данных Microsoft).",
+      "summaryEn": "Connected User Experiences and Telemetry (Microsoft diagnostic telemetry collection).",
       "canDisableRu": "Можно отключать всегда — освобождает ЦП и сеть, на работу игр и программ никак не влияет.",
+      "canDisableEn": "Always safe to stop — saves CPU and network with zero impact on games or apps.",
       "safetyLevel": "safe"
     },
     "dmwappushservice": {
       "summaryRu": "Маршрутизация push-сообщений и телеметрических команд WAP Push.",
+      "summaryEn": "WAP Push Message Routing Service for telemetry and MDM commands.",
       "canDisableRu": "Можно отключать всегда — используется только для телеметрии и корпоративного управления.",
+      "canDisableEn": "Always safe to stop — used only for telemetry and enterprise management.",
       "safetyLevel": "safe"
     },
     "diagsvc": {
       "summaryRu": "Служба выполнения диагностических пакетов устранения неполадок Windows.",
+      "summaryEn": "Diagnostic Execution Service for Windows troubleshooters.",
       "canDisableRu": "Можно отключать на время игры, если вы не запускаете встроенный мастер диагностики неполадок.",
+      "canDisableEn": "Safe to pause while gaming unless running built-in Windows troubleshooters.",
       "safetyLevel": "safe"
     },
     "RemoteRegistry": {
       "summaryRu": "Разрешает удалённым пользователям изменять системный реестр этого компьютера по сети.",
+      "summaryEn": "Allows remote users to modify this PC's registry over the network.",
       "canDisableRu": "Можно и нужно отключать для домашнего игрового ПК (также повышает безопасность).",
+      "canDisableEn": "Safe and recommended to stop on a home gaming PC (also improves security).",
       "safetyLevel": "safe"
     },
     "RemoteAccess": {
       "summaryRu": "Маршрутизация и удалённый доступ (превращает ПК в маршрутизатор или VPN-сервер).",
+      "summaryEn": "Routing and Remote Access (turns the PC into a router or VPN server).",
       "canDisableRu": "Можно отключать, если вы не используете этот ПК как сервер входящих VPN/маршрутизатор.",
+      "canDisableEn": "Safe to stop unless using this PC as an incoming VPN server or router.",
       "safetyLevel": "safe"
     },
     "TrkWks": {
       "summaryRu": "Клиент отслеживания изменившихся связей (поддержка перемещённых ярлыков и файлов в сети NTFS).",
+      "summaryEn": "Distributed Link Tracking Client (maintains NTFS shortcut links across network volumes).",
       "canDisableRu": "Можно отключать на время игры — на запуск игр и локальных файлов не влияет.",
+      "canDisableEn": "Safe to stop while gaming — does not affect games or local files.",
       "safetyLevel": "safe"
     },
     "MapsBroker": {
       "summaryRu": "Диспетчер скачанных карт Windows для офлайн-навигации в приложении «Карты».",
+      "summaryEn": "Downloaded Maps Manager for offline navigation in the Windows Maps app.",
       "canDisableRu": "Можно отключать всегда, если не пользуетесь встроенными картами Windows.",
+      "canDisableEn": "Always safe to stop if you don't use the built-in Windows Maps app.",
       "safetyLevel": "safe"
     },
     "CDPSvc": {
       "summaryRu": "Служба платформы подключённых устройств (обмен между ПК, телефоном и общим буфером облака).",
+      "summaryEn": "Connected Devices Platform Service (PC-to-phone handoff and cloud clipboard).",
       "canDisableRu": "Можно отключать, если не используете синхронизацию действий/продолжение работы на другом устройстве Microsoft.",
+      "canDisableEn": "Safe to stop if you don't use Microsoft cross-device activity sync.",
       "safetyLevel": "optional"
     },
     "DusmSvc": {
       "summaryRu": "Служба учёта использования трафика (статистика в «Параметры → Сеть»).",
+      "summaryEn": "Data Usage service (tracks per-app bandwidth stats in Settings -> Network).",
       "canDisableRu": "Можно отключать на время игры, если не отслеживаете лимитный интернет-трафик по гигабайтам.",
+      "canDisableEn": "Safe to stop while gaming if you don't monitor metered data caps.",
       "safetyLevel": "safe"
     },
     "ClipSVC": {
       "summaryRu": "Служба лицензий клиента Microsoft Store (проверка прав UWP-приложений и игр из MS Store).",
+      "summaryEn": "Client License Service for Microsoft Store UWP apps and Store games.",
       "canDisableRu": "Можно отключать, если вы играете через Steam/Battle.net/Riot и не запускаете игры из Xbox Game Pass / Microsoft Store во время этой сессии.",
+      "canDisableEn": "Safe to stop when playing Steam/Battle.net/Riot titles and not launching Xbox Game Pass / MS Store games.",
       "safetyLevel": "optional"
     },
     "LicenseManager": {
       "summaryRu": "Диспетчер лицензий Windows для приложений Microsoft Store.",
+      "summaryEn": "Windows License Manager for Microsoft Store apps.",
       "canDisableRu": "Можно отключать, если не используете платные UWP-приложения и игры из Microsoft Store.",
+      "canDisableEn": "Safe to stop if not using paid UWP apps or Microsoft Store games.",
       "safetyLevel": "optional"
     },
     "AppXSvc": {
       "summaryRu": "Служба развёртывания AppX: установка и обновление приложений Microsoft Store (UWP).",
+      "summaryEn": "AppX Deployment Service: installs and updates Microsoft Store (UWP) apps.",
       "canDisableRu": "Можно отключать на время игры, если вы прямо сейчас не устанавливаете приложения из Microsoft Store.",
+      "canDisableEn": "Safe to pause while gaming if not installing Microsoft Store apps right now.",
       "safetyLevel": "optional"
     },
     "GamingServices": {
       "summaryRu": "Основная фоновая служба приложения Xbox и библиотеки игр Microsoft Store.",
+      "summaryEn": "Core background service for the Xbox app and Microsoft Store game library.",
       "canDisableRu": "Можно отключать, если не играете в игры из Xbox App / PC Game Pass (для игр в Steam/EGS/Riot не нужна).",
+      "canDisableEn": "Safe to stop if not playing Xbox App / PC Game Pass titles (unneeded for Steam/EGS/Riot).",
       "safetyLevel": "optional"
     },
     "GamingServicesNet": {
       "summaryRu": "Сетевая вспомогательная служба для игр из Xbox App / PC Game Pass.",
+      "summaryEn": "Network helper service for Xbox App / PC Game Pass games.",
       "canDisableRu": "Можно отключать, если не играете в игры из Microsoft Store / Xbox App.",
+      "canDisableEn": "Safe to stop if not playing Microsoft Store / Xbox App games.",
       "safetyLevel": "optional"
     },
     "fdPHost": {
       "summaryRu": "Хост поставщика обнаружения функций (поиск принтеров, медиасерверов и ТВ в локальной сети).",
+      "summaryEn": "Function Discovery Provider Host (discovers LAN printers, media servers, and smart TVs).",
       "canDisableRu": "Можно отключать в играх, если не ищете новые беспроводные принтеры или DLNA-устройства в сети.",
+      "canDisableEn": "Safe to stop in games if not searching for wireless printers or DLNA devices.",
       "safetyLevel": "safe"
     },
     "FDResPub": {
       "summaryRu": "Публикация ресурсов обнаружения функций (делает ваш ПК видимым в локальной сети).",
+      "summaryEn": "Function Discovery Resource Publication (advertises this PC on the local network).",
       "canDisableRu": "Можно отключать, если не открываете другим ПК общий доступ к папкам и принтерам.",
+      "canDisableEn": "Safe to stop unless sharing folders or printers with other LAN PCs.",
       "safetyLevel": "safe"
     },
     "IKEEXT": {
       "summaryRu": "Модули создания ключей IPsec (IKE/AuthIP) для корпоративных L2TP/IKEv2 VPN и некоторых туннелей.",
+      "summaryEn": "IKE and AuthIP IPsec Keying Modules for L2TP/IKEv2 VPNs and IPsec tunnels.",
       "canDisableRu": "Можно отключать, если не используете встроенный IPsec/L2TP VPN Windows (обычный интернет и WireGuard/OpenVPN работают без неё).",
+      "canDisableEn": "Safe to stop unless using built-in Windows IPsec/L2TP VPN (regular internet and WireGuard/OpenVPN still work).",
       "safetyLevel": "optional"
     },
     "PolicyAgent": {
       "summaryRu": "Агент политики IPsec (управление правилами шифрованного IPsec-трафика).",
+      "summaryEn": "IPsec Policy Agent (manages encrypted IPsec traffic rules).",
       "canDisableRu": "Можно отключать, если не подключаетесь к корпоративным сетям через IPsec VPN.",
+      "canDisableEn": "Safe to stop unless connecting to corporate networks via IPsec VPN.",
       "safetyLevel": "optional"
     },
     "iphlpsvc": {
       "summaryRu": "Вспомогательная служба IP: туннелирование IPv6 поверх IPv4 (Teredo/6to4), нужна для части игр Xbox Live / MS Store.",
+      "summaryEn": "IP Helper: IPv6-over-IPv4 tunneling (Teredo/6to4), used by some Xbox Live / MS Store titles.",
       "canDisableRu": "Можно отключать, если не играете через Xbox Live (Teredo) или туннели IPv6.",
+      "canDisableEn": "Safe to stop unless playing Xbox Live (Teredo) or IPv6-tunneled games.",
       "safetyLevel": "optional"
     },
     "lmhosts": {
       "summaryRu": "Модуль поддержки NetBIOS через TCP/IP для устаревших имён компьютеров в локальной сети.",
+      "summaryEn": "TCP/IP NetBIOS Helper for legacy NetBIOS computer names on a LAN.",
       "canDisableRu": "Можно отключать, если не обращаетесь к старым сетевым шарам SMB по имени NetBIOS.",
+      "canDisableEn": "Safe to stop unless accessing legacy SMB shares by NetBIOS name.",
       "safetyLevel": "safe"
     },
     "NcbService": {
       "summaryRu": "Посредник сетевых подключений: фоновые сетевые триггеры для UWP-приложений Microsoft Store.",
+      "summaryEn": "Network Connection Broker: background network triggers for Microsoft Store UWP apps.",
       "canDisableRu": "Можно отключать на время игры — на браузер, Discord и Steam не влияет.",
+      "canDisableEn": "Safe to stop while gaming — browsers, Discord, and Steam are unaffected.",
       "safetyLevel": "safe"
     },
     "NgcCtnrSvc": {
       "summaryRu": "Контейнер ключей Microsoft Passport / Windows Hello PIN.",
+      "summaryEn": "Microsoft Passport Container for Windows Hello PIN keys.",
       "canDisableRu": "Можно отключать в игровой сессии, если не создаёте новый PIN/биометрию и не входите по Windows Hello прямо сейчас.",
+      "canDisableEn": "Safe to pause during gaming unless enrolling a new PIN/biometric or signing in via Windows Hello.",
       "safetyLevel": "optional"
     },
     "RmSvc": {
       "summaryRu": "Служба управления радиоустройствами (режим «В самолёте» и переключение беспроводных модулей).",
+      "summaryEn": "Radio Management Service (Airplane mode and wireless hardware toggle keys).",
       "canDisableRu": "Можно отключать на время игры, если не включаете режим полёта и не переключаете радиомодули кнопками Fn.",
+      "canDisableEn": "Safe to stop while gaming if not toggling Airplane mode or Fn wireless keys.",
       "safetyLevel": "safe"
     },
     "ShellHWDetection": {
       "summaryRu": "Определение оборудования оболочки: автозапуск флешек, SD-карт и CD-дисков при подключении.",
+      "summaryEn": "Shell Hardware Detection: AutoPlay popups when inserting USB drives or SD cards.",
       "canDisableRu": "Можно отключать в игре — накопители всё равно определяются, просто не выскакивает окно «Автозапуск».",
+      "canDisableEn": "Safe to stop in-game — drives still mount normally without AutoPlay popups.",
       "safetyLevel": "safe"
     },
     "smphost": {
       "summaryRu": "Поставщик дисковых пространств Windows (Storage Spaces RAID).",
+      "summaryEn": "Microsoft Storage Spaces SMP host (software Storage Spaces RAID).",
       "canDisableRu": "Можно отключать, если диски не объединены в программный массив Storage Spaces.",
+      "canDisableEn": "Safe to stop unless drives are pooled in Windows Storage Spaces.",
       "safetyLevel": "safe"
     },
     "whesvc": {
       "summaryRu": "Вспомогательная служба точек доступа и сотовых данных Windows.",
+      "summaryEn": "Windows Hotspot and cellular data helper service.",
       "canDisableRu": "Можно отключать, если не используете встроенный LTE/5G-модем или автоподключение к платным хот-спотам.",
+      "canDisableEn": "Safe to stop unless using a built-in LTE/5G modem or paid hotspot auto-connect.",
       "safetyLevel": "optional"
     },
     "WpnService": {
       "summaryRu": "Системная служба push-уведомлений Windows (центр уведомлений и баннеры справа снизу).",
+      "summaryEn": "Windows Push Notifications System Service (Action Center and toast popups).",
       "canDisableRu": "Можно отключать на время игры, чтобы всплывающие системные уведомления не отвлекали и не вызывали статтеры.",
+      "canDisableEn": "Safe to pause while gaming so popup banners don't distract or cause stutters.",
       "safetyLevel": "optional"
     },
     "WSLService": {
       "summaryRu": "Подсистема Windows для Linux (WSL 2): виртуальные машины Linux на ПК.",
+      "summaryEn": "Windows Subsystem for Linux (WSL 2) virtual machine service.",
       "canDisableRu": "Можно отключать, если во время игры не держите запущенным Docker/WSL 2.",
+      "canDisableEn": "Safe to stop if not running Docker/WSL 2 during your gaming session.",
       "safetyLevel": "optional"
     },
     "HappService": {
       "summaryRu": "Фоновая служба прокси-клиента Happ.",
+      "summaryEn": "Background service for the Happ proxy client.",
       "canDisableRu": "Отключайте только если не используете клиент Happ прямо сейчас для обхода/маршрутизации трафика игры.",
+      "canDisableEn": "Stop only if not currently using Happ to route game traffic.",
       "safetyLevel": "optional"
     },
     "logi_lamparray_service": {
       "summaryRu": "Служба синхронизации RGB-подсветки Logitech LampArray.",
+      "summaryEn": "Logitech LampArray RGB lighting synchronization service.",
       "canDisableRu": "Можно отключать, если не требуется динамическая подсветка клавиатуры/мыши Logitech во время игры (на 1000 Гц сенсор мыши не влияет).",
+      "canDisableEn": "Safe to stop if dynamic Logitech RGB lighting isn't needed in-game (1000 Hz mouse sensor unaffected).",
       "safetyLevel": "optional"
     },
     "AdobeARMservice": {
       "summaryRu": "Служба фонового автообновления Adobe Acrobat Reader.",
+      "summaryEn": "Adobe Acrobat Reader background auto-update service.",
       "canDisableRu": "Можно отключать всегда — избавляет от фоновых проверок обновлений Adobe.",
+      "canDisableEn": "Always safe to stop — prevents background Adobe update checks.",
       "safetyLevel": "safe"
     },
     "gupdate": {
       "summaryRu": "Служба автообновления Google (Chrome и др.).",
+      "summaryEn": "Google Update Service (Chrome and Google apps).",
       "canDisableRu": "Можно отключать в играх — Google Chrome продолжает работать нормально.",
+      "canDisableEn": "Safe to stop in games — Google Chrome continues working normally.",
       "safetyLevel": "safe"
     },
     "gupdatem": {
       "summaryRu": "Дополнительная служба обновления Google по расписанию.",
+      "summaryEn": "Secondary scheduled Google Update service.",
       "canDisableRu": "Можно отключать в играх — уменьшает фоновые обращения к диску и сети.",
+      "canDisableEn": "Safe to stop in games — reduces background disk and network activity.",
       "safetyLevel": "safe"
     },
     "GoogleUpdaterInternalService": {
       "summaryRu": "Внутренний планировщик обновлений продуктов Google.",
+      "summaryEn": "Internal update scheduler for Google products.",
       "canDisableRu": "Можно отключать — не влияет на уже запущенные браузеры и игры.",
+      "canDisableEn": "Safe to stop — does not affect running browsers or games.",
       "safetyLevel": "safe"
     },
     "GoogleUpdaterService": {
       "summaryRu": "Новый универсальный апдейтер Google Chrome (может просыпаться в фоне во время игры).",
+      "summaryEn": "Unified Google Chrome updater (can wake up in the background during play).",
       "canDisableRu": "Можно отключать в игровом режиме — экономит ресурсы ЦП и трафик.",
+      "canDisableEn": "Safe to stop in Gaming Mode — saves CPU cycles and bandwidth.",
       "safetyLevel": "safe"
     },
     "GoogleChromeElevationService": {
       "summaryRu": "Служба повышения привилегий для обновлений и восстановления Google Chrome.",
+      "summaryEn": "Elevation helper for Google Chrome updates and recovery.",
       "canDisableRu": "Можно отключать в играх без последствий для работы.",
+      "canDisableEn": "Safe to stop in games without side effects.",
       "safetyLevel": "safe"
     },
     "edgeupdate": {
       "summaryRu": "Служба обновления браузера Microsoft Edge.",
+      "summaryEn": "Microsoft Edge browser update service.",
       "canDisableRu": "Можно отключать в играх — работа WebView2 и самого ПК не нарушается.",
+      "canDisableEn": "Safe to stop in games — WebView2 and system stability are unaffected.",
       "safetyLevel": "safe"
     },
     "edgeupdatem": {
       "summaryRu": "Вспомогательная служба проверки обновлений Microsoft Edge.",
+      "summaryEn": "Microsoft Edge scheduled update check service.",
       "canDisableRu": "Можно отключать всегда на время игры.",
+      "canDisableEn": "Always safe to pause while gaming.",
       "safetyLevel": "safe"
     },
     "WbioSrvc": {
       "summaryRu": "Биометрическая служба Windows (вход по отпечатку пальца или камере Windows Hello).",
+      "summaryEn": "Windows Biometric Service (fingerprint or Windows Hello face unlock).",
       "canDisableRu": "Можно отключать во время игры — пароль и PIN при входе работают, не работает только сканер отпечатка/лица пока режим активен.",
+      "canDisableEn": "Safe to pause while gaming — password and PIN still work; only fingerprint/face login pauses.",
       "safetyLevel": "optional"
     },
     "PhoneSvc": {
       "summaryRu": "Управление телефонной связью и GSM/VoLTE звонками через ПК.",
+      "summaryEn": "Manages telephony and GSM/VoLTE calls routed through PC.",
       "canDisableRu": "Можно отключать, если не принимаете мобильные звонки напрямую через ПК.",
+      "canDisableEn": "Safe to stop unless answering mobile phone calls directly on PC.",
       "safetyLevel": "optional"
     },
     "SensorService": {
       "summaryRu": "Служба датчиков Windows (автоповорот экрана ноутбука, датчик освещённости и гироскоп).",
+      "summaryEn": "Windows Sensor Service (laptop auto-rotation, ambient light, and gyroscope).",
       "canDisableRu": "Можно отключать на настольном ПК и игровом ноутбуке (отключается только авто-яркость и автоповорот экрана).",
+      "canDisableEn": "Safe to stop on gaming desktops and laptops (only auto-brightness and screen rotation pause).",
       "safetyLevel": "safe"
     },
     "SensrSvc": {
       "summaryRu": "Мониторинг датчиков внешней освещённости для адаптивной регулировки яркости.",
+      "summaryEn": "Sensor Monitoring Service for adaptive display brightness.",
       "canDisableRu": "Можно отключать — ручная регулировка яркости продолжает работать.",
+      "canDisableEn": "Safe to stop — manual brightness controls continue working.",
       "safetyLevel": "safe"
     },
     "SensorDataService": {
       "summaryRu": "Передача сырых показаний с аппаратных датчиков положения.",
+      "summaryEn": "Delivers raw orientation sensor readings.",
       "canDisableRu": "Можно отключать, если не пользуетесь гироскопом или автоповоротом экрана планшета/трансформера.",
+      "canDisableEn": "Safe to stop unless using tablet gyroscope or auto-rotation.",
       "safetyLevel": "safe"
     },
     "WalletService": {
       "summaryRu": "Служба цифрового кошелька Microsoft (платежи и скидочные карты в старых UWP-приложениях).",
+      "summaryEn": "Microsoft Wallet Service (legacy UWP payments and loyalty cards).",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "WMPNetworkSvc": {
       "summaryRu": "Служба общих медиабиблиотек Windows Media Player (стриминг музыки и видео по UPnP/DLNA).",
+      "summaryEn": "Windows Media Player Network Sharing Service (UPnP/DLNA media streaming).",
       "canDisableRu": "Можно отключать, если не раздаёте медиатеку через Windows Media Player на ТВ по сети.",
+      "canDisableEn": "Safe to stop unless streaming media from Windows Media Player to a TV.",
       "safetyLevel": "optional"
     },
     "WPDBusEnum": {
       "summaryRu": "Служба перечислителя переносных устройств (передача файлов по протоколу MTP со смартфонов).",
+      "summaryEn": "Portable Device Enumerator Service (MTP file transfer from phones).",
       "canDisableRu": "Можно отключать в игре, если не перекидываете файлы по кабелю с телефона (зарядка и USB-модем продолжают работать).",
+      "canDisableEn": "Safe to stop in-game if not transferring files from a phone via USB (charging and USB tethering still work).",
       "safetyLevel": "optional"
     },
     "WpcMonSvc": {
       "summaryRu": "Родительский контроль и отслеживание экранного времени Microsoft Family Safety.",
+      "summaryEn": "Parental Controls / Microsoft Family Safety screen-time tracking.",
       "canDisableRu": "Можно отключать, если на ПК не включены ограничения Microsoft Family Safety для детского аккаунта.",
+      "canDisableEn": "Safe to stop if Microsoft Family Safety child restrictions aren't active on this PC.",
       "safetyLevel": "optional"
     },
     "RetailDemo": {
       "summaryRu": "Служба демонстрационного режима для витрин магазинов.",
+      "summaryEn": "Retail Demo Experience service for store display units.",
       "canDisableRu": "Можно отключать всегда — на домашнем ПК не нужна.",
+      "canDisableEn": "Always safe to stop — unneeded on home PCs.",
       "safetyLevel": "safe"
     },
     "SCardSvr": {
       "summaryRu": "Поддержка физических смарт-карт и крипто-токенов (Rutoken/JaCarta).",
+      "summaryEn": "Smart Card support for hardware security tokens.",
       "canDisableRu": "Можно отключать в игре, если не подписываете документы электронной подписью со смарт-карты.",
+      "canDisableEn": "Safe to stop while gaming unless signing documents with a hardware smart card.",
       "safetyLevel": "optional"
     },
     "ScDeviceEnum": {
       "summaryRu": "Обнаружение считывателей смарт-карт.",
+      "summaryEn": "Smart Card Device Enumeration Service.",
       "canDisableRu": "Можно отключать, если не пользуетесь аппаратными смарт-картами/ЭЦП во время игры.",
+      "canDisableEn": "Safe to stop unless using hardware smart cards during play.",
       "safetyLevel": "optional"
     },
     "SCPolicySvc": {
       "summaryRu": "Политика блокировки ПК при извлечении смарт-карты.",
+      "summaryEn": "Smart Card Removal Policy (locks PC when a smart card is removed).",
       "canDisableRu": "Можно отключать, если не используете вход по смарт-карте.",
+      "canDisableEn": "Safe to stop unless signing in with a smart card.",
       "safetyLevel": "optional"
     },
     "TabletInputService": {
       "summaryRu": "Сенсорная клавиатура и панель рукописного ввода.",
+      "summaryEn": "Touch Keyboard and Handwriting Panel Service.",
       "canDisableRu": "Можно отключать на обычных ПК и ноутбуках без сенсорного экрана (физическая клавиатура работает штатно).",
+      "canDisableEn": "Safe to stop on desktops and laptops without touchscreens (physical keyboards work normally).",
       "safetyLevel": "optional"
     },
     "SEMgrSvc": {
       "summaryRu": "Диспетчер платежей и NFC (бесконтактные модули на некоторых ноутбуках/планшетах).",
+      "summaryEn": "Payments and NFC/SE Manager for contactless modules on laptops/tablets.",
       "canDisableRu": "Можно отключать всегда на игровых ПК и ноутбуках без использования NFC.",
+      "canDisableEn": "Always safe to stop on gaming PCs without active NFC usage.",
       "safetyLevel": "safe"
     },
     "SharedRealitySvc": {
       "summaryRu": "Служба пространственных данных для шлемов Windows Mixed Reality.",
+      "summaryEn": "Spatial Data Service for Windows Mixed Reality headsets.",
       "canDisableRu": "Можно отключать, если вы не играете в VR-шлеме платформы Windows Mixed Reality.",
+      "canDisableEn": "Safe to stop unless playing on a Windows Mixed Reality VR headset.",
       "safetyLevel": "optional"
     },
     "MixedRealityOpenXRSvc": {
       "summaryRu": "Среда OpenXR для гарнитур Windows Mixed Reality.",
+      "summaryEn": "OpenXR runtime service for Windows Mixed Reality headsets.",
       "canDisableRu": "Можно отключать, если не используете VR-шлем WMR (на SteamVR / Meta Quest по проводу не влияет).",
+      "canDisableEn": "Safe to stop unless using a WMR headset (SteamVR / wired Meta Quest unaffected).",
       "safetyLevel": "optional"
     },
     "AJRouter": {
       "summaryRu": "Маршрутизатор AllJoyn для взаимодействия IoT-устройств «умного дома».",
+      "summaryEn": "AllJoyn Router Service for smart-home IoT discovery.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "tzautoupdate": {
       "summaryRu": "Автоматическое обновление часового пояса по данным геолокации.",
+      "summaryEn": "Auto Time Zone Updater using location data.",
       "canDisableRu": "Можно отключать на стационарном ПК или ноутбуке — текущее время и часовой пояс остаются неизменными.",
+      "canDisableEn": "Safe to stop on desktops/laptops — current time and time zone remain unchanged.",
       "safetyLevel": "safe"
     },
     "PcaSvc": {
       "summaryRu": "Помощник по совместимости программ: отслеживает запуски старых EXE и пишет дампы совместимости.",
+      "summaryEn": "Program Compatibility Assistant: tracks legacy EXE launches and writes compatibility logs.",
       "canDisableRu": "Можно отключать в игровом режиме (экономит память и циклы ЦП при старте приложений).",
+      "canDisableEn": "Safe to stop in Gaming Mode (saves memory and CPU cycles on app launch).",
       "safetyLevel": "safe"
     },
     "wisvc": {
       "summaryRu": "Служба программы предварительной оценки Windows Insider.",
+      "summaryEn": "Windows Insider Program service.",
       "canDisableRu": "Можно отключать на время игры без каких-либо последствий.",
+      "canDisableEn": "Safe to pause while gaming with no side effects.",
       "safetyLevel": "safe"
     },
     "XblAuthManager": {
       "summaryRu": "Диспетчер проверки подлинности Xbox Live.",
+      "summaryEn": "Xbox Live Auth Manager.",
       "canDisableRu": "Можно отключать, если не играете в игры Xbox / Microsoft Store / Minecraft Bedrock (для Steam/Riot не нужна).",
+      "canDisableEn": "Safe to stop if not playing Xbox / Microsoft Store / Minecraft Bedrock titles (unneeded for Steam/Riot).",
       "safetyLevel": "optional"
     },
     "XblGameSave": {
       "summaryRu": "Облачные сохранения игр Xbox Live.",
+      "summaryEn": "Xbox Live Game Save cloud sync.",
       "canDisableRu": "Можно отключать, если не запускаете игры из Xbox App / PC Game Pass.",
+      "canDisableEn": "Safe to stop if not launching Xbox App / PC Game Pass games.",
       "safetyLevel": "optional"
     },
     "XboxNetApiSvc": {
       "summaryRu": "Сетевая служба достижений, друзей и мультиплеера Xbox Live.",
+      "summaryEn": "Xbox Live Networking Service for achievements, friends, and multiplayer.",
       "canDisableRu": "Можно отключать, если не пользуетесь сетью Xbox Live и Game Bar.",
+      "canDisableEn": "Safe to stop if not using Xbox Live or Game Bar.",
       "safetyLevel": "optional"
     },
     "SSDPSRV": {
       "summaryRu": "Обнаружение SSDP: постоянный фоновый опрос домашней сети для поиска UPnP-устройств и умных ТВ.",
+      "summaryEn": "SSDP Discovery: continuous background LAN polling for UPnP devices and smart TVs.",
       "canDisableRu": "Можно отключать в играх — убирает лишний сетевой шум, если не стримите с ПК на DLNA-телевизор.",
+      "canDisableEn": "Safe to stop in games — removes background network noise unless casting to DLNA TVs.",
       "safetyLevel": "safe"
     },
     "UPnPHost": {
       "summaryRu": "Узел универсальных UPnP-устройств (публикация этого ПК как UPnP-ресурса).",
+      "summaryEn": "Universal Plug and Play Device Host (publishes this PC as a UPnP device).",
       "canDisableRu": "Можно отключать на время игры (проброс портов на роутере со стороны игр при этом обычно работает напрямую).",
+      "canDisableEn": "Safe to stop while gaming (game router port forwarding still works directly).",
       "safetyLevel": "safe"
     },
     "EABackgroundService": {
       "summaryRu": "Фоновая служба лаунчера EA App (скачивание и телеметрия игр Electronic Arts).",
+      "summaryEn": "EA App background service (downloads and telemetry for Electronic Arts titles).",
       "canDisableRu": "Отключайте, если в текущей игровой сессии не запускаете игры через EA App (Apex из Steam работает и без него).",
+      "canDisableEn": "Stop if not launching EA App games in this session (Apex via Steam works without it).",
       "safetyLevel": "optional"
     },
     "LibreOfficeMaintenance": {
       "summaryRu": "Фоновая служба обслуживания и обновлений LibreOffice.",
+      "summaryEn": "LibreOffice background maintenance and update service.",
       "canDisableRu": "Можно отключать всегда — сам офисный пакет работает без неё.",
+      "canDisableEn": "Always safe to stop — the office suite works normally without it.",
       "safetyLevel": "safe"
     },
     "TermService": {
       "summaryRu": "Служба удалённых рабочих столов (RDP) для подключения к этому ПК по сети.",
+      "summaryEn": "Remote Desktop Services (RDP) allowing incoming remote desktop connections.",
       "canDisableRu": "Можно отключать, если вы не подключаетесь к этому компьютеру удалённо через RDP во время игры.",
+      "canDisableEn": "Safe to stop unless connecting to this PC remotely via RDP while gaming.",
       "safetyLevel": "optional"
     },
     "SessionEnv": {
       "summaryRu": "Настройка сеансов удалённого рабочего стола (RDP).",
+      "summaryEn": "Remote Desktop Configuration for incoming RDP sessions.",
       "canDisableRu": "Можно отключать, если не используете входящий RDP.",
+      "canDisableEn": "Safe to stop if not using incoming RDP.",
       "safetyLevel": "optional"
     },
     "UmRdpService": {
       "summaryRu": "Перенаправитель принтеров, дисков и буфера обмена внутри RDP-сессий.",
+      "summaryEn": "Remote Desktop Services UserMode Port Redirector for printers, drives, and clipboard.",
       "canDisableRu": "Можно отключать, если не используете удалённый рабочий стол.",
+      "canDisableEn": "Safe to stop if not using Remote Desktop.",
       "safetyLevel": "optional"
     },
     "WinRM": {
       "summaryRu": "Удалённое управление Windows (WS-Management) для администрирования по сети.",
+      "summaryEn": "Windows Remote Management (WS-Management) for network administration.",
       "canDisableRu": "Можно отключать всегда на домашнем игровом ПК.",
+      "canDisableEn": "Always safe to stop on a home gaming PC.",
       "safetyLevel": "safe"
     },
     "HvHost": {
       "summaryRu": "Служба узла Hyper-V (виртуализация и обмен данными с ВМ).",
+      "summaryEn": "Hyper-V Host Service (virtualization and VM communication).",
       "canDisableRu": "Можно отключать, если во время игры не запущены виртуальные машины Hyper-V.",
+      "canDisableEn": "Safe to stop if no Hyper-V virtual machines are running while gaming.",
       "safetyLevel": "optional"
     },
     "vmicguestinterface": {
       "summaryRu": "Интерфейс обмена файлами для гостевых ВМ Hyper-V.",
+      "summaryEn": "Hyper-V Guest Service Interface for VM file exchange.",
       "canDisableRu": "Можно отключать, если сама система не запущена внутри ВМ Hyper-V.",
+      "canDisableEn": "Safe to stop unless Windows is running inside a Hyper-V VM.",
       "safetyLevel": "safe"
     },
     "vmicheartbeat": {
       "summaryRu": "Пульс состояния гостевой системы Hyper-V.",
+      "summaryEn": "Hyper-V Heartbeat Service for guest VM health.",
       "canDisableRu": "Можно отключать на реальном (не виртуальном) ПК.",
+      "canDisableEn": "Safe to stop on bare-metal PCs.",
       "safetyLevel": "safe"
     },
     "vmickvpexchange": {
       "summaryRu": "Обмен ключами и метаданными Hyper-V.",
+      "summaryEn": "Hyper-V Data Exchange Service for guest metadata.",
       "canDisableRu": "Можно отключать на реальном ПК.",
+      "canDisableEn": "Safe to stop on bare-metal PCs.",
       "safetyLevel": "safe"
     },
     "vmicrdv": {
       "summaryRu": "Служба виртуализации удалённых рабочих столов Hyper-V.",
+      "summaryEn": "Hyper-V Remote Desktop Virtualization Service.",
       "canDisableRu": "Можно отключать на реальном ПК.",
+      "canDisableEn": "Safe to stop on bare-metal PCs.",
       "safetyLevel": "safe"
     },
     "vmicshutdown": {
       "summaryRu": "Корректное выключение гостевой ВМ Hyper-V.",
+      "summaryEn": "Hyper-V Guest Shutdown Service.",
       "canDisableRu": "Можно отключать на реальном ПК.",
+      "canDisableEn": "Safe to stop on bare-metal PCs.",
       "safetyLevel": "safe"
     },
     "vmictimesync": {
       "summaryRu": "Синхронизация часов гостевой ОС с хостом Hyper-V.",
+      "summaryEn": "Hyper-V Time Synchronization Service.",
       "canDisableRu": "Можно отключать на реальном ПК.",
+      "canDisableEn": "Safe to stop on bare-metal PCs.",
       "safetyLevel": "safe"
     },
     "vmicvmsession": {
       "summaryRu": "Служба PowerShell Direct внутри сеанса Hyper-V.",
+      "summaryEn": "Hyper-V PowerShell Direct Service.",
       "canDisableRu": "Можно отключать на реальном ПК.",
+      "canDisableEn": "Safe to stop on bare-metal PCs.",
       "safetyLevel": "safe"
     },
     "vmicvss": {
       "summaryRu": "Инициатор теневого копирования томов внутри ВМ Hyper-V.",
+      "summaryEn": "Hyper-V Volume Shadow Copy Requestor.",
       "canDisableRu": "Можно отключать на реальном ПК.",
+      "canDisableEn": "Safe to stop on bare-metal PCs.",
       "safetyLevel": "safe"
     },
     "MSiSCSI": {
       "summaryRu": "Инициатор Microsoft iSCSI для подключения сетевых блочных хранилищ.",
+      "summaryEn": "Microsoft iSCSI Initiator for network block storage.",
       "canDisableRu": "Можно отключать, если диски физически внутри ПК (а не подключены по iSCSI NAS).",
+      "canDisableEn": "Safe to stop when storage drives are local (not iSCSI NAS targets).",
       "safetyLevel": "safe"
     },
     "SNMPTrap": {
       "summaryRu": "Ловушка SNMP для приёма оповещений сетевого оборудования.",
+      "summaryEn": "SNMP Trap receiver for network hardware alerts.",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "RpcLocator": {
       "summaryRu": "Устаревший локатор службы имён RPC (из эпохи Windows NT).",
+      "summaryEn": "Legacy RPC Name Service Locator (Windows NT era).",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "fhsvc": {
       "summaryRu": "Служба истории файлов Windows (фоновое резервное копирование папок).",
+      "summaryEn": "File History Service (background folder backup).",
       "canDisableRu": "Можно отключать в играх, чтобы диск не нагружался фоновым бэкапом.",
+      "canDisableEn": "Safe to stop in games so background backups don't thrash the disk.",
       "safetyLevel": "optional"
     },
     "wbengine": {
       "summaryRu": "Подсистема архивации образов дисков Windows на уровне блоков.",
+      "summaryEn": "Windows Block Level Backup Engine Service.",
       "canDisableRu": "Можно отключать, если прямо сейчас не идёт полное резервное копирование системы.",
+      "canDisableEn": "Safe to stop unless a full system image backup is currently running.",
       "safetyLevel": "optional"
     },
     "SDRSVC": {
       "summaryRu": "Служба архивации и восстановления Windows 7 Backup.",
+      "summaryEn": "Windows Backup service (legacy Windows 7 Backup).",
       "canDisableRu": "Можно отключать на время игры.",
+      "canDisableEn": "Safe to pause while gaming.",
       "safetyLevel": "safe"
     },
     "CloudBackupRestoreSvc": {
       "summaryRu": "Служба облачного резервного копирования параметров и файлов Windows Backup.",
+      "summaryEn": "Windows Backup cloud settings and file sync service.",
       "canDisableRu": "Можно отключать на время игры.",
+      "canDisableEn": "Safe to pause while gaming.",
       "safetyLevel": "safe"
     },
     "OneSyncSvc": {
       "summaryRu": "Синхронизация почты, календаря и контактов встроенных приложений Windows.",
+      "summaryEn": "Sync Host for built-in Windows Mail, Calendar, and Contacts.",
       "canDisableRu": "Можно отключать, если не используете встроенный клиент «Почта и Календарь».",
+      "canDisableEn": "Safe to stop if you don't use the built-in Mail & Calendar app.",
       "safetyLevel": "optional"
     },
     "wuqisvc": {
       "summaryRu": "Аналитика качества и надёжности Microsoft (телеметрия).",
+      "summaryEn": "Microsoft Quality & Reliability Analytics (telemetry).",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "wmiApSrv": {
       "summaryRu": "Адаптер производительности WMI: собирает системные счётчики с заметной фоновой нагрузкой на ЦП.",
+      "summaryEn": "WMI Performance Adapter: collects system performance counters with noticeable CPU overhead.",
       "canDisableRu": "Можно смело отключать в играх — снижает фоновый шум по прерываниям.",
+      "canDisableEn": "Safe to stop in games — reduces background interrupt noise.",
       "safetyLevel": "safe"
     },
     "pla": {
       "summaryRu": "Журналы и оповещения производительности (Performance Logs & Alerts).",
+      "summaryEn": "Performance Logs & Alerts service.",
       "canDisableRu": "Можно отключать, если не пишете системные трассировки через PerfMon.",
+      "canDisableEn": "Safe to stop unless capturing PerfMon system traces.",
       "safetyLevel": "safe"
     },
     "Wecsvc": {
       "summaryRu": "Сборщик событий Windows по сети с других компьютеров.",
+      "summaryEn": "Windows Event Collector for aggregating remote event logs.",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "TroubleshootingSvc": {
       "summaryRu": "Служба рекомендованного устранения неполадок Microsoft.",
+      "summaryEn": "Recommended Troubleshooting Service by Microsoft.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "WManSvc": {
       "summaryRu": "Корпоративная служба управления Windows.",
+      "summaryEn": "Enterprise Windows Management Service.",
       "canDisableRu": "Можно отключать всегда на личном ПК.",
+      "canDisableEn": "Always safe to stop on a personal PC.",
       "safetyLevel": "safe"
     },
     "AppMgmt": {
       "summaryRu": "Развёртывание корпоративного ПО через групповые политики домена AD.",
+      "summaryEn": "Enterprise Application Management via Active Directory Group Policy.",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "AppVClient": {
       "summaryRu": "Клиент виртуализации корпоративных приложений Microsoft App-V.",
+      "summaryEn": "Microsoft App-V enterprise application virtualization client.",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "UevAgentService": {
       "summaryRu": "Корпоративная служба роуминга настроек пользователя UE-V.",
+      "summaryEn": "Enterprise User Experience Virtualization (UE-V) roaming service.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "shpamsvc": {
       "summaryRu": "Диспетчер учётных записей общего ПК (для школ и библиотек).",
+      "summaryEn": "Shared PC Account Manager (schools and kiosks).",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "perceptionsimulation": {
       "summaryRu": "Симулятор датчиков и 3D-пространства Windows Mixed Reality для разработчиков.",
+      "summaryEn": "Windows Perception Simulation Service for Mixed Reality developers.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "WSAIFabricSvc": {
       "summaryRu": "Служба инфраструктуры WSAIFabricSvc / подсистемы Android (фоновый анализ данных).",
+      "summaryEn": "WSAIFabricSvc / Subsystem for Android infrastructure (background data analysis).",
       "canDisableRu": "Можно отключать — освобождает ОЗУ и убирает фоновую нагрузку службы.",
+      "canDisableEn": "Safe to stop — frees RAM and removes background service load.",
       "safetyLevel": "safe"
     },
     "PeerDistSvc": {
       "summaryRu": "Кэш однорангового распределения BranchCache (корпоративные сети).",
+      "summaryEn": "BranchCache peer distribution cache (enterprise networks).",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "CscService": {
       "summaryRu": "Синхронизация автономных сетевых файлов (Offline Files).",
+      "summaryEn": "Offline Files synchronization for cached network folders.",
       "canDisableRu": "Можно отключать, если не работаете с кэшированными офлайн-копиями сетевых папок.",
+      "canDisableEn": "Safe to stop unless working with offline cached SMB shares.",
       "safetyLevel": "safe"
     },
     "WebClient": {
       "summaryRu": "Поддержка подключения веб-папок по протоколу WebDAV как сетевого диска.",
+      "summaryEn": "WebDAV client for mounting web folders as drive letters.",
       "canDisableRu": "Можно отключать, если не монтируете облака по WebDAV как букву диска.",
+      "canDisableEn": "Safe to stop unless mapping cloud folders over WebDAV.",
       "safetyLevel": "safe"
     },
     "WdiSystemHost": {
       "summaryRu": "Системный узел инфраструктуры диагностики (сбор отчётов об ошибках и сбоях).",
+      "summaryEn": "Diagnostic System Host (collects crash and error diagnostics).",
       "canDisableRu": "Можно отключать в играх — снижает фоновые проверки.",
+      "canDisableEn": "Safe to stop in games — reduces background checks.",
       "safetyLevel": "safe"
     },
     "WdiServiceHost": {
       "summaryRu": "Служебный узел инфраструктуры диагностики Windows.",
+      "summaryEn": "Diagnostic Service Host for Windows troubleshooting.",
       "canDisableRu": "Можно отключать в играх без вреда для системы.",
+      "canDisableEn": "Safe to stop in games without harming system stability.",
       "safetyLevel": "safe"
     },
     "DPS": {
       "summaryRu": "Служба политики диагностики (фоновый анализ проблем Windows и просадок дискового кэша).",
+      "summaryEn": "Diagnostic Policy Service (background Windows problem detection and disk cache checks).",
       "canDisableRu": "Можно отключать в играх — уменьшает периодические сканирования в фоне.",
+      "canDisableEn": "Safe to stop in games — avoids periodic background scans.",
       "safetyLevel": "safe"
     },
     "PrintScanBrokerService": {
       "summaryRu": "Посредник печати и сканирования для UWP-приложений.",
+      "summaryEn": "Print and scan broker for UWP apps.",
       "canDisableRu": "Можно отключать, если не печатаете и не сканируете.",
+      "canDisableEn": "Safe to stop when not printing or scanning.",
       "safetyLevel": "optional"
     },
     "PrintDeviceConfigurationService": {
       "summaryRu": "Настройка конфигураций принтеров Windows.",
+      "summaryEn": "Windows printer configuration service.",
       "canDisableRu": "Можно отключать, если не настраиваете принтеры прямо сейчас.",
+      "canDisableEn": "Safe to stop when not configuring printers.",
       "safetyLevel": "optional"
     },
     "PrintWorkflowUserSvc": {
       "summaryRu": "Пользовательская служба процессов печати.",
+      "summaryEn": "User-mode print workflow service.",
       "canDisableRu": "Можно отключать, если не используете печать.",
+      "canDisableEn": "Safe to stop when not printing.",
       "safetyLevel": "optional"
     },
     "icssvc": {
       "summaryRu": "Служба мобильного хот-спота Windows (раздача Wi-Fi с ПК как точки доступа).",
+      "summaryEn": "Windows Mobile Hotspot Service (shares PC internet as a Wi-Fi hotspot).",
       "canDisableRu": "Можно отключать, если вы не раздаёте интернет с этого ПК по Wi-Fi.",
+      "canDisableEn": "Safe to stop if not sharing internet from this PC via Wi-Fi hotspot.",
       "safetyLevel": "optional"
     },
     "autotimesvc": {
       "summaryRu": "Синхронизация времени по вышкам сотовой сети.",
+      "summaryEn": "Cellular Time synchronization from mobile towers.",
       "canDisableRu": "Можно отключать всегда на ПК/ноутбуке без сотового модема.",
+      "canDisableEn": "Always safe to stop on PCs/laptops without a cellular modem.",
       "safetyLevel": "safe"
     },
     "lfsvc": {
       "summaryRu": "Служба геопозиции: определение и отслеживание вашего местоположения в фоне.",
+      "summaryEn": "Geolocation Service: tracks and supplies device location in the background.",
       "canDisableRu": "Можно отключать в играх, если не используете карты/погоду с автоопределением города.",
+      "canDisableEn": "Safe to stop in games if not using location-aware maps or weather.",
       "safetyLevel": "safe"
     },
     "WFDSConMgrSvc": {
       "summaryRu": "Диспетчер подключений Wi-Fi Direct (беспроводные проекторы Miracast / печать напрямую).",
+      "summaryEn": "Wi-Fi Direct Services Connection Manager (Miracast wireless displays / direct print).",
       "canDisableRu": "Можно отключать, если не выводите экран по Miracast/Wi-Fi Direct.",
+      "canDisableEn": "Safe to stop unless casting screen via Miracast/Wi-Fi Direct.",
       "safetyLevel": "optional"
     },
     "CertPropSvc": {
       "summaryRu": "Распространение сертификатов со вставленных смарт-карт.",
+      "summaryEn": "Propagates certificates from inserted smart cards.",
       "canDisableRu": "Можно отключать, если не пользуетесь аппаратными смарт-картами.",
+      "canDisableEn": "Safe to stop unless using hardware smart cards.",
       "safetyLevel": "optional"
     },
     "LocalKdc": {
       "summaryRu": "Локальный центр распределения ключей Kerberos (для общих ресурсов с аутентификацией Kerberos).",
+      "summaryEn": "Key Distribution Center Proxy for local Kerberos-authenticated shares.",
       "canDisableRu": "Можно отключать в домашней игровой сети.",
+      "canDisableEn": "Safe to stop on a home gaming network.",
       "safetyLevel": "safe"
     },
     "BDESVC": {
       "summaryRu": "Служба фонового управления шифрованием дисков BitLocker.",
+      "summaryEn": "BitLocker Drive Encryption management service.",
       "canDisableRu": "Можно отключать на время игры, если не включаете/не расшифровываете BitLocker прямо сейчас (уже разблокированные диски продолжают работать).",
+      "canDisableEn": "Safe to pause while gaming unless encrypting/decrypting a drive right now (unlocked drives keep working).",
       "safetyLevel": "optional"
     },
     "EFS": {
       "summaryRu": "Шифрующая файловая система EFS (прозрачное шифрование отдельных папок NTFS).",
+      "summaryEn": "Encrypting File System (transparent per-folder NTFS encryption).",
       "canDisableRu": "Можно отключать, если не используете встроенное EFS-шифрование папок.",
+      "canDisableEn": "Safe to stop unless using Windows EFS folder encryption.",
       "safetyLevel": "optional"
     },
     "NaturalAuthentication": {
       "summaryRu": "Контекстная разблокировка Windows (Dynamic Lock по сигналу привязанного телефона).",
+      "summaryEn": "Contextual Windows unlock (Dynamic Lock via paired Bluetooth phone).",
       "canDisableRu": "Можно отключать, если не используете автоматическую блокировку ПК по удалению Bluetooth-телефона.",
+      "canDisableEn": "Safe to stop unless using Dynamic Lock with a paired phone.",
       "safetyLevel": "safe"
     },
     "InstallService": {
       "summaryRu": "Служба установки контента и обновлений из Microsoft Store.",
+      "summaryEn": "Microsoft Store Install Service for Store apps and updates.",
       "canDisableRu": "Можно отключать в играх, если прямо сейчас ничего не скачиваете из Microsoft Store.",
+      "canDisableEn": "Safe to pause in games unless downloading from Microsoft Store right now.",
       "safetyLevel": "optional"
     },
     "PushToInstall": {
       "summaryRu": "Удалённая установка приложений из магазина Microsoft (через сайт в браузере).",
+      "summaryEn": "Remote app install service from Microsoft Store web.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "AxInstSV": {
       "summaryRu": "Установщик элементов ActiveX для старых веб-страниц.",
+      "summaryEn": "ActiveX Installer for legacy web controls.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "BcastDVRUserService": {
       "summaryRu": "Фоновая запись геймплея GameDVR / Xbox Game Bar.",
+      "summaryEn": "GameDVR and Broadcast User Service (Xbox Game Bar background recording).",
       "canDisableRu": "Очень полезно отключать перед игрой (убирает оверхед захвата кадров в фоне; откат для записей используйте ShadowPlay/OBS/ReLive).",
+      "canDisableEn": "Recommended to stop before gaming (removes background frame-capture overhead; use ShadowPlay/OBS/ReLive instead).",
       "safetyLevel": "safe"
     },
     "DevicePickerUserSvc": {
       "summaryRu": "Меню выбора беспроводных экранов и DLNA-устройств для трансляции.",
+      "summaryEn": "UI picker for wireless displays and DLNA casting (Win+K).",
       "canDisableRu": "Можно отключать в играх, если не используете трансляцию экрана Win+K.",
+      "canDisableEn": "Safe to stop in games unless using Win+K wireless display casting.",
       "safetyLevel": "safe"
     },
     "DevicesFlowUserSvc": {
       "summaryRu": "Сопряжение Bluetooth/беспроводных устройств через окно настроек Windows.",
+      "summaryEn": "Bluetooth/wireless pairing flow service in Windows Settings.",
       "canDisableRu": "Можно отключать на время игры, если все нужные устройства уже сопряжены.",
+      "canDisableEn": "Safe to pause while gaming once devices are paired.",
       "safetyLevel": "safe"
     },
     "DeviceAssociationBrokerSvc": {
       "summaryRu": "Посредник привязки новых периферийных устройств для UWP-приложений.",
+      "summaryEn": "Peripheral pairing broker for UWP apps.",
       "canDisableRu": "Можно отключать в играх — уже подключённые мыши, клавиатуры и гарнитуры работают штатно.",
+      "canDisableEn": "Safe to stop in games — already connected mice, keyboards, and headsets work normally.",
       "safetyLevel": "safe"
     },
     "SmsRouter": {
       "summaryRu": "Маршрутизатор SMS-сообщений для модемов и приложения «Связь с телефоном».",
+      "summaryEn": "SMS Router Service for modems and Phone Link.",
       "canDisableRu": "Можно отключать, если не читаете SMS с компьютера.",
+      "canDisableEn": "Safe to stop unless reading SMS on PC.",
       "safetyLevel": "optional"
     },
     "MessagingService": {
       "summaryRu": "Служба системного обмена SMS/MMS сообщениями.",
+      "summaryEn": "System SMS/MMS messaging service.",
       "canDisableRu": "Можно отключать всегда на игровом ПК.",
+      "canDisableEn": "Always safe to stop on a gaming PC.",
       "safetyLevel": "safe"
     },
     "PenService": {
       "summaryRu": "Поддержка стилуса и цифрового пера Windows Ink.",
+      "summaryEn": "Windows Ink stylus and pen support service.",
       "canDisableRu": "Можно отключать, если не рисуете стилусом (графическим пером) во время игры.",
+      "canDisableEn": "Safe to stop unless using a drawing tablet/stylus while gaming.",
       "safetyLevel": "optional"
     },
     "P9RdrService": {
       "summaryRu": "Файловый редиректор Plan 9 для доступа к Linux-директориям WSL 2 (`\\\\wsl$`).",
+      "summaryEn": "Plan 9 file redirector for accessing WSL 2 Linux directories (`\\\\wsl$`).",
       "canDisableRu": "Можно отключать, если не работаете с WSL 2.",
+      "canDisableEn": "Safe to stop when not working with WSL 2.",
       "safetyLevel": "optional"
     },
     "AarSvc": {
       "summaryRu": "Активация голосовых ассистентов (например, Cortana).",
+      "summaryEn": "Agent Activation Runtime for voice assistants (e.g., Cortana).",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "UserDataSvc": {
       "summaryRu": "Доступ UWP-приложений к контактам, почте и календарю пользователя.",
+      "summaryEn": "Provides UWP app access to user contacts, mail, and calendar.",
       "canDisableRu": "Можно отключать в играх.",
+      "canDisableEn": "Safe to stop in games.",
       "safetyLevel": "safe"
     },
     "UnistoreSvc": {
       "summaryRu": "База хранения пользовательской почты, контактов и уведомлений для UWP.",
+      "summaryEn": "User Data Storage database for UWP Mail, People, and notifications.",
       "canDisableRu": "Можно отключать, если не используете встроенную Почту/Люди Windows.",
+      "canDisableEn": "Safe to stop if not using built-in Windows Mail/People.",
       "safetyLevel": "safe"
     },
     "PimIndexMaintenanceSvc": {
       "summaryRu": "Индексация контактов и сообщений для поиска UWP-приложений.",
+      "summaryEn": "Contact and message indexing for UWP app search.",
       "canDisableRu": "Можно отключать всегда на время игры.",
+      "canDisableEn": "Always safe to pause while gaming.",
       "safetyLevel": "safe"
     },
     "NPSMSvc": {
       "summaryRu": "Диспетчер «Сейчас воспроизводится» (виджет плеера при нажатии клавиш громкости).",
+      "summaryEn": "Now Playing Session Manager (media cover overlay when pressing volume keys).",
       "canDisableRu": "Можно отключать, если не нужен оверлей обложки трека (клавиши громкости продолжают работать).",
+      "canDisableEn": "Safe to stop if media flyout isn't needed (volume keys keep working).",
       "safetyLevel": "optional"
     },
     "DialogBlockingService": {
       "summaryRu": "Блокировка диалоговых окон для специализированных киосков/банкоматов.",
+      "summaryEn": "Dialog Blocking Service for dedicated kiosks/ATMs.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "refsdedupsvc": {
       "summaryRu": "Фоновая дедупликация данных на серверной файловой системе ReFS.",
+      "summaryEn": "Background data deduplication for ReFS server volumes.",
       "canDisableRu": "Можно отключать всегда на обычных NTFS-дисках.",
+      "canDisableEn": "Always safe to stop on standard NTFS drives.",
       "safetyLevel": "safe"
     },
     "TieringEngineService": {
       "summaryRu": "Управление многоуровневыми томами Storage Spaces (SSD+HDD кэш).",
+      "summaryEn": "Storage Tiers Management for Storage Spaces (SSD+HDD cache).",
       "canDisableRu": "Можно отключать, если не используете Storage Spaces.",
+      "canDisableEn": "Safe to stop unless using Storage Spaces.",
       "safetyLevel": "safe"
     },
     "EntAppSvc": {
       "summaryRu": "Управление корпоративными внутренними приложениями.",
+      "summaryEn": "Enterprise App Management for internal line-of-business apps.",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "McmSvc": {
       "summaryRu": "Управление мобильным (сотовым) подключением Windows.",
+      "summaryEn": "Mobile Connectivity Management for cellular data.",
       "canDisableRu": "Можно отключать, если интернет идёт по кабелю/Wi-Fi/USB-модему.",
+      "canDisableEn": "Safe to stop when using Ethernet, Wi-Fi, or USB tethering.",
       "safetyLevel": "optional"
     },
     "ADPSvc": {
       "summaryRu": "Служба телеметрии платформы агрегированных данных Microsoft.",
+      "summaryEn": "Microsoft Aggregated Data Platform telemetry service.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "cloudidsvc": {
       "summaryRu": "Облачная идентификация для корпоративных и облачных профилей Microsoft.",
+      "summaryEn": "Microsoft Cloud Identity Service for enterprise cloud profiles.",
       "canDisableRu": "Можно отключать во время игры.",
+      "canDisableEn": "Safe to pause while gaming.",
       "safetyLevel": "safe"
     },
     "DmEnrollmentSvc": {
       "summaryRu": "Регистрация устройства в корпоративных MDM-системах (Intune).",
+      "summaryEn": "Device Management Enrollment Service for enterprise MDM (Intune).",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "dcsvc": {
       "summaryRu": "Служба декларативной конфигурации MDM.",
+      "summaryEn": "Declarative Configuration (DC) service for enterprise MDM.",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "wlpasvc": {
       "summaryRu": "Локальный помощник профиля (перенос данных при обновлении домена).",
+      "summaryEn": "Local Profile Assistant Service (domain upgrade profile migration).",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "DsSvc": {
       "summaryRu": "Служба общего доступа к данным между UWP-приложениями и брокером.",
+      "summaryEn": "Data Sharing Service between UWP apps and brokers.",
       "canDisableRu": "Можно отключать в играх.",
+      "canDisableEn": "Safe to stop in games.",
       "safetyLevel": "safe"
     },
     "WEPHOSTSVC": {
       "summaryRu": "Хост сторонних поставщиков шифрования (для корпоративных решений безопасности).",
+      "summaryEn": "Windows Encryption Provider Host Service for enterprise security.",
       "canDisableRu": "Можно отключать на домашнем ПК.",
+      "canDisableEn": "Safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "hpatchmon": {
       "summaryRu": "Мониторинг горячего патчинга (Hotpatch) корпоративных версий Windows.",
+      "summaryEn": "Hotpatch Monitoring Service for enterprise Windows editions.",
       "canDisableRu": "Можно отключать на время игры.",
+      "canDisableEn": "Safe to pause while gaming.",
       "safetyLevel": "safe"
     },
     "McpManagementService": {
       "summaryRu": "Служба управления универсальной печатью / корпоративными политиками.",
+      "summaryEn": "Universal Print and enterprise policy management service.",
       "canDisableRu": "Можно отключать в играх.",
+      "canDisableEn": "Safe to stop in games.",
       "safetyLevel": "safe"
     },
     "embeddedmode": {
       "summaryRu": "Специализированный встроенный режим для встраиваемых IoT-устройств.",
+      "summaryEn": "Embedded Mode service for IoT appliances.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "svsvc": {
       "summaryRu": "Фоновая проверка и верификация целостности файловой системы (Spot Verifier Chkdsk).",
+      "summaryEn": "Spot Verifier for background Chkdsk filesystem integrity scans.",
       "canDisableRu": "Можно отключать на время игры — уменьшает неожиданные дисковые сканирования.",
+      "canDisableEn": "Safe to stop while gaming — prevents unexpected background disk scans.",
       "safetyLevel": "safe"
     },
     "WarpJITSvc": {
       "summaryRu": "Программный JIT-компилятор DirectX WARP (для виртуальных/без-GPU сред).",
+      "summaryEn": "DirectX WARP software JIT compiler (for headless/GPU-less VMs).",
       "canDisableRu": "Можно отключать всегда при наличии настоящей видеокарты.",
+      "canDisableEn": "Always safe to stop when using a real GPU.",
       "safetyLevel": "safe"
     },
     "IsolationSession": {
       "summaryRu": "Служебный процесс изолированных сеансов (контейнеризация).",
+      "summaryEn": "Container and isolated session service.",
       "canDisableRu": "Можно отключать, если не используете Windows Sandbox / изолированные контейнеры.",
+      "canDisableEn": "Safe to stop unless using Windows Sandbox or isolated containers.",
       "safetyLevel": "safe"
     },
     "Rockstar Service": {
       "summaryRu": "Фоновая служба Rockstar Games Launcher (потребляет много ОЗУ даже когда GTA/RDR2 не запущены).",
+      "summaryEn": "Rockstar Games Launcher background service (uses high RAM even when GTA/RDR2 are closed).",
       "canDisableRu": "Отключайте смело, если в этой сессии не запускаете GTA V / Red Dead Redemption 2.",
+      "canDisableEn": "Safe to stop if not launching GTA V or Red Dead Redemption 2 in this session.",
       "safetyLevel": "optional"
     },
     "AMD Crash Defender Service": {
       "summaryRu": "Сбор телеметрии и аварийных дампов драйвера AMD Radeon Adrenalin.",
+      "summaryEn": "Collects crash dumps and telemetry for AMD Radeon Adrenalin drivers.",
       "canDisableRu": "Можно отключать — работа видеодрайвера AMD и FreeSync от него не зависит.",
+      "canDisableEn": "Safe to stop — AMD GPU driver and FreeSync do not depend on it.",
       "safetyLevel": "safe"
     },
     "midisrv": {
       "summaryRu": "Синтезатор MIDI-звуков Windows (старые MIDI-дорожки, занимает ~30+ МБ в фоне).",
+      "summaryEn": "Windows MIDI Synthesizer service (legacy MIDI playback, ~30+ MB RAM).",
       "canDisableRu": "Можно отключать, если не подключаете MIDI-синтезаторы / DAW (обычный звук, микрофон и игры работают без него).",
+      "canDisableEn": "Safe to stop unless connecting MIDI synthesizers or DAWs (normal audio, mic, and games unaffected).",
       "safetyLevel": "optional"
     },
     "WinHttpAutoProxySvc": {
       "summaryRu": "Автообнаружение корпоративных прокси-серверов WPAD в браузерах и скриптах.",
+      "summaryEn": "WinHTTP Web Proxy Auto-Discovery (WPAD) for corporate proxy scripts.",
       "canDisableRu": "Можно отключать при прямом домашнем интернете (если у вас не настроен системный PAC-скрипт прокси).",
+      "canDisableEn": "Safe to stop on direct home internet (unless using a system PAC proxy script).",
       "safetyLevel": "safe"
     },
     "WpnUserService": {
       "summaryRu": "Персональная служба push-уведомлений пользователя в Центре уведомлений.",
+      "summaryEn": "Per-user Windows Push Notifications service in Action Center.",
       "canDisableRu": "Можно отключать, чтобы избавиться от всплывающих баннеров во время игры.",
+      "canDisableEn": "Safe to stop to prevent notification popups while gaming.",
       "safetyLevel": "optional"
     },
     "bthserv": {
       "summaryRu": "Служба поддержки Bluetooth-адаптера и сопряжённых устройств.",
+      "summaryEn": "Bluetooth Support Service for Bluetooth adapters and paired devices.",
       "canDisableRu": "Отключайте, только если мышь/клавиатура/наушники/геймпад подключены по кабелю или через собственный USB-донгл 2.4 ГГц (НЕ отключайте, если используете Bluetooth-устройства!).",
+      "canDisableEn": "Stop ONLY if your mouse/keyboard/headset/controller use wired USB or a 2.4 GHz dongle (KEEP ENABLED if using Bluetooth devices!).",
       "safetyLevel": "optional"
     },
     "BTAGService": {
       "summaryRu": "Шлюз звука Bluetooth (профиль HFP/HSP для звонков и микрофона по Bluetooth).",
+      "summaryEn": "Bluetooth Audio Gateway Service (HFP/HSP hands-free audio and mic).",
       "canDisableRu": "Можно отключать, если не используете Bluetooth-гарнитуру.",
+      "canDisableEn": "Safe to stop if not using a Bluetooth headset.",
       "safetyLevel": "optional"
     },
     "BthAvctpSvc": {
       "summaryRu": "Протокол управления аудио/видео плеером с кнопок Bluetooth-наушников (AVRCP).",
+      "summaryEn": "Bluetooth AVCTP media control transport for Bluetooth headphone buttons.",
       "canDisableRu": "Можно отключать, если не пользуетесь Bluetooth-наушниками.",
+      "canDisableEn": "Safe to stop if not using Bluetooth headphones.",
       "safetyLevel": "optional"
     },
     "BluetoothUserService": {
       "summaryRu": "Пользовательская служба профилей Bluetooth.",
+      "summaryEn": "Per-user Bluetooth profile service.",
       "canDisableRu": "Можно отключать, если не подключаете Bluetooth-периферию.",
+      "canDisableEn": "Safe to stop if not connecting Bluetooth peripherals.",
       "safetyLevel": "optional"
     },
     "WlanSvc": {
       "summaryRu": "Служба автонастройки Wi-Fi: управление беспроводными Wi-Fi сетями.",
+      "summaryEn": "WLAN AutoConfig: manages wireless Wi-Fi connections.",
       "canDisableRu": "Отключайте ТОЛЬКО если компьютер подключён к интернету по Ethernet-кабелю или USB-модему (если играете по Wi-Fi — перенесите `WlanSvc` в Белый список!).",
+      "canDisableEn": "Stop ONLY if connected via Ethernet cable or USB tethering (if gaming over Wi-Fi, keep `WlanSvc` in Whitelist!).",
       "safetyLevel": "optional"
     },
     "LanmanServer": {
       "summaryRu": "Сервер SMB: позволяет другим компьютерам в сети заходить в ваши общие папки и на общие принтеры.",
+      "summaryEn": "SMB Server: allows other LAN computers to access your shared folders and printers.",
       "canDisableRu": "Можно отключать на время игры (интернет и доступ в чужие папки через `LanmanWorkstation` сохраняются).",
+      "canDisableEn": "Safe to pause while gaming (internet and accessing others' shares via `LanmanWorkstation` stay active).",
       "safetyLevel": "optional"
     },
     "FACEIT": {
       "summaryRu": "Драйверная служба античита FACEIT AC.",
+      "summaryEn": "FACEIT Anti-Cheat kernel driver service.",
       "canDisableRu": "По умолчанию включена в Белый список, чтобы матчи CS2/FACEIT запускались без сбоев. Переносите в отключаемые только если не играете на FACEIT.",
+      "canDisableEn": "Whitelisted by default so CS2/FACEIT matches launch cleanly. Disable only if you don't play on FACEIT.",
       "safetyLevel": "optional"
     },
     "FACEITService": {
       "summaryRu": "Клиентская фоновая служба FACEIT.",
+      "summaryEn": "FACEIT client background service.",
       "canDisableRu": "По умолчанию сохраняется в Белом списке для работы клиента FACEIT. Отключайте только если не играете на FACEIT.",
+      "canDisableEn": "Whitelisted by default for the FACEIT client. Disable only if you don't play on FACEIT.",
       "safetyLevel": "optional"
     },
     "FrameServer": {
       "summaryRu": "Сервер кадров камеры Windows: распределяет поток веб-камеры сразу между несколькими приложениями.",
+      "summaryEn": "Windows Camera Frame Server: shares webcam video across multiple apps.",
       "canDisableRu": "Можно отключать, если не используете веб-камеру в игре/OBS/Discord (для веб-камеры перенесите в Белый список).",
+      "canDisableEn": "Safe to stop if not using a webcam in games/OBS/Discord (keep enabled for webcam use).",
       "safetyLevel": "optional"
     },
     "FrameServerMonitor": {
       "summaryRu": "Монитор использования веб-камеры (индикатор активности камеры).",
+      "summaryEn": "Camera Frame Server Monitor (tracks webcam active state).",
       "canDisableRu": "Можно отключать, если не пользуетесь веб-камерой.",
+      "canDisableEn": "Safe to stop if not using a webcam.",
       "safetyLevel": "optional"
     },
     "ZTHELPER": {
       "summaryRu": "Вспомогательная служба виртуальной локальной сети ZeroTier One.",
+      "summaryEn": "ZeroTier One virtual LAN helper service.",
       "canDisableRu": "Отключайте только если сейчас не играете по виртуальной LAN через ZeroTier.",
+      "canDisableEn": "Stop only if not currently playing over ZeroTier virtual LAN.",
       "safetyLevel": "optional"
     },
     "ssh-agent": {
       "summaryRu": "Агент аутентификации OpenSSH для хранения приватных SSH-ключей разработчика.",
+      "summaryEn": "OpenSSH Authentication Agent storing private SSH keys.",
       "canDisableRu": "Можно отключать на время игры, если не деплоите по SSH.",
+      "canDisableEn": "Safe to pause while gaming if not deploying over SSH.",
       "safetyLevel": "optional"
     },
     "dot3svc": {
       "summaryRu": "Проводная автонастройка 802.1X (аутентификация по сертификату в корпоративных Ethernet-сетях).",
+      "summaryEn": "Wired AutoConfig 802.1X authentication for enterprise Ethernet networks.",
       "canDisableRu": "Можно отключать всегда в домашней сети.",
+      "canDisableEn": "Always safe to stop on a home network.",
       "safetyLevel": "safe"
     },
     "TapiSrv": {
       "summaryRu": "Служба телефонии TAPI для работы с диалап-модемами и старыми ISDN-линиями.",
+      "summaryEn": "Telephony API (TAPI) service for dial-up modems and legacy ISDN lines.",
       "canDisableRu": "Можно отключать всегда на обычном ПК.",
+      "canDisableEn": "Always safe to stop on a standard PC.",
       "safetyLevel": "safe"
     },
     "ALG": {
       "summaryRu": "Шлюз уровня приложений для старого режима совместного доступа ICS и FTP-прокси.",
+      "summaryEn": "Application Layer Gateway for legacy ICS internet sharing and FTP proxies.",
       "canDisableRu": "Можно отключать всегда, если не раздаёте интернет через ICS.",
+      "canDisableEn": "Always safe to stop unless sharing internet via legacy ICS.",
       "safetyLevel": "safe"
     },
     "lltdsvc": {
       "summaryRu": "Модуль обнаружения топологии сетевой карты на карте сети Windows.",
+      "summaryEn": "Link-Layer Topology Discovery Mapper for Windows network maps.",
       "canDisableRu": "Можно отключать в играх — на скорость интернета и пинг влияет только в лучшую сторону.",
+      "canDisableEn": "Safe to stop in games — reduces LAN discovery chatter.",
       "safetyLevel": "safe"
     },
     "PerfHost": {
       "summaryRu": "Хост библиотеки 32-битных счётчиков производительности для профилировщиков.",
+      "summaryEn": "Performance Counter DLL Host for 32-bit profilers.",
       "canDisableRu": "Можно отключать всегда в играх.",
+      "canDisableEn": "Always safe to stop in games.",
       "safetyLevel": "safe"
     },
     "KtmRm": {
       "summaryRu": "Координация распределённых транзакций для диспетчера транзакций ядра.",
+      "summaryEn": "KTM Resource Manager for kernel distributed transactions.",
       "canDisableRu": "Можно отключать на игровом ПК.",
+      "canDisableEn": "Safe to stop on a gaming PC.",
       "safetyLevel": "safe"
     },
     "MSDTC": {
       "summaryRu": "Координатор распределённых транзакций для баз данных (SQL Server / COM+).",
+      "summaryEn": "Distributed Transaction Coordinator for enterprise databases (SQL Server / COM+).",
       "canDisableRu": "Можно отключать, если на ПК не работают корпоративные СУБД с распределёнными транзакциями.",
+      "canDisableEn": "Safe to stop unless running database servers with distributed transactions.",
       "safetyLevel": "safe"
     },
     "swprv": {
       "summaryRu": "Программный поставщик теневого копирования томов VSS (точки восстановления и резервные копии).",
+      "summaryEn": "Microsoft Software Shadow Copy Provider for VSS restore points and backups.",
       "canDisableRu": "Можно отключать на время игры, если не делаете бэкапы и точки восстановления прямо сейчас.",
+      "canDisableEn": "Safe to pause while gaming unless creating backups or restore points right now.",
       "safetyLevel": "optional"
     },
     "VSS": {
       "summaryRu": "Служба теневого копирования томов (создание снапшотов дисков при резервном копировании).",
+      "summaryEn": "Volume Shadow Copy Service (creates disk snapshots during backups).",
       "canDisableRu": "Можно отключать на время игры, чтобы теневые копии не тормозили диск.",
+      "canDisableEn": "Safe to pause while gaming so shadow copies don't stall disk I/O.",
       "safetyLevel": "optional"
     },
     "RasMan": {
       "summaryRu": "Диспетчер подключений удалённого доступа (нужен для PPPoE с ПК и классических PPTP/L2TP VPN).",
+      "summaryEn": "Remote Access Connection Manager (needed for PC PPPoE dialing and PPTP/L2TP VPNs).",
       "canDisableRu": "Отключайте, если интернет приходит через роутер по Ethernet/Wi-Fi. НЕ отключайте, если поднимаете PPPoE/L2TP прямо на ПК.",
+      "canDisableEn": "Safe to stop if internet comes from a router via Ethernet/Wi-Fi. Keep enabled if dialing PPPoE/L2TP directly on PC.",
       "safetyLevel": "optional"
     },
     "RasAuto": {
       "summaryRu": "Диспетчер автоподключений удалённого доступа (для старых модемов/VPN).",
+      "summaryEn": "Remote Access Auto Connection Manager for legacy dial-up/VPN.",
       "canDisableRu": "Можно отключать, если не используете автоматический дозвон PPPoE/VPN на самом ПК.",
+      "canDisableEn": "Safe to stop unless using auto-dial PPPoE/VPN on this PC.",
       "safetyLevel": "optional"
     },
     "SstpSvc": {
       "summaryRu": "Поддержка встроенного VPN по протоколу SSTP.",
+      "summaryEn": "Secure Socket Tunneling Protocol (SSTP) built-in VPN support.",
       "canDisableRu": "Можно отключать, если не пользуетесь Windows SSTP VPN.",
+      "canDisableEn": "Safe to stop unless using Windows SSTP VPN.",
       "safetyLevel": "optional"
     },
     "SharedAccess": {
       "summaryRu": "Общий доступ к подключению к интернету (ICS): раздача интернета с одной сетевой карты на другую.",
+      "summaryEn": "Internet Connection Sharing (ICS): shares internet from one NIC to another.",
       "canDisableRu": "Можно отключать, если ваш ПК не работает роутером/точкой доступа для других устройств.",
+      "canDisableEn": "Safe to stop unless your PC acts as a router/hotspot for other devices.",
       "safetyLevel": "optional"
     },
     "defragsvc": {
       "summaryRu": "Оптимизация и дефрагментация дисков (TRIM / дефрагментация по расписанию).",
+      "summaryEn": "Optimize Drives (scheduled disk defragmentation and TRIM).",
       "canDisableRu": "Рекомендуется отключать на время игры, чтобы Windows не запустила дефрагментацию/TRIM диска посреди матча.",
+      "canDisableEn": "Recommended to pause while gaming so Windows doesn't trigger disk optimization mid-match.",
       "safetyLevel": "safe"
     },
     "NcdAutoSetup": {
       "summaryRu": "Автонастройка сетевых устройств (сетевых принтеров и телевизоров при обнаружении).",
+      "summaryEn": "Network Connected Devices Auto-Setup for discovered printers and TVs.",
       "canDisableRu": "Можно отключать на время игры.",
+      "canDisableEn": "Safe to stop while gaming.",
       "safetyLevel": "safe"
     },
     "wcncsvc": {
       "summaryRu": "Windows Connect Now (устаревшая настройка роутеров по WPS).",
+      "summaryEn": "Windows Connect Now (legacy WPS router setup).",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "IpxlatCfgSvc": {
       "summaryRu": "Преобразование адресов IPv4/IPv6 (464XLAT) для сотовых операторов.",
+      "summaryEn": "IP Translation Configuration Service (464XLAT) for IPv6-only cellular carriers.",
       "canDisableRu": "Можно отключать, если не сидите в интернете напрямую через сотовый модем с IPv6-only.",
+      "canDisableEn": "Safe to stop unless connected directly via an IPv6-only cellular modem.",
       "safetyLevel": "safe"
     },
     "NetTcpPortSharing": {
       "summaryRu": "Совместное использование портов Net.Tcp для корпоративных WCF-сервисов .NET.",
+      "summaryEn": "Net.Tcp Port Sharing Service for enterprise .NET WCF services.",
       "canDisableRu": "Можно отключать всегда на игровом ПК.",
+      "canDisableEn": "Always safe to stop on a gaming PC.",
       "safetyLevel": "safe"
     },
     "LxpSvc": {
       "summaryRu": "Служба управления локальными языковыми пакетами интерфейса (Language Experience Pack).",
+      "summaryEn": "Language Experience Pack management service.",
       "canDisableRu": "Можно отключать, если прямо сейчас не скачиваете новый язык системы.",
+      "canDisableEn": "Safe to stop unless downloading a new Windows display language right now.",
       "safetyLevel": "safe"
     },
     "NgcSvc": {
       "summaryRu": "Служба Microsoft Passport для настройки ПИН-кода и ключей Windows Hello.",
+      "summaryEn": "Microsoft Passport service for Windows Hello PIN and keys.",
       "canDisableRu": "Можно отключать на время игры — обычный вход работает.",
+      "canDisableEn": "Safe to pause while gaming — normal sign-in continues working.",
       "safetyLevel": "optional"
     },
     "AssignedAccessManagerSvc": {
       "summaryRu": "Диспетчер назначенного доступа (режим киоска одного приложения).",
+      "summaryEn": "Assigned Access Manager for single-app kiosk mode.",
       "canDisableRu": "Можно отключать всегда.",
+      "canDisableEn": "Always safe to stop.",
       "safetyLevel": "safe"
     },
     "XboxGipSvc": {
       "summaryRu": "Управление оригинальными беспроводными геймпадами Xbox (протокол GIP через Xbox Wireless Adapter).",
+      "summaryEn": "Xbox Accessory Management Service for Xbox Wireless Adapter gamepads (GIP).",
       "canDisableRu": "Можно отключать при игре на клавиатуре/мышке (если играете на геймпаде Xbox через родной беспроводной адаптер Xbox — перенесите в Белый список).",
+      "canDisableEn": "Safe to stop with mouse/keyboard (keep enabled in Whitelist if using an Xbox Wireless Adapter gamepad).",
       "safetyLevel": "optional"
     },
     "wlidsvc": {
       "summaryRu": "Помощник по входу в учётную запись Microsoft в приложениях Store и OneDrive.",
+      "summaryEn": "Microsoft Account Sign-in Assistant for Store apps and OneDrive.",
       "canDisableRu": "Можно отключать в играх, если не используете приложения, требующие авторизации через MS Store.",
+      "canDisableEn": "Safe to stop in games unless launching apps requiring MS Store sign-in.",
       "safetyLevel": "optional"
     },
     "EapHost": {
       "summaryRu": "Расширяемый протокол аутентификации EAP (корпоративные Wi-Fi/Ethernet с логином и сертификатом).",
+      "summaryEn": "Extensible Authentication Protocol (EAP) for enterprise Wi-Fi/Ethernet.",
       "canDisableRu": "Можно отключать в домашней сети.",
+      "canDisableEn": "Safe to stop on a home network.",
       "safetyLevel": "safe"
     },
     "NcaSvc": {
       "summaryRu": "Помощник по сетевым подключениям для корпоративного DirectAccess VPN.",
+      "summaryEn": "Network Connectivity Assistant for enterprise DirectAccess VPN.",
       "canDisableRu": "Можно отключать всегда на домашнем ПК.",
+      "canDisableEn": "Always safe to stop on a home PC.",
       "safetyLevel": "safe"
     },
     "WwanSvc": {
       "summaryRu": "Автонастройка сотовых WWAN-сетей (встроенные 4G/LTE модемы в ноутбуках).",
+      "summaryEn": "WWAN AutoConfig for built-in laptop 4G/LTE cellular modems.",
       "canDisableRu": "Можно отключать, если не выходите в сеть через встроенный SIM-слот ноутбука.",
+      "canDisableEn": "Safe to stop unless connecting via a laptop's built-in SIM slot.",
       "safetyLevel": "optional"
     },
     "CredentialEnrollmentManagerUserSvc": {
       "summaryRu": "Регистрация учётных данных и сертификатов для Windows Hello / корпоративных аккаунтов.",
+      "summaryEn": "Credential Enrollment Manager for Windows Hello / enterprise certs.",
       "canDisableRu": "Можно отключать на время игры.",
+      "canDisableEn": "Safe to pause while gaming.",
       "safetyLevel": "safe"
     },
     "Audiosrv": {
       "summaryRu": "Звуковая служба Windows Audio: воспроизведение звука в играх и системе.",
+      "summaryEn": "Windows Audio: handles audio playback in games and Windows.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — в играх и системе полностью пропадёт звук.",
+      "canDisableEn": "CANNOT BE DISABLED — all game and system audio would stop.",
       "safetyLevel": "protected"
     },
     "AudioEndpointBuilder": {
       "summaryRu": "Средство построения конечных точек аудио: обнаруживает наушники, динамики и микрофон.",
+      "summaryEn": "Windows Audio Endpoint Builder: detects headphones, speakers, and microphones.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — перестанут определяться любые звуковые устройства.",
+      "canDisableEn": "CANNOT BE DISABLED — audio devices would fail to enumerate.",
       "safetyLevel": "protected"
     },
     "MMCSS": {
       "summaryRu": "Планировщик классов мультимедиа: обеспечивает приоритет без заиканий для звука и игровых кадров.",
+      "summaryEn": "Multimedia Class Scheduler: guarantees stutter-free priority for audio and game frames.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — повысит DPC-задержки и вызовет треск звука.",
+      "canDisableEn": "CANNOT BE DISABLED — stopping increases DPC latency and causes audio crackling.",
       "safetyLevel": "protected"
     },
     "camsvc": {
       "summaryRu": "Диспетчер возможностей микрофона и камеры: разрешает играм и Discord доступ к микрофону.",
+      "summaryEn": "Capability Access Manager: grants games and Discord access to microphone and camera.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — в играх и голосовом чате пропадёт микрофон.",
+      "canDisableEn": "CANNOT BE DISABLED — microphones stop working in games and voice chat.",
       "safetyLevel": "protected"
     },
     "Dhcp": {
       "summaryRu": "DHCP-клиент: получение IP-адреса и DNS от роутера.",
+      "summaryEn": "DHCP Client: obtains IP address and DNS configuration from your router.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — интернет перестанет работать.",
+      "canDisableEn": "CANNOT BE DISABLED — internet connectivity would stop.",
       "safetyLevel": "protected"
     },
     "Dnscache": {
       "summaryRu": "DNS-клиент: преобразование доменных имён серверов (Steam, игровых серверов) в IP.",
+      "summaryEn": "DNS Client: resolves Steam and game server hostnames to IP addresses.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — сайты и онлайн-игры потеряют подключение.",
+      "canDisableEn": "CANNOT BE DISABLED — websites and online games would fail to connect.",
       "safetyLevel": "protected"
     },
     "LanmanWorkstation": {
       "summaryRu": "Рабочая станция SMB: базовый сетевой клиент Windows и доступ к общим папкам.",
+      "summaryEn": "SMB Workstation: core Windows network client and share access.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "NlaSvc": {
       "summaryRu": "Служба сведений о сети: определяет статус интернет-подключения.",
+      "summaryEn": "Network Location Awareness: detects active internet connectivity status.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — приложения будут думать, что интернета нет.",
+      "canDisableEn": "CANNOT BE DISABLED — apps would report no internet connection.",
       "safetyLevel": "protected"
     },
     "netprofm": {
       "summaryRu": "Список сетей: отслеживает профили подключений (Частная / Общедоступная сеть).",
+      "summaryEn": "Network List Service: tracks Private/Public network connection profiles.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — необходима для стабильной сети и брандмауэра.",
+      "canDisableEn": "CANNOT BE DISABLED — required for network stability and firewall.",
       "safetyLevel": "protected"
     },
     "BFE": {
       "summaryRu": "Базовая служба фильтрации: основа сетевого стека Windows и брандмауэра.",
+      "summaryEn": "Base Filtering Engine: core Windows network stack and firewall foundation.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент сетевого стека.",
+      "canDisableEn": "CANNOT BE DISABLED — critical network stack component.",
       "safetyLevel": "protected"
     },
     "mpssvc": {
       "summaryRu": "Брандмауэр Windows в режиме повышенной безопасности.",
+      "summaryEn": "Windows Defender Firewall for game and Store network rules.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — нужен для правил доступа онлайн-игр и Store.",
+      "canDisableEn": "CANNOT BE DISABLED — required for online game and Store connectivity.",
       "safetyLevel": "protected"
     },
     "DcomLaunch": {
       "summaryRu": "Модуль запуска процессов DCOM-серверов.",
+      "summaryEn": "DCOM Server Process Launcher.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент ядра Windows.",
+      "canDisableEn": "CANNOT BE DISABLED — critical Windows kernel component.",
       "safetyLevel": "protected"
     },
     "RpcSs": {
       "summaryRu": "Удалённый вызов процедур (RPC): основная шина взаимодействия почти всех компонентов Windows.",
+      "summaryEn": "Remote Procedure Call (RPC): primary IPC bus for nearly all Windows components.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — без неё система мгновенно перестаёт работать.",
+      "canDisableEn": "CANNOT BE DISABLED — Windows stops functioning immediately without it.",
       "safetyLevel": "protected"
     },
     "RpcEptMapper": {
       "summaryRu": "Сопоставление конечных точек RPC для локальных и системных служб.",
+      "summaryEn": "RPC Endpoint Mapper for local and system services.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — обязательна для работы RpcSs.",
+      "canDisableEn": "CANNOT BE DISABLED — required by RpcSs.",
       "safetyLevel": "protected"
     },
     "PlugPlay": {
       "summaryRu": "Plug and Play: подключение мышей, клавиатур, мониторов и гарнитур на лету.",
+      "summaryEn": "Plug and Play: hot-plug detection for mice, keyboards, monitors, and headsets.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент ядра.",
+      "canDisableEn": "CANNOT BE DISABLED — critical kernel component.",
       "safetyLevel": "protected"
     },
     "Power": {
       "summaryRu": "Управление электропитанием, схемами ЦП и состояниями сна.",
+      "summaryEn": "Power service managing CPU power schemes and sleep states.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — без неё не работают профили питания и разгон ЦП.",
+      "canDisableEn": "CANNOT BE DISABLED — power plans and CPU boost fail without it.",
       "safetyLevel": "protected"
     },
     "ProfSvc": {
       "summaryRu": "Служба профилей пользователей (загрузка реестра HKCU и рабочего стола).",
+      "summaryEn": "User Profile Service (loads HKCU registry hive and desktop profile).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент входа в систему.",
+      "canDisableEn": "CANNOT BE DISABLED — critical sign-in component.",
       "safetyLevel": "protected"
     },
     "CryptSvc": {
       "summaryRu": "Службы криптографии: проверка цифровых подписей драйверов, античитов и сертификатов SSL.",
+      "summaryEn": "Cryptographic Services: verifies driver, anti-cheat, and SSL signatures.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — без неё не запустятся античиты и HTTPS.",
+      "canDisableEn": "CANNOT BE DISABLED — anti-cheats and HTTPS fail without it.",
       "safetyLevel": "protected"
     },
     "EventLog": {
       "summaryRu": "Журнал событий Windows (требуется ядру, драйверам и античитам).",
+      "summaryEn": "Windows Event Log (required by kernel, drivers, and anti-cheats).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена ядром.",
+      "canDisableEn": "CANNOT BE DISABLED — kernel-protected.",
       "safetyLevel": "protected"
     },
     "SamSs": {
       "summaryRu": "Диспетчер учётных записей безопасности SAM.",
+      "summaryEn": "Security Accounts Manager (SAM).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критическая служба безопасности ОС.",
+      "canDisableEn": "CANNOT BE DISABLED — critical OS security service.",
       "safetyLevel": "protected"
     },
     "KeyIso": {
       "summaryRu": "Изоляция ключей CNG (SSL/TLS ключи шифрования).",
+      "summaryEn": "CNG Key Isolation for SSL/TLS encryption keys.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — нужна для TLS и античитов.",
+      "canDisableEn": "CANNOT BE DISABLED — required for TLS and anti-cheats.",
       "safetyLevel": "protected"
     },
     "VaultSvc": {
       "summaryRu": "Диспетчер учётных данных Windows.",
+      "summaryEn": "Windows Credential Manager.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена ядром ОС.",
+      "canDisableEn": "CANNOT BE DISABLED — OS-protected.",
       "safetyLevel": "protected"
     },
     "seclogon": {
       "summaryRu": "Вторичный вход в систему (запуск программ от имени другого пользователя / администратора).",
+      "summaryEn": "Secondary Logon (running programs as administrator or another user).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "LSM": {
       "summaryRu": "Диспетчер локальных сеансов пользователей Windows.",
+      "summaryEn": "Local Session Manager for Windows user sessions.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент сеансов.",
+      "canDisableEn": "CANNOT BE DISABLED — critical session component.",
       "safetyLevel": "protected"
     },
     "CoreMessagingRegistrar": {
       "summaryRu": "Регистрация очередей сообщений системного интерфейса Windows и UWP.",
+      "summaryEn": "CoreMessaging Registrar for Windows shell and UWP message queues.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — сломаются меню Пуск, ввод и окна.",
+      "canDisableEn": "CANNOT BE DISABLED — Start menu, input, and windows break without it.",
       "safetyLevel": "protected"
     },
     "SystemEventsBroker": {
       "summaryRu": "Координатор фоновых системных событий (сеть, питание, устройства).",
+      "summaryEn": "Coordinates background system events (network, power, devices).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена ядром ОС.",
+      "canDisableEn": "CANNOT BE DISABLED — OS-protected.",
       "safetyLevel": "protected"
     },
     "BrokerInfrastructure": {
       "summaryRu": "Инфраструктура фоновых задач Windows.",
+      "summaryEn": "Background Tasks Infrastructure Service.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент ОС.",
+      "canDisableEn": "CANNOT BE DISABLED — critical OS component.",
       "safetyLevel": "protected"
     },
     "DsmSvc": {
       "summaryRu": "Диспетчер настройки устройств (драйверы и профили периферии).",
+      "summaryEn": "Device Setup Manager for peripheral drivers and metadata.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "DeviceInstall": {
       "summaryRu": "Служба установки устройств при подключении периферии.",
+      "summaryEn": "Device Install Service for newly connected peripherals.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — без неё не подхватятся новые устройства.",
+      "canDisableEn": "CANNOT BE DISABLED — new hardware won't install without it.",
       "safetyLevel": "protected"
     },
     "DeviceAssociationService": {
       "summaryRu": "Сопоставление подключённых проводных и беспроводных устройств с системой.",
+      "summaryEn": "Device Association Service pairing wired and wireless devices.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "GraphicsPerfSvc": {
       "summaryRu": "Мониторинг графической производительности (DXGI/DWM).",
+      "summaryEn": "Graphics performance monitor service (DXGI/DWM).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для стабильности вывода кадра.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for frame presentation stability.",
       "safetyLevel": "protected"
     },
     "DisplayEnhancementService": {
       "summaryRu": "Управление яркостью, HDR, цветом и DisplayPort-дисплеем.",
+      "summaryEn": "Manages brightness, HDR, color profiles, and DisplayPort displays.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — важно для HDR и DisplayPort DSC без мерцания.",
+      "canDisableEn": "CANNOT BE DISABLED — essential for flicker-free HDR and DisplayPort DSC.",
       "safetyLevel": "protected"
     },
     "FontCache": {
       "summaryRu": "Кэш шрифтов Windows (ускорение отрисовки текста в играх и интерфейсах).",
+      "summaryEn": "Windows Font Cache (accelerates text rendering in games and UI).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "FontCache3.0.0.0": {
       "summaryRu": "Кэш шрифтов WPF (.NET приложений и лаунчеров).",
+      "summaryEn": "Windows Presentation Foundation Font Cache for .NET apps and launchers.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "AMD External Events Utility": {
       "summaryRu": "Служебная программа AMD Radeon для работы FreeSync, переключения разрешений и горячих клавиш.",
+      "summaryEn": "AMD Radeon utility for FreeSync, resolution switching, and hotkeys.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — при остановке может пропасть FreeSync или почернеть DisplayPort.",
+      "canDisableEn": "CANNOT BE DISABLED — stopping can break FreeSync or blank DisplayPort output.",
       "safetyLevel": "protected"
     },
     "AMDNoiseSuppression": {
       "summaryRu": "Шумоподавление микрофона AMD Radeon.",
+      "summaryEn": "AMD Radeon microphone noise suppression.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для сохранения чистоты микрофона.",
+      "canDisableEn": "CANNOT BE DISABLED — protected to keep microphone audio clean.",
       "safetyLevel": "protected"
     },
     "NVDisplay.ContainerLocalSystem": {
       "summaryRu": "Контейнер дисплея NVIDIA (панель управления NVIDIA, G-SYNC, цвета и вывод на монитор).",
+      "summaryEn": "NVIDIA Display Container LS (NVIDIA Control Panel, G-SYNC, display output).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критично для видеокарты NVIDIA.",
+      "canDisableEn": "CANNOT BE DISABLED — critical for NVIDIA GPUs.",
       "safetyLevel": "protected"
     },
     "NvContainerLocalSystem": {
       "summaryRu": "Базовый системный контейнер модулей NVIDIA.",
+      "summaryEn": "NVIDIA LocalSystem Container for core driver modules.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критично для видеокарты NVIDIA.",
+      "canDisableEn": "CANNOT BE DISABLED — critical for NVIDIA GPUs.",
       "safetyLevel": "protected"
     },
     "cphs": {
       "summaryRu": "Служба защиты контента Intel (HDCP) для вывода сигнала встроенной графики.",
+      "summaryEn": "Intel Content Protection HDCP Service for integrated graphics display output.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для дисплейного конвейера.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for display pipeline.",
       "safetyLevel": "protected"
     },
     "igfxCUIService2.0.0.0": {
       "summaryRu": "Служба управления параметрами дисплея Intel Graphics.",
+      "summaryEn": "Intel Graphics Control Panel display management service.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для дисплея.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for display output.",
       "safetyLevel": "protected"
     },
     "igfxCUIService64": {
       "summaryRu": "64-битная служба управления графикой Intel.",
+      "summaryEn": "64-bit Intel Graphics management service.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для дисплея.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for display output.",
       "safetyLevel": "protected"
     },
     "ProcessGovernor": {
       "summaryRu": "Ядро балансировки потоков и приоритетов Process Lasso.",
+      "summaryEn": "Process Lasso thread and priority balancing engine.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком по выбору игрока.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "vgk": {
       "summaryRu": "Ядерный драйвер античита Riot Vanguard (требуется для VALORANT и League of Legends).",
+      "summaryEn": "Riot Vanguard kernel anti-cheat driver (required for VALORANT and League of Legends).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — игра с Vanguard не запустится или потребует перезагрузки.",
+      "canDisableEn": "CANNOT BE DISABLED — Vanguard games won't launch or will require a reboot.",
       "safetyLevel": "protected"
     },
     "vgc": {
       "summaryRu": "Клиентская служба античита Riot Vanguard (VGC).",
+      "summaryEn": "Riot Vanguard client anti-cheat service (VGC).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — VALORANT / LoL вылетят с ошибкой античита.",
+      "canDisableEn": "CANNOT BE DISABLED — VALORANT / LoL will crash with an anti-cheat error.",
       "safetyLevel": "protected"
     },
     "EasyAntiCheat": {
       "summaryRu": "Античит Easy Anti-Cheat (Apex Legends, Fortnite, Rust, Dead by Daylight и др.).",
+      "summaryEn": "Easy Anti-Cheat (Apex Legends, Fortnite, Rust, Dead by Daylight, etc.).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для запуска онлайн-игр.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for online game launches.",
       "safetyLevel": "protected"
     },
     "EasyAntiCheat_EOS": {
       "summaryRu": "Античит Easy Anti-Cheat версии Epic Online Services.",
+      "summaryEn": "Easy Anti-Cheat Epic Online Services edition.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — требуется для современных игр на EAC.",
+      "canDisableEn": "CANNOT BE DISABLED — required for modern EAC-protected games.",
       "safetyLevel": "protected"
     },
     "BEService": {
       "summaryRu": "Служба античита BattlEye (Rainbow Six Siege, PUBG, Escape from Tarkov, Arma 3).",
+      "summaryEn": "BattlEye Anti-Cheat Service (Rainbow Six Siege, PUBG, Escape from Tarkov, Arma 3).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для запуска онлайн-игр.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for online game launches.",
       "safetyLevel": "protected"
     },
     "Apple Mobile Device Service": {
       "summaryRu": "Обмен данными и USB-модем (режим модема iPhone по кабелю).",
+      "summaryEn": "Apple USB device communication and iPhone USB Tethering.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для работы iPhone USB Tethering.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for iPhone USB Tethering.",
       "safetyLevel": "protected"
     },
     "Bonjour Service": {
       "summaryRu": "Поиск сетевых сервисов Apple Bonjour (требуется iTunes / Apple USB Tethering).",
+      "summaryEn": "Apple Bonjour network discovery (required by iTunes / Apple USB Tethering).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "Steam Client Service": {
       "summaryRu": "Служба клиента Steam для установки игр, обновлений и работы VAC/оверлея.",
+      "summaryEn": "Steam Client Service for game installs, updates, VAC, and overlay.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — нужна для стабильной работы игр Steam.",
+      "canDisableEn": "CANNOT BE DISABLED — needed for stable Steam gaming.",
       "safetyLevel": "protected"
     },
     "GameInputSvc": {
       "summaryRu": "Унифицированный низкоуровневый ввод Microsoft GameInput (мыши 1000–8000 Гц, клавиатуры и геймпады).",
+      "summaryEn": "Microsoft GameInput low-latency unified input (1000–8000 Hz mice, keyboards, gamepads).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для минимальной задержки ввода.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for minimal input latency.",
       "safetyLevel": "protected"
     },
     "hidserv": {
       "summaryRu": "Доступ к HID-устройствам: кнопки громкости/мультимедиа на клавиатурах, мышах и гарнитурах.",
+      "summaryEn": "Human Interface Device Service: media/volume keys on keyboards, mice, and headsets.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для периферии и 1000–8000 Гц мышей.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for peripherals and 1000–8000 Hz mice.",
       "safetyLevel": "protected"
     },
     "DispBrokerDesktopSvc": {
       "summaryRu": "Посредник политик отображения рабочего стола и конфигураций нескольких мониторов.",
+      "summaryEn": "Display Policy Service for desktop layout and multi-monitor setups.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для стабильного вывода на дисплеи.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for stable display output.",
       "safetyLevel": "protected"
     },
     "TextInputManagementService": {
       "summaryRu": "Служба управления текстовым вводом и переключением раскладки клавиатуры Windows.",
+      "summaryEn": "Text Input Management Service for typing and keyboard layout switching.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — перестанет переключаться язык и работать ввод в системных окнах.",
+      "canDisableEn": "CANNOT BE DISABLED — language switching and system text input break without it.",
       "safetyLevel": "protected"
     },
     "StateRepository": {
       "summaryRu": "Хранилище состояний и манифестов Windows (меню Пуск, Shell и приложения).",
+      "summaryEn": "Windows State Repository for Start menu, Shell, and app manifests.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент Windows 11.",
+      "canDisableEn": "CANNOT BE DISABLED — critical Windows 11 component.",
       "safetyLevel": "protected"
     },
     "UserManager": {
       "summaryRu": "Диспетчер профилей и сеансов пользователей Windows.",
+      "summaryEn": "User Manager for Windows user profiles and sessions.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент ОС.",
+      "canDisableEn": "CANNOT BE DISABLED — critical OS component.",
       "safetyLevel": "protected"
     },
     "Appinfo": {
       "summaryRu": "Сведения о приложениях (работа диалогов UAC «Запуск от имени администратора»).",
+      "summaryEn": "Application Information (powers UAC 'Run as administrator' prompts).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — без неё перестанут запускаться программы с правами администратора.",
+      "canDisableEn": "CANNOT BE DISABLED — elevated apps fail to launch without it.",
       "safetyLevel": "protected"
     },
     "TokenBroker": {
       "summaryRu": "Диспетчер веб-учётных записей и токенов авторизации Windows.",
+      "summaryEn": "Web Account Manager for Windows sign-in tokens.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "Schedule": {
       "summaryRu": "Планировщик заданий Windows (используется в том числе UltraGamingMode для отката).",
+      "summaryEn": "Task Scheduler (also used by UltraGamingMode Watchdog auto-rollback).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент ОС и watchdog.",
+      "canDisableEn": "CANNOT BE DISABLED — critical OS and watchdog component.",
       "safetyLevel": "protected"
     },
     "TimeBrokerSvc": {
       "summaryRu": "Координатор таймеров и фоновых задач UWP/системы.",
+      "summaryEn": "Time Broker coordinating UWP and system timers.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "Winmgmt": {
       "summaryRu": "Инструментарий управления Windows (WMI): запрос датчиков, оборудования и системного состояния.",
+      "summaryEn": "Windows Management Instrumentation (WMI): hardware sensors and system queries.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — требуется драйверам, играм и UltraGamingMode.",
+      "canDisableEn": "CANNOT BE DISABLED — required by drivers, games, and UltraGamingMode.",
       "safetyLevel": "protected"
     },
     "Themes": {
       "summaryRu": "Темы оформления и визуальные стили окон DWM.",
+      "summaryEn": "Themes service managing DWM visual styles.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — нарушит отображение интерфейса Windows и приложения.",
+      "canDisableEn": "CANNOT BE DISABLED — breaks Windows and app window rendering.",
       "safetyLevel": "protected"
     },
     "gpsvc": {
       "summaryRu": "Клиент групповой политики Windows.",
+      "summaryEn": "Group Policy Client.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критический компонент политики системы.",
+      "canDisableEn": "CANNOT BE DISABLED — critical system policy component.",
       "safetyLevel": "protected"
     },
     "sppsvc": {
       "summaryRu": "Защита программного обеспечения (проверка активации лицензии Windows).",
+      "summaryEn": "Software Protection Platform (Windows license activation).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "Wcmsvc": {
       "summaryRu": "Диспетчер подключений Windows: выбор приоритетного маршрута между Ethernet, Wi-Fi и USB-модемом.",
+      "summaryEn": "Windows Connection Manager: prioritizes Ethernet over Wi-Fi and USB modems.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — помогает держать проводную сеть в приоритете.",
+      "canDisableEn": "CANNOT BE DISABLED — keeps wired Ethernet prioritized.",
       "safetyLevel": "protected"
     },
     "Netman": {
       "summaryRu": "Служба сетевых подключений и отображения сетевых адаптеров.",
+      "summaryEn": "Network Connections service enumerating network adapters.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для сетевого стека.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for the network stack.",
       "safetyLevel": "protected"
     },
     "nsi": {
       "summaryRu": "Служба интерфейса хранилища сети (таблица маршрутов и интерфейсы TCP/IP).",
+      "summaryEn": "Network Store Interface Service (routing table and TCP/IP interfaces).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — при остановке мгновенно отвалится весь интернет.",
+      "canDisableEn": "CANNOT BE DISABLED — stopping immediately drops all internet connectivity.",
       "safetyLevel": "protected"
     },
     "ApxSvc": {
       "summaryRu": "Служба подсистемы аудио-эффектов Audio Processing Object (APO) для драйвера звука.",
+      "summaryEn": "Audio Processing Object (APO) subsystem service for audio drivers.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для работы звука и эквалайзера.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for sound and equalizer support.",
       "safetyLevel": "protected"
     },
     "QWAVE": {
       "summaryRu": "Улучшенная служба потокового аудио/видео QoS (Quality Windows Audio Video Experience).",
+      "summaryEn": "Quality Windows Audio Video Experience (QoS streaming).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "StorSvc": {
       "summaryRu": "Служба хранения дисков Windows.",
+      "summaryEn": "Windows Storage Service for disk management.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "vds": {
       "summaryRu": "Виртуальный диск (обслуживание томов и букв дисков).",
+      "summaryEn": "Virtual Disk Service for volumes and drive letters.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "AppReadiness": {
       "summaryRu": "Подготовка приложений и оболочки при входе пользователя.",
+      "summaryEn": "Prepares apps and shell state on user sign-in.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "SENS": {
       "summaryRu": "Служба уведомления о системных событиях (отслеживание входа, сети и питания).",
+      "summaryEn": "System Event Notification Service (sign-in, network, and power events).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — критична для корректной работы системных уведомлений приложений.",
+      "canDisableEn": "CANNOT BE DISABLED — critical for system event notifications.",
       "safetyLevel": "protected"
     },
     "EventSystem": {
       "summaryRu": "Система событий COM+ для подписки системных служб на события Windows.",
+      "summaryEn": "COM+ Event System for Windows service event subscriptions.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "COMSysApp": {
       "summaryRu": "Системное приложение COM+.",
+      "summaryEn": "COM+ System Application.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "NetSetupSvc": {
       "summaryRu": "Служба настройки сети (инициализация новых сетевых адаптеров).",
+      "summaryEn": "Network Setup Service (initializes new network adapters).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "Netlogon": {
       "summaryRu": "Сетевой вход в систему и проверка защищённых каналов.",
+      "summaryEn": "Netlogon network authentication and secure channel checks.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "W32Time": {
       "summaryRu": "Служба времени Windows (точная синхронизация системных часов по NTP, важна для TLS/античитов).",
+      "summaryEn": "Windows Time (NTP clock sync; critical for TLS certificates and anti-cheats).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — рассинхрон часов ломает SSL-сертификаты и вход в игры.",
+      "canDisableEn": "CANNOT BE DISABLED — clock drift breaks SSL/TLS and game logins.",
       "safetyLevel": "protected"
     },
     "AppIDSvc": {
       "summaryRu": "Служба удостоверений приложений (проверка политик запуска файлов).",
+      "summaryEn": "Application Identity service for app launch verification policies.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "msiserver": {
       "summaryRu": "Установщик Windows Installer (MSI-пакеты игр, DirectX, Visual C++ и самого приложения).",
+      "summaryEn": "Windows Installer (installs MSI packages for games, DirectX, VC++, and this app).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — без неё не установятся компоненты вроде VC++ Redistributable и игры.",
+      "canDisableEn": "CANNOT BE DISABLED — prevents installing VC++ Redistributables and games.",
       "safetyLevel": "protected"
     },
     "TrustedInstaller": {
       "summaryRu": "Установщик модулей Windows (целостность системных файлов и компонентов).",
+      "summaryEn": "Windows Modules Installer (OS file and component integrity).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена ядром ОС.",
+      "canDisableEn": "CANNOT BE DISABLED — OS kernel-protected.",
       "safetyLevel": "protected"
     },
     "MsKeyboardFilter": {
       "summaryRu": "Драйверный фильтр обработки клавиш клавиатуры.",
+      "summaryEn": "Keyboard Filter driver service.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "wscsvc": {
       "summaryRu": "Центр обеспечения безопасности Windows.",
+      "summaryEn": "Windows Security Center service.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "IsoEnvBroker": {
       "summaryRu": "Посредник изолированной среды безопасности ОС.",
+      "summaryEn": "Isolated User Mode Environment Broker.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена белым списком.",
+      "canDisableEn": "CANNOT BE DISABLED — protected by Whitelist.",
       "safetyLevel": "protected"
     },
     "DevQueryBroker": {
       "summaryRu": "Фоновый брокер запросов устройств (WinRT Device Enumeration для контроллеров и аудио).",
+      "summaryEn": "DevQuery Background Discovery Broker (WinRT device enumeration for controllers/audio).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для определения устройств.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for device detection.",
       "safetyLevel": "protected"
     },
     "CaptureService": {
       "summaryRu": "Служба захвата экрана (требуется для «Ножниц» / Snipping Tool и клавиши PrintScreen).",
+      "summaryEn": "Screen Capture Service (required by Snipping Tool and PrintScreen).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — при отключении перестаёт работать скриншот по Win+Shift+S и PrintScreen.",
+      "canDisableEn": "CANNOT BE DISABLED — Win+Shift+S and PrintScreen screenshots break without it.",
       "safetyLevel": "protected"
     },
     "cbdhsvc": {
       "summaryRu": "Пользовательская служба буфера обмена и истории копирования Win+V.",
+      "summaryEn": "Clipboard User Service (clipboard and Win+V clipboard history).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — без неё ломаются PrintScreen-скриншоты в буфер и история Win+V.",
+      "canDisableEn": "CANNOT BE DISABLED — PrintScreen clipboard capture and Win+V history break without it.",
       "safetyLevel": "protected"
     },
     "CDPUserSvc": {
       "summaryRu": "Пользовательская служба платформы подключённых устройств (связана с буфером и Ножницами).",
+      "summaryEn": "Connected Devices Platform User Service (linked to Clipboard and Snipping Tool).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для корректной работы системных утилит и буфера.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for system tools and clipboard.",
       "safetyLevel": "protected"
     },
     "ConsentUxUserSvc": {
       "summaryRu": "Диалоги пользовательского согласия для доступа к микрофону, камере и устройствам.",
+      "summaryEn": "User Consent UX dialogs for microphone, camera, and device access.",
       "canDisableRu": "Отключать НЕЛЬЗЯ — без неё не подтвердить доступ приложений к устройствам.",
+      "canDisableEn": "CANNOT BE DISABLED — apps cannot request device permissions without it.",
       "safetyLevel": "protected"
     },
     "UdkUserSvc": {
       "summaryRu": "Пользовательская служба компонентов оболочки Windows (экран, Ножницы, меню Пуск).",
+      "summaryEn": "Windows Shell Components User Service (display, Snipping Tool, Start menu).",
       "canDisableRu": "Отключать НЕЛЬЗЯ — защищена для стабильности оболочки Windows 11.",
+      "canDisableEn": "CANNOT BE DISABLED — protected for Windows 11 shell stability.",
       "safetyLevel": "protected"
     },
     "WinDefend": {
       "summaryRu": "Антивирусная служба Microsoft Defender (защита в реальном времени).",
+      "summaryEn": "Microsoft Defender Antivirus Service (real-time protection).",
       "canDisableRu": "Защищена Windows от ручного отключения; в Gaming Mode управляется автоматически через политику Defender.",
+      "canDisableEn": "Windows-protected from manual stop; managed automatically via Defender policy in Gaming Mode.",
       "safetyLevel": "protected"
     },
     "WdNisSvc": {
       "summaryRu": "Служба сетевой инспекции Microsoft Defender.",
+      "summaryEn": "Microsoft Defender Antivirus Network Inspection Service.",
       "canDisableRu": "Системный компонент безопасности Windows, вручную отключать не рекомендуется.",
+      "canDisableEn": "Windows security component — manual disabling not recommended.",
       "safetyLevel": "protected"
     },
     "MDCoreSvc": {
       "summaryRu": "Ядро службы Microsoft Defender Core.",
+      "summaryEn": "Microsoft Defender Core Service.",
       "canDisableRu": "Системный компонент безопасности Windows — оставьте «Без утилки».",
+      "canDisableEn": "Windows security component — Keep Running.",
       "safetyLevel": "protected"
     },
     "SecurityHealthService": {
       "summaryRu": "Служба Центра безопасности Windows (мониторинг статуса защиты ОС).",
+      "summaryEn": "Windows Security Health Service (monitors OS security status).",
       "canDisableRu": "Системный компонент Windows Security — лучше оставить включённым.",
+      "canDisableEn": "Windows Security component — Keep Running.",
       "safetyLevel": "protected"
     },
     "SgrmBroker": {
       "summaryRu": "Брокер мониторинга целостности среды выполнения Windows (System Guard).",
+      "summaryEn": "System Guard Runtime Monitor Broker.",
       "canDisableRu": "Защищённый компонент ядра безопасности Windows — отключать нельзя.",
+      "canDisableEn": "Protected Windows kernel security component — cannot be disabled.",
       "safetyLevel": "protected"
     },
     "webthreatdefsvc": {
       "summaryRu": "Служба защиты от веб-угроз Windows Security.",
+      "summaryEn": "Windows Security Web Threat Defense Service.",
       "canDisableRu": "Компонент защиты браузера от фишинга — рекомендуется оставить «Без утилки».",
+      "canDisableEn": "Browser phishing protection component — recommended to Keep Running.",
       "safetyLevel": "optional"
     },
     "webthreatdefusersvc": {
       "summaryRu": "Пользовательская служба защиты от веб-угроз Windows Security.",
+      "summaryEn": "Windows Security Web Threat Defense User Service.",
       "canDisableRu": "Отвечает за предупреждения о фишинге; можно оставить «Без утилки».",
+      "canDisableEn": "Phishing warning handler — Keep Running.",
       "safetyLevel": "optional"
     },
     "Sense": {
       "summaryRu": "Служба Microsoft Defender for Endpoint (корпоративная защита конечных точек).",
+      "summaryEn": "Microsoft Defender for Endpoint (enterprise endpoint protection).",
       "canDisableRu": "На домашнем ПК обычно не требуется; на рабочем ПК лучше не трогать.",
+      "canDisableEn": "Usually unneeded on home PCs; leave untouched on managed work PCs.",
       "safetyLevel": "optional"
     },
     "RtkAudioUniversalService": {
       "summaryRu": "Универсальная звуковая служба драйвера Realtek HD Audio.",
+      "summaryEn": "Realtek HD Audio Universal Service.",
       "canDisableRu": "Отвечает за панель Realtek, определение разъёмов 3.5 мм и эффекты звука — лучше не отключать.",
+      "canDisableEn": "Manages Realtek Audio Console, 3.5mm jack detection, and effects — better not to disable.",
       "safetyLevel": "protected"
     },
     "RealtekAudioService": {
       "summaryRu": "Служба звукового драйвера Realtek Audio.",
+      "summaryEn": "Realtek Audio Driver Service.",
       "canDisableRu": "Нужна для стабильной работы встроенного звука и микрофона Realtek.",
+      "canDisableEn": "Needed for reliable onboard Realtek audio and microphone.",
       "safetyLevel": "protected"
     },
     "NahimicService": {
       "summaryRu": "Служба программной обработки звука Nahimic (MSI/ASUS/SteelSeries).",
+      "summaryEn": "Nahimic software audio processing service (MSI/ASUS/SteelSeries).",
       "canDisableRu": "Можно выключить в Gaming Mode, если не пользуетесь эквалайзером и пространственным звуком Nahimic.",
+      "canDisableEn": "Safe to stop in Gaming Mode if not using Nahimic EQ or spatial audio.",
       "safetyLevel": "optional"
     },
     "NvTelemetryContainer": {
       "summaryRu": "Контейнер сбора диагностической телеметрии драйвера NVIDIA.",
+      "summaryEn": "NVIDIA Driver diagnostic telemetry container.",
       "canDisableRu": "Можно смело отключать — видеодрайвер и G-SYNC работают без телеметрии.",
+      "canDisableEn": "Always safe to disable — GPU driver and G-SYNC work without telemetry.",
       "safetyLevel": "safe"
     },
     "LGHUBUpdaterService": {
       "summaryRu": "Фоновая служба автообновления Logitech G HUB.",
+      "summaryEn": "Logitech G HUB background auto-updater service.",
       "canDisableRu": "Можно выключить в Gaming Mode — настройки DPI мыши и профили сохраняются.",
+      "canDisableEn": "Safe to disable in Gaming Mode — mouse DPI and profiles stay intact.",
       "safetyLevel": "safe"
     },
     "Razer Game Manager Service": {
       "summaryRu": "Фоновая служба Razer Synapse / Cortex для отслеживания запуска игр.",
+      "summaryEn": "Razer Synapse / Cortex background game launch tracker.",
       "canDisableRu": "Можно выключить, если не нужны автоматические профили Razer Cortex (мышь и DPI продолжат работать).",
+      "canDisableEn": "Safe to disable unless using Razer Cortex auto-profiles (mouse/DPI keep working).",
       "safetyLevel": "optional"
     },
     "CorsairService": {
       "summaryRu": "Фоновая служба периферии и подсветки Corsair iCUE.",
+      "summaryEn": "Corsair iCUE peripheral and lighting background service.",
       "canDisableRu": "Если на периферии настроены аппаратные профили — можно выключить; для динамической подсветки и кривых вентиляторов оставьте «Без утилки».",
+      "canDisableEn": "Safe to disable if hardware profiles are saved onboard; Keep Running for dynamic RGB/fan curves.",
       "safetyLevel": "optional"
     },
     "ArmouryCrateControlInterface": {
       "summaryRu": "Служба управления подсветкой и профилями ASUS Armoury Crate.",
+      "summaryEn": "ASUS Armoury Crate lighting and profile control service.",
       "canDisableRu": "Можно выключить в Gaming Mode, если не переключаете профили вентиляторов через Armoury Crate на лету.",
+      "canDisableEn": "Safe to disable in Gaming Mode unless switching fan profiles live via Armoury Crate.",
       "safetyLevel": "optional"
     },
     "AsusCertService": {
       "summaryRu": "Вспомогательная служба проверки компонентов утилит ASUS.",
+      "summaryEn": "ASUS utility component verification service.",
       "canDisableRu": "Можно выключить в Gaming Mode, если не используете утилиты ASUS во время игры.",
+      "canDisableEn": "Safe to disable in Gaming Mode when not using ASUS utilities.",
       "safetyLevel": "safe"
     },
     "LightingService": {
       "summaryRu": "Служба управления RGB-подсветкой ASUS Aura Sync.",
+      "summaryEn": "ASUS Aura Sync RGB lighting service.",
       "canDisableRu": "Можно смело выключить в Gaming Mode (часто создаёт лишнюю нагрузку на ЦП и мешает античитам).",
+      "canDisableEn": "Safe to disable in Gaming Mode (often adds CPU load and can trip anti-cheats).",
       "safetyLevel": "safe"
     },
     "ClickToRunSvc": {
       "summaryRu": "Служба запуска и фонового обновления Microsoft 365 / Office.",
+      "summaryEn": "Microsoft 365 / Office Click-to-Run launch and background update service.",
       "canDisableRu": "Можно выключить в Gaming Mode, если не работаете в Word/Excel во время игры.",
+      "canDisableEn": "Safe to disable in Gaming Mode when not using Word/Excel while gaming.",
       "safetyLevel": "safe"
     },
     "MicrosoftEdgeElevationService": {
       "summaryRu": "Служба повышения привилегий для обновлений Microsoft Edge.",
+      "summaryEn": "Microsoft Edge update elevation service.",
       "canDisableRu": "Можно смело выключить — на браузер и WebView2 не влияет.",
+      "canDisableEn": "Always safe to disable — browser and WebView2 are unaffected.",
       "safetyLevel": "safe"
     },
     "BraveElevationService": {
       "summaryRu": "Служба автообновления браузера Brave.",
+      "summaryEn": "Brave Browser update elevation service.",
       "canDisableRu": "Можно смело выключить на время игры — сам браузер продолжает работать.",
+      "canDisableEn": "Safe to disable while gaming — Brave keeps working normally.",
       "safetyLevel": "safe"
     },
     "BraveUpdaterService": {
       "summaryRu": "Фоновый планировщик обновлений браузера Brave.",
+      "summaryEn": "Brave Browser background update scheduler.",
       "canDisableRu": "Можно смело выключить в Gaming Mode.",
+      "canDisableEn": "Safe to disable in Gaming Mode.",
       "safetyLevel": "safe"
     },
     "WireGuardManager": {
       "summaryRu": "Диспетчер VPN-туннелей WireGuard.",
+      "summaryEn": "WireGuard VPN tunnel manager.",
       "canDisableRu": "Оставьте «Без утилки», если играете через WireGuard VPN; иначе можно выключить.",
+      "canDisableEn": "Keep Running if gaming over WireGuard VPN; otherwise safe to disable.",
       "safetyLevel": "optional"
     },
     "OpenVPNService": {
       "summaryRu": "Фоновая служба VPN-подключений OpenVPN.",
+      "summaryEn": "OpenVPN background VPN connection service.",
       "canDisableRu": "Оставьте «Без утилки», если используете OpenVPN во время игры.",
+      "canDisableEn": "Keep Running if using OpenVPN while gaming.",
       "safetyLevel": "optional"
     },
     "vmcompute": {
       "summaryRu": "Служба вычислений узла Hyper-V (контейнеры, Docker Desktop, WSL 2).",
+      "summaryEn": "Hyper-V Host Compute Service (containers, Docker Desktop, WSL 2).",
       "canDisableRu": "Можно выключить в Gaming Mode, если не используете Docker/WSL 2 во время игры.",
+      "canDisableEn": "Safe to disable in Gaming Mode when not using Docker or WSL 2.",
       "safetyLevel": "optional"
     },
     "VSStandardCollectorService150": {
       "summaryRu": "Служба сбора диагностической телеметрии Visual Studio.",
+      "summaryEn": "Visual Studio Standard Collector diagnostic telemetry service.",
       "canDisableRu": "Можно смело выключить в Gaming Mode — нужна только профилировщику Visual Studio.",
+      "canDisableEn": "Safe to disable in Gaming Mode — only used by Visual Studio profiler.",
       "safetyLevel": "safe"
     },
     "AppHostSvc": {
       "summaryRu": "Вспомогательная служба веб-сервера IIS (Application Host Helper).",
+      "summaryEn": "IIS Web Server Application Host Helper Service.",
       "canDisableRu": "Можно выключить, если не держите локальный веб-сервер IIS во время игры.",
+      "canDisableEn": "Safe to disable unless hosting a local IIS web server while gaming.",
       "safetyLevel": "safe"
     },
     "Ndu": {
       "summaryRu": "Монитор использования сетевых данных Windows.",
+      "summaryEn": "Windows Network Data Usage Monitoring Driver.",
       "canDisableRu": "Системный компонент учёта сети — оставьте «Без утилки».",
+      "canDisableEn": "System network accounting driver — Keep Running.",
       "safetyLevel": "optional"
     },
     "zapret": {
       "summaryRu": "Служба обхода DPI (Zapret / winws) для стабильной работы Discord, YouTube и голосовых серверов.",
+      "summaryEn": "DPI Bypass Service (Zapret / winws) keeping Discord, YouTube, and voice servers accessible.",
       "canDisableRu": "Защищено по умолчанию — оставьте «Без утилки», чтобы Zapret продолжал работать в Gaming Mode.",
+      "canDisableEn": "Protected by default — Keep Running so Zapret stays active in Gaming Mode.",
       "safetyLevel": "protected"
     },
     "WinDivert": {
       "summaryRu": "Сетевой драйвер фильтрации пакетов WinDivert (используется Zapret для обхода DPI).",
+      "summaryEn": "WinDivert packet filtering network driver (used by Zapret for DPI bypass).",
       "canDisableRu": "Защищено по умолчанию — отключение остановит работу Zapret и обхода DPI в Gaming Mode.",
+      "canDisableEn": "Protected by default — disabling stops Zapret and DPI bypass in Gaming Mode.",
       "safetyLevel": "protected"
     },
     "WinDivert14": {
       "summaryRu": "Сетевой драйвер WinDivert v1.4 (используется инструментами обхода DPI вроде Zapret).",
+      "summaryEn": "WinDivert v1.4 network driver (used by DPI bypass tools like Zapret).",
       "canDisableRu": "Защищено по умолчанию — оставьте «Без утилки», чтобы обход DPI работал в Gaming Mode.",
+      "canDisableEn": "Protected by default — Keep Running so DPI bypass works in Gaming Mode.",
       "safetyLevel": "protected"
     }
   }

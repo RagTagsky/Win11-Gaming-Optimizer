@@ -57,14 +57,14 @@ export component ProcessesView inherits Rectangle {
                         spacing: 2px;
 
                         Text {
-                            text: "Процессы в Gaming Mode";
+                            text: ThemeTokens.is-en ? "Processes in Gaming Mode" : "Процессы в Gaming Mode";
                             font-size: 14.5px;
                             font-weight: 600;
                             color: ThemeTokens.text-primary;
                         }
 
                         Text {
-                            text: "Выберите режим для каждого процесса: «Без утилки» или «Выкл. в Gaming Mode». Нажмите (i) для подробного описания.";
+                            text: ThemeTokens.is-en ? "Choose a mode per process: \"Keep Running\" or \"Kill in Gaming Mode\". Click (i) for details." : "Выберите режим для каждого процесса: «Без утилки» или «Выкл. в Gaming Mode». Нажмите (i) для подробного описания.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -82,7 +82,7 @@ export component ProcessesView inherits Rectangle {
                                 width: 184px;
                                 height: 32px;
                                 monospace: true;
-                                placeholder-text: "Имя .exe (Telegram)";
+                                placeholder-text: ThemeTokens.is-en ? ".exe name (Telegram)" : "Имя .exe (Telegram)";
                                 text <=> root.new-process-name;
                                 accepted(val) => {
                                     if (val != "") {
@@ -93,7 +93,7 @@ export component ProcessesView inherits Rectangle {
 
                             Rectangle {
                                 height: 32px;
-                                border-radius: 7px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                                 opacity: root.new-process-name != "" ? 1.0 : 0.55;
                                 background: add-ta.pressed ? ThemeTokens.accent-solid-active : (add-ta.has-hover ? ThemeTokens.accent-solid-hover : ThemeTokens.accent-solid);
 
@@ -101,7 +101,7 @@ export component ProcessesView inherits Rectangle {
                                     enabled: root.new-process-name != "";
                                     mouse-cursor: root.new-process-name != "" ? pointer : default;
                                     accessible-role: button;
-                                    accessible-label: "Добавить процесс в список отключения";
+                                    accessible-label: ThemeTokens.is-en ? "Add process to kill list" : "Добавить процесс в список отключения";
                                     clicked => {
                                         if (root.new-process-name != "") {
                                             root.add-process(root.new-process-name);
@@ -113,7 +113,7 @@ export component ProcessesView inherits Rectangle {
                                     padding-left: 12px;
                                     padding-right: 12px;
                                     Text {
-                                        text: "+ Добавить";
+                                        text: ThemeTokens.is-en ? "+ Add" : "+ Добавить";
                                         font-size: 12px;
                                         font-weight: 600;
                                         color: ThemeTokens.text-on-solid;
@@ -124,7 +124,7 @@ export component ProcessesView inherits Rectangle {
 
                             Rectangle {
                                 height: 32px;
-                                border-radius: 7px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                                 opacity: root.is-loading ? 0.55 : 1.0;
                                 background: ref-ta.pressed ? ThemeTokens.bg-active : (ref-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                                 border-width: 1px;
@@ -134,7 +134,7 @@ export component ProcessesView inherits Rectangle {
                                     enabled: !root.is-loading;
                                     mouse-cursor: !root.is-loading ? pointer : default;
                                     accessible-role: button;
-                                    accessible-label: "Обновить список процессов";
+                                    accessible-label: ThemeTokens.is-en ? "Refresh processes list" : "Обновить список процессов";
                                     clicked => {
                                         root.refresh-processes();
                                     }
@@ -144,7 +144,7 @@ export component ProcessesView inherits Rectangle {
                                     padding-left: 12px;
                                     padding-right: 12px;
                                     Text {
-                                        text: root.is-loading ? "Обновление…" : "Обновить";
+                                        text: root.is-loading ? (ThemeTokens.is-en ? "Refreshing…" : "Обновление…") : (ThemeTokens.is-en ? "Refresh" : "Обновить");
                                         font-size: 12px;
                                         font-weight: 600;
                                         color: ThemeTokens.text-primary;
@@ -173,7 +173,7 @@ export component ProcessesView inherits Rectangle {
                             f0-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 accessible-role: button;
-                                accessible-label: "Показать все процессы (" + root.total-count + ")";
+                                accessible-label: (ThemeTokens.is-en ? "Show all processes (" : "Показать все процессы (") + root.total-count + ")";
                                 clicked => { root.filter-changed("all"); }
                             }
 
@@ -181,7 +181,7 @@ export component ProcessesView inherits Rectangle {
                                 padding-left: 11px;
                                 padding-right: 11px;
                                 Text {
-                                    text: "Все (" + root.total-count + ")";
+                                    text: (ThemeTokens.is-en ? "All (" : "Все (") + root.total-count + ")";
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: root.filter-mode == "all" ? ThemeTokens.text-on-solid : ThemeTokens.text-secondary;
@@ -192,7 +192,7 @@ export component ProcessesView inherits Rectangle {
 
                         Rectangle {
                             height: 32px;
-                            border-radius: 7px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                             background: root.filter-mode == "disable" ? ThemeTokens.accent-solid : (f1-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
                             border-color: root.filter-mode == "disable" ? ThemeTokens.accent-solid : (f1-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
@@ -200,7 +200,7 @@ export component ProcessesView inherits Rectangle {
                             f1-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 accessible-role: button;
-                                accessible-label: "Показать отключаемые процессы (" + root.disabled-count + ")";
+                                accessible-label: (ThemeTokens.is-en ? "Show processes killed in Gaming Mode (" : "Показать отключаемые процессы (") + root.disabled-count + ")";
                                 clicked => { root.filter-changed("disable"); }
                             }
 
@@ -208,7 +208,7 @@ export component ProcessesView inherits Rectangle {
                                 padding-left: 11px;
                                 padding-right: 11px;
                                 Text {
-                                    text: "Выкл. в Gaming Mode (" + root.disabled-count + ")";
+                                    text: (ThemeTokens.is-en ? "Kill in Gaming (" : "Выкл. в Gaming Mode (") + root.disabled-count + ")";
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: root.filter-mode == "disable" ? ThemeTokens.text-on-solid : ThemeTokens.text-secondary;
@@ -219,7 +219,7 @@ export component ProcessesView inherits Rectangle {
 
                         Rectangle {
                             height: 32px;
-                            border-radius: 7px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                             background: root.filter-mode == "normal" ? ThemeTokens.accent-solid : (f2-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
                             border-color: root.filter-mode == "normal" ? ThemeTokens.accent-solid : (f2-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle);
@@ -227,7 +227,7 @@ export component ProcessesView inherits Rectangle {
                             f2-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 accessible-role: button;
-                                accessible-label: "Показать процессы без отключения (" + root.normal-count + ")";
+                                accessible-label: (ThemeTokens.is-en ? "Show processes kept running (" : "Показать процессы без отключения (") + root.normal-count + ")";
                                 clicked => { root.filter-changed("normal"); }
                             }
 
@@ -235,7 +235,7 @@ export component ProcessesView inherits Rectangle {
                                 padding-left: 11px;
                                 padding-right: 11px;
                                 Text {
-                                    text: "Без утилки (" + root.normal-count + ")";
+                                    text: (ThemeTokens.is-en ? "Keep Running (" : "Без утилки (") + root.normal-count + ")";
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: root.filter-mode == "normal" ? ThemeTokens.text-on-solid : ThemeTokens.text-secondary;
@@ -249,7 +249,7 @@ export component ProcessesView inherits Rectangle {
                         horizontal-stretch: 1;
                         height: 32px;
                         show-search-icon: true;
-                        placeholder-text: "Найти процесс, .exe или описание…";
+                        placeholder-text: ThemeTokens.is-en ? "Search process, .exe or description…" : "Найти процесс, .exe или описание…";
                         text <=> root.search-query;
                         edited(val) => {
                             root.search-changed(val);
@@ -271,7 +271,7 @@ export component ProcessesView inherits Rectangle {
                                 alignment: center;
                                 Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: ThemeTokens.status-active-text; }
                             }
-                            Text { text: "Можно выключить"; font-size: 11px; color: ThemeTokens.text-muted; vertical-alignment: center; }
+                            Text { text: ThemeTokens.is-en ? "Safe to stop" : "Можно выключить"; font-size: 11px; color: ThemeTokens.text-muted; vertical-alignment: center; }
                         }
 
                         HorizontalLayout {
@@ -280,7 +280,7 @@ export component ProcessesView inherits Rectangle {
                                 alignment: center;
                                 Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: ThemeTokens.status-warn-text; }
                             }
-                            Text { text: "По желанию"; font-size: 11px; color: ThemeTokens.text-muted; vertical-alignment: center; }
+                            Text { text: ThemeTokens.is-en ? "Optional" : "По желанию"; font-size: 11px; color: ThemeTokens.text-muted; vertical-alignment: center; }
                         }
 
                         HorizontalLayout {
@@ -289,7 +289,7 @@ export component ProcessesView inherits Rectangle {
                                 alignment: center;
                                 Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: ThemeTokens.status-danger-text; }
                             }
-                            Text { text: "Нельзя выключать"; font-size: 11px; color: ThemeTokens.text-muted; vertical-alignment: center; }
+                            Text { text: ThemeTokens.is-en ? "Do not stop" : "Нельзя выключать"; font-size: 11px; color: ThemeTokens.text-muted; vertical-alignment: center; }
                         }
                     }
 
@@ -307,7 +307,7 @@ export component ProcessesView inherits Rectangle {
                             mouse-cursor: pointer;
                             accessible-role: checkbox;
                             accessible-checked: root.show-os-core;
-                            accessible-label: "Показать процессы ядра Windows (" + root.os-core-count + ")";
+                            accessible-label: (ThemeTokens.is-en ? "Show Windows core processes (" : "Показать процессы ядра Windows (") + root.os-core-count + ")";
                             clicked => {
                                 root.show-os-core = !root.show-os-core;
                                 root.toggle-os-core(root.show-os-core);
@@ -340,7 +340,7 @@ export component ProcessesView inherits Rectangle {
                             }
 
                             Text {
-                                text: "Ядро Windows (" + root.os-core-count + ")";
+                                text: (ThemeTokens.is-en ? "Windows Core (" : "Ядро Windows (") + root.os-core-count + ")";
                                 font-size: 11px;
                                 font-weight: 600;
                                 color: root.show-os-core ? ThemeTokens.accent-text : ThemeTokens.text-secondary;
@@ -352,7 +352,7 @@ export component ProcessesView inherits Rectangle {
                     HorizontalLayout {
                         spacing: 4px;
                         Text {
-                            text: "Запущено:";
+                            text: ThemeTokens.is-en ? "Running:" : "Запущено:";
                             font-size: 11px;
                             color: ThemeTokens.text-muted;
                             vertical-alignment: center;
@@ -394,7 +394,7 @@ export component ProcessesView inherits Rectangle {
                             spacing: 4px;
 
                             Text {
-                                text: root.is-loading ? "Сканирование процессов…" : "Процессы по текущему фильтру не найдены";
+                                text: root.is-loading ? (ThemeTokens.is-en ? "Scanning processes…" : "Сканирование процессов…") : (ThemeTokens.is-en ? "No processes match the current filter" : "Процессы по текущему фильтру не найдены");
                                 font-size: 13px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-secondary;
@@ -402,7 +402,7 @@ export component ProcessesView inherits Rectangle {
                             }
 
                             Text {
-                                text: root.is-loading ? "Подождите пару секунд, опрашиваем запущенные программы." : "Очистите строку поиска или выберите другой режим фильтрации.";
+                                text: root.is-loading ? (ThemeTokens.is-en ? "Please wait a moment while enumerating running apps." : "Подождите пару секунд, опрашиваем запущенные программы.") : (ThemeTokens.is-en ? "Clear the search query or switch filter mode." : "Очистите строку поиска или выберите другой режим фильтрации.");
                                 font-size: 11.5px;
                                 color: ThemeTokens.text-muted;
                                 horizontal-alignment: center;
@@ -499,7 +499,7 @@ export component ProcessesView inherits Rectangle {
                                                 padding-left: 7px;
                                                 padding-right: 7px;
                                                 Text {
-                                                    text: "Автозагрузка";
+                                                    text: ThemeTokens.is-en ? "Startup" : "Автозагрузка";
                                                     font-size: 10px;
                                                     font-weight: 600;
                                                     color: ThemeTokens.accent-text;
@@ -532,7 +532,7 @@ export component ProcessesView inherits Rectangle {
                                     info-ta := TouchArea {
                                         mouse-cursor: pointer;
                                         accessible-role: button;
-                                        accessible-label: "Описание процесса " + item.display-name;
+                                        accessible-label: (ThemeTokens.is-en ? "Details for process " : "Описание процесса ") + item.display-name;
                                         clicked => {
                                             root.show-process-tooltip(
                                                 item.display-name,
@@ -540,7 +540,7 @@ export component ProcessesView inherits Rectangle {
                                                 item.safety-level,
                                                 item.summary-ru,
                                                 item.can-disable-hint,
-                                                item.is-running ? ("Статус: " + item.memory-label) : "Статус: Не запущен (настроенное правило)"
+                                                item.is-running ? ((ThemeTokens.is-en ? "Status: " : "Статус: ") + item.memory-label) : (ThemeTokens.is-en ? "Status: Not running (configured rule)" : "Статус: Не запущен (настроенное правило)")
                                             );
                                         }
                                     }
@@ -561,7 +561,7 @@ export component ProcessesView inherits Rectangle {
                             if item.is-protected : VerticalLayout {
                                 alignment: center;
                                 Rectangle {
-                                    width: 234px;
+                                    width: 242px;
                                     height: 30px;
                                     border-radius: 7px;
                                     background: ThemeTokens.bg-app;
@@ -599,7 +599,7 @@ export component ProcessesView inherits Rectangle {
                                     spacing: 4px;
 
                                     Rectangle {
-                                        width: 92px;
+                                        width: 98px;
                                         height: 30px;
                                         border-radius: 7px;
                                         background: !item.disable-in-gaming ? ThemeTokens.bg-surface : (keep-ta.has-hover ? ThemeTokens.bg-hover : transparent);
@@ -609,7 +609,7 @@ export component ProcessesView inherits Rectangle {
                                         keep-ta := TouchArea {
                                             mouse-cursor: pointer;
                                             accessible-role: button;
-                                            accessible-label: "Оставить процесс " + item.display-name + " без отключения";
+                                            accessible-label: (ThemeTokens.is-en ? "Keep process running: " : "Оставить процесс без отключения: ") + item.display-name;
                                             clicked => {
                                                 if (item.disable-in-gaming) {
                                                     root.set-process-mode(item.name, false);
@@ -618,7 +618,7 @@ export component ProcessesView inherits Rectangle {
                                         }
 
                                         Text {
-                                            text: "Без утилки";
+                                            text: ThemeTokens.is-en ? "Keep Running" : "Без утилки";
                                             font-size: 11px;
                                             font-weight: !item.disable-in-gaming ? 600 : 500;
                                             color: !item.disable-in-gaming ? ThemeTokens.text-primary : ThemeTokens.text-muted;
@@ -628,7 +628,7 @@ export component ProcessesView inherits Rectangle {
                                     }
 
                                     Rectangle {
-                                        width: 138px;
+                                        width: 140px;
                                         height: 30px;
                                         border-radius: 7px;
                                         background: item.disable-in-gaming ? ThemeTokens.status-warn-soft : (dis-ta.has-hover ? ThemeTokens.bg-hover : transparent);
@@ -638,7 +638,7 @@ export component ProcessesView inherits Rectangle {
                                         dis-ta := TouchArea {
                                             mouse-cursor: pointer;
                                             accessible-role: button;
-                                            accessible-label: "Выключать процесс " + item.display-name + " в Gaming Mode";
+                                            accessible-label: (ThemeTokens.is-en ? "Kill process in Gaming Mode: " : "Выключать процесс в Gaming Mode: ") + item.display-name;
                                             clicked => {
                                                 if (!item.disable-in-gaming) {
                                                     root.set-process-mode(item.name, true);
@@ -647,7 +647,7 @@ export component ProcessesView inherits Rectangle {
                                         }
 
                                         Text {
-                                            text: "Выкл. в Gaming Mode";
+                                            text: ThemeTokens.is-en ? "Kill in Gaming Mode" : "Выкл. в Gaming Mode";
                                             font-size: 11px;
                                             font-weight: item.disable-in-gaming ? 600 : 500;
                                             color: item.disable-in-gaming ? ThemeTokens.status-warn-text : ThemeTokens.text-muted;

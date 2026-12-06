@@ -1,10 +1,19 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+use crate::themes::AppLanguage;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_REPO: &str = "RagTagsky/Win11-Gaming-Optimizer";
+pub const GITHUB_REPO_URL: &str = "https://github.com/RagTagsky/Win11-Gaming-Optimizer";
+pub const GITHUB_LICENSE_URL: &str =
+    "https://github.com/RagTagsky/Win11-Gaming-Optimizer/blob/main/LICENSE";
+pub const GITHUB_RELEASES_URL: &str =
+    "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases";
+pub const REPORT_SIGNATURE: &str =
+    "Optimized with Win11-Gaming-Optimizer (Rust + Slint, Open Source) — https://github.com/RagTagsky/Win11-Gaming-Optimizer";
 
 #[cfg(target_os = "windows")]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -85,6 +94,102 @@ pub static MODE_ACTION_BUSY: AtomicBool = AtomicBool::new(false);
 pub static TIMER_LOCKED: AtomicBool = AtomicBool::new(false);
 pub static START_IN_TRAY: AtomicBool = AtomicBool::new(false);
 pub static PENDING_RESTORE_TRIGGERED: AtomicBool = AtomicBool::new(false);
+pub static DEMO_MODE: AtomicBool = AtomicBool::new(false);
+pub static SESSION_STANDBY_CLEARED_TENTHS_MB: AtomicU64 = AtomicU64::new(0);
+
+pub fn is_demo_mode() -> bool {
+    DEMO_MODE.load(Ordering::SeqCst)
+}
+
+pub fn add_standby_cleared_mb(mb: f64) {
+    if mb.is_finite() && mb > 0.0 {
+        let tenths = (mb * 10.0).round().max(0.0) as u64;
+        SESSION_STANDBY_CLEARED_TENTHS_MB.fetch_add(tenths, Ordering::SeqCst);
+    }
+}
+
+pub fn reset_standby_cleared_mb() {
+    SESSION_STANDBY_CLEARED_TENTHS_MB.store(0, Ordering::SeqCst);
+}
+
+pub fn get_standby_cleared_mb() -> f64 {
+    (SESSION_STANDBY_CLEARED_TENTHS_MB.load(Ordering::SeqCst) as f64) / 10.0
+}
+
+#[inline]
+pub const fn tr(lang: AppLanguage, en: &'static str, ru: &'static str) -> &'static str {
+    match lang {
+        AppLanguage::En => en,
+        AppLanguage::Ru => ru,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchOptions {
+    pub start_in_tray: bool,
+    pub demo_mode: bool,
+    pub theme_override: Option<String>,
+    pub lang_override: Option<AppLanguage>,
+    pub hud_override: Option<bool>,
+    pub mini_hud: bool,
+    pub tab_override: Option<i32>,
+}
+
+pub fn parse_launch_args<I, S>(args: I) -> LaunchOptions
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut opts = LaunchOptions::default();
+    let mut iter = args.into_iter().peekable();
+    while let Some(arg) = iter.next() {
+        let s = arg.as_ref().trim();
+        if s.eq_ignore_ascii_case("--tray") || s.eq_ignore_ascii_case("--minimized") {
+            opts.start_in_tray = true;
+        } else if s.eq_ignore_ascii_case("--demo-mode") || s.eq_ignore_ascii_case("--demo") {
+            opts.demo_mode = true;
+        } else if s.eq_ignore_ascii_case("--hud") {
+            opts.hud_override = Some(true);
+        } else if s.eq_ignore_ascii_case("--no-hud") {
+            opts.hud_override = Some(false);
+        } else if s.eq_ignore_ascii_case("--mini-hud") {
+            opts.mini_hud = true;
+        } else if let Some(val) = s
+            .strip_prefix("--theme=")
+            .or_else(|| s.strip_prefix("--THEME="))
+        {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                opts.theme_override = Some(trimmed.to_string());
+            }
+        } else if s.eq_ignore_ascii_case("--theme") {
+            if let Some(next) = iter.next() {
+                let trimmed = next.as_ref().trim();
+                if !trimmed.is_empty() {
+                    opts.theme_override = Some(trimmed.to_string());
+                }
+            }
+        } else if let Some(val) = s
+            .strip_prefix("--lang=")
+            .or_else(|| s.strip_prefix("--LANG="))
+        {
+            if let Some(lang) = AppLanguage::parse(val) {
+                opts.lang_override = Some(lang);
+            }
+        } else if s.eq_ignore_ascii_case("--lang") {
+            if let Some(next) = iter.next() {
+                if let Some(lang) = AppLanguage::parse(next.as_ref()) {
+                    opts.lang_override = Some(lang);
+                }
+            }
+        } else if let Some(val) = s.strip_prefix("--tab=") {
+            if let Ok(idx) = val.trim().parse::<i32>() {
+                opts.tab_override = Some(idx.clamp(0, 5));
+            }
+        }
+    }
+    opts
+}
 
 pub const MIN_AUTO_PURGE_RAM_THRESHOLD_MB: u32 = 512;
 pub const MAX_AUTO_PURGE_RAM_THRESHOLD_MB: u32 = 16384;
@@ -223,11 +328,202 @@ impl RamBreakdown {
     }
 }
 
+pub fn format_gb_short(mb: u64, lang: AppLanguage) -> String {
+    match lang {
+        AppLanguage::En => {
+            if mb >= 1024 {
+                format!("{:.1} GB", (mb as f64) / 1024.0)
+            } else {
+                format!("{} MB", mb)
+            }
+        }
+        AppLanguage::Ru => format_gb_short_ru(mb),
+    }
+}
+
 pub fn format_gb_short_ru(mb: u64) -> String {
     if mb >= 1024 {
         format!("{:.1} ГБ", (mb as f64) / 1024.0)
     } else {
         format!("{} МБ", mb)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionReport {
+    pub os_version: String,
+    pub cpu: String,
+    pub gpu: String,
+    pub standby_cleared_mb: f64,
+    pub timer_status: String,
+    pub duration: String,
+    pub watchdog_status: String,
+    pub profile_label: String,
+}
+
+pub fn format_duration_hms(total_secs: u64) -> String {
+    let hours = total_secs / 3600;
+    let mins = (total_secs % 3600) / 60;
+    let secs = total_secs % 60;
+    format!("{:02}:{:02}:{:02}", hours, mins, secs)
+}
+
+fn scrub_case_insensitive(input: &str, needle_raw: &str, replacement: &str) -> String {
+    let needle = needle_raw.trim();
+    if needle.len() < 2 {
+        return input.to_string();
+    }
+    // to_ascii_lowercase preserves exact UTF-8 byte offsets and char boundaries
+    let lower = input.to_ascii_lowercase();
+    let needle_lower = needle.to_ascii_lowercase();
+    if !lower.contains(&needle_lower) {
+        return input.to_string();
+    }
+    let mut rebuilt = String::with_capacity(input.len());
+    let mut idx = 0usize;
+    while let Some(pos) = lower[idx..].find(&needle_lower) {
+        let start = idx + pos;
+        let end = start + needle_lower.len();
+        if input.is_char_boundary(start) && input.is_char_boundary(end) {
+            rebuilt.push_str(&input[idx..start]);
+            rebuilt.push_str(replacement);
+            idx = end;
+        } else {
+            // Advance safely by one char
+            if let Some(ch) = input[idx..].chars().next() {
+                rebuilt.push(ch);
+                idx += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+    rebuilt.push_str(&input[idx..]);
+    rebuilt
+}
+
+fn scrub_user_paths(input: &str) -> String {
+    let mut out = input.to_string();
+    for marker in [":\\users\\", ":/users/", "/users/", "/home/"] {
+        loop {
+            let lower = out.to_ascii_lowercase();
+            let Some(pos) = lower.find(marker) else {
+                break;
+            };
+            // Include drive letter if marker starts with ":\" or ":/"
+            let start = if marker.starts_with(':') && pos >= 1 && out.as_bytes()[pos - 1].is_ascii_alphabetic() {
+                pos - 1
+            } else {
+                pos
+            };
+            let rest_start = pos + marker.len();
+            let rest_len = out[rest_start..]
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !matches!(c, ')' | ']' | '"' | '\'' | ',' | ';'))
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
+            let end = rest_start + rest_len;
+            if out.is_char_boundary(start) && out.is_char_boundary(end) && end > start {
+                let mut next = String::with_capacity(out.len());
+                next.push_str(&out[..start]);
+                next.push_str("[redacted-path]");
+                next.push_str(&out[end..]);
+                out = next;
+            } else {
+                break;
+            }
+        }
+    }
+    out
+}
+
+pub fn sanitize_report_field_with_secrets(raw: &str, secrets: &[&str]) -> String {
+    let mut s = raw.replace(['\r', '\n'], " ").trim().to_string();
+    s = scrub_user_paths(&s);
+    for secret in secrets {
+        s = scrub_case_insensitive(&s, secret, "[redacted]");
+    }
+    let s = s.trim();
+    if s.is_empty() {
+        "—".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn sanitize_report_field(raw: &str) -> String {
+    let mut env_vals: Vec<String> = Vec::new();
+    for env_key in ["USERPROFILE", "COMPUTERNAME", "USERNAME", "USERDOMAIN"] {
+        if let Ok(val) = std::env::var(env_key) {
+            let t = val.trim().to_string();
+            if t.len() >= 2 {
+                env_vals.push(t);
+            }
+        }
+    }
+    let refs: Vec<&str> = env_vals.iter().map(|s| s.as_str()).collect();
+    sanitize_report_field_with_secrets(raw, &refs)
+}
+
+pub fn format_benchmark_report_markdown(report: &SessionReport, lang: AppLanguage) -> String {
+    let os_v = sanitize_report_field(&report.os_version);
+    let cpu = sanitize_report_field(&report.cpu);
+    let gpu = sanitize_report_field(&report.gpu);
+    let timer = sanitize_report_field(&report.timer_status);
+    let duration = sanitize_report_field(&report.duration);
+    let watchdog = sanitize_report_field(&report.watchdog_status);
+    let profile = sanitize_report_field(&report.profile_label);
+
+    let cleared_str = if report.standby_cleared_mb >= 1024.0 {
+        match lang {
+            AppLanguage::En => format!("{:.1} GB", report.standby_cleared_mb / 1024.0),
+            AppLanguage::Ru => format!("{:.1} ГБ", report.standby_cleared_mb / 1024.0),
+        }
+    } else if report.standby_cleared_mb > 0.0 {
+        match lang {
+            AppLanguage::En => format!("{:.0} MB", report.standby_cleared_mb.round()),
+            AppLanguage::Ru => format!("{:.0} МБ", report.standby_cleared_mb.round()),
+        }
+    } else {
+        match lang {
+            AppLanguage::En => "0 MB".to_string(),
+            AppLanguage::Ru => "0 МБ".to_string(),
+        }
+    };
+
+    match lang {
+        AppLanguage::En => format!(
+            "```markdown\n\
+### Ultra Gaming Mode v{ver} — Session Benchmark Report\n\
+- **Profile:** {profile}\n\
+- **OS:** {os_v}\n\
+- **CPU:** {cpu}\n\
+- **GPU:** {gpu}\n\
+- **Standby RAM Cleared:** {cleared_str}\n\
+- **Timer Resolution:** {timer}\n\
+- **Session Duration:** {duration}\n\
+- **Watchdog Rollback:** {watchdog}\n\
+```\n\
+{sig}",
+            ver = APP_VERSION,
+            sig = REPORT_SIGNATURE
+        ),
+        AppLanguage::Ru => format!(
+            "```markdown\n\
+### Ultra Gaming Mode v{ver} — Отчёт игровой сессии\n\
+- **Профиль:** {profile}\n\
+- **ОС:** {os_v}\n\
+- **Процессор:** {cpu}\n\
+- **Видеокарта:** {gpu}\n\
+- **Очищено Standby RAM:** {cleared_str}\n\
+- **Системный таймер:** {timer}\n\
+- **Длительность сессии:** {duration}\n\
+- **Откат Watchdog:** {watchdog}\n\
+```\n\
+{sig}",
+            ver = APP_VERSION,
+            sig = REPORT_SIGNATURE
+        ),
     }
 }
 
@@ -279,24 +575,103 @@ pub struct AutostartStatus {
 pub struct ServiceDescriptionEntry {
     #[serde(rename = "summaryRu", default)]
     pub summary_ru: String,
+    #[serde(rename = "summaryEn", default)]
+    pub summary_en: String,
     #[serde(rename = "canDisableRu", default)]
     pub can_disable_ru: String,
+    #[serde(rename = "canDisableEn", default)]
+    pub can_disable_en: String,
     #[serde(rename = "safetyLevel", default)]
     pub safety_level: String,
+}
+
+impl ServiceDescriptionEntry {
+    pub fn localized_summary(&self, lang: AppLanguage) -> &str {
+        match lang {
+            AppLanguage::En => {
+                if !self.summary_en.trim().is_empty() {
+                    &self.summary_en
+                } else {
+                    ""
+                }
+            }
+            AppLanguage::Ru => &self.summary_ru,
+        }
+    }
+
+    pub fn localized_can_disable(&self, lang: AppLanguage) -> &str {
+        match lang {
+            AppLanguage::En => {
+                if !self.can_disable_en.trim().is_empty() {
+                    &self.can_disable_en
+                } else {
+                    ""
+                }
+            }
+            AppLanguage::Ru => &self.can_disable_ru,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct ProcessDescriptionEntry {
     #[serde(rename = "displayNameRu", default)]
     pub display_name_ru: String,
+    #[serde(rename = "displayNameEn", default)]
+    pub display_name_en: String,
     #[serde(rename = "summaryRu", default)]
     pub summary_ru: String,
+    #[serde(rename = "summaryEn", default)]
+    pub summary_en: String,
     #[serde(rename = "canDisableRu", default)]
     pub can_disable_ru: String,
+    #[serde(rename = "canDisableEn", default)]
+    pub can_disable_en: String,
     #[serde(rename = "safetyLevel", default)]
     pub safety_level: String,
     #[serde(rename = "protectionKind", default, skip_serializing_if = "Option::is_none")]
     pub protection_kind: Option<String>,
+}
+
+impl ProcessDescriptionEntry {
+    pub fn localized_display_name(&self, lang: AppLanguage) -> &str {
+        match lang {
+            AppLanguage::En => {
+                if !self.display_name_en.trim().is_empty() {
+                    &self.display_name_en
+                } else {
+                    ""
+                }
+            }
+            AppLanguage::Ru => &self.display_name_ru,
+        }
+    }
+
+    pub fn localized_summary(&self, lang: AppLanguage) -> &str {
+        match lang {
+            AppLanguage::En => {
+                if !self.summary_en.trim().is_empty() {
+                    &self.summary_en
+                } else {
+                    ""
+                }
+            }
+            AppLanguage::Ru => &self.summary_ru,
+        }
+    }
+
+    pub fn localized_can_disable(&self, lang: AppLanguage) -> &str {
+        match lang {
+            AppLanguage::En => {
+                if !self.can_disable_en.trim().is_empty() {
+                    &self.can_disable_en
+                } else {
+                    ""
+                }
+            }
+            AppLanguage::Ru => &self.can_disable_ru,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -315,8 +690,12 @@ pub struct BlacklistServiceItem {
     pub start_type: String,
     #[serde(rename = "SummaryRu", default)]
     pub summary_ru: String,
+    #[serde(rename = "SummaryEn", default)]
+    pub summary_en: String,
     #[serde(rename = "CanDisableHint", default)]
     pub can_disable_hint: String,
+    #[serde(rename = "CanDisableHintEn", default)]
+    pub can_disable_hint_en: String,
     #[serde(rename = "safetyLevel", default)]
     pub safety_level: String,
 }
@@ -333,8 +712,12 @@ pub struct WhitelistServiceItem {
     pub is_core_locked: bool,
     #[serde(rename = "SummaryRu", default)]
     pub summary_ru: String,
+    #[serde(rename = "SummaryEn", default)]
+    pub summary_en: String,
     #[serde(rename = "CanDisableHint", default)]
     pub can_disable_hint: String,
+    #[serde(rename = "CanDisableHintEn", default)]
+    pub can_disable_hint_en: String,
     #[serde(rename = "safetyLevel", default)]
     pub safety_level: String,
 }
@@ -358,8 +741,12 @@ pub struct InstalledServiceItem {
     pub disable_in_gaming: bool,
     #[serde(rename = "SummaryRu", default)]
     pub summary_ru: String,
+    #[serde(rename = "SummaryEn", default)]
+    pub summary_en: String,
     #[serde(rename = "CanDisableHint", default)]
     pub can_disable_hint: String,
+    #[serde(rename = "CanDisableHintEn", default)]
+    pub can_disable_hint_en: String,
     #[serde(rename = "safetyLevel", default)]
     pub safety_level: String,
 }
@@ -368,7 +755,11 @@ pub struct InstalledServiceItem {
 pub struct ServiceFeaturePack {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub title_en: String,
     pub description: String,
+    #[serde(default)]
+    pub description_en: String,
     #[serde(rename = "keepEnabledInGame")]
     pub keep_enabled_in_game: bool,
     pub services: Vec<String>,
@@ -448,6 +839,8 @@ pub struct ProcessItem {
     pub name: String,
     #[serde(rename = "displayName", default)]
     pub display_name: String,
+    #[serde(rename = "displayNameEn", default)]
+    pub display_name_en: String,
     #[serde(rename = "executablePath", default)]
     pub executable_path: String,
     #[serde(rename = "protectionKind", default)]
@@ -464,8 +857,12 @@ pub struct ProcessItem {
     pub in_startup: bool,
     #[serde(rename = "summaryRu", default)]
     pub summary_ru: String,
+    #[serde(rename = "summaryEn", default)]
+    pub summary_en: String,
     #[serde(rename = "canDisableHint", default)]
     pub can_disable_hint: String,
+    #[serde(rename = "canDisableHintEn", default)]
+    pub can_disable_hint_en: String,
     #[serde(rename = "safetyLevel", default)]
     pub safety_level: String,
 }
@@ -506,6 +903,26 @@ pub struct ActionResult {
     pub message: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub log_entries: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DryRunEntry {
+    pub title: String,
+    pub detail: String,
+    pub badge: String,
+    pub tone: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DryRunPreview {
+    pub hardware_summary: String,
+    pub services_summary: String,
+    pub services_sample: String,
+    pub processes_summary: String,
+    pub processes_sample: String,
+    pub tweak_items: Vec<DryRunEntry>,
+    pub protection_items: Vec<DryRunEntry>,
+    pub rollback_items: Vec<DryRunEntry>,
 }
 
 pub(crate) const CRITICAL_PROTECTED_PROCESSES: &[&str] = &[
@@ -601,40 +1018,61 @@ pub(crate) const IMMUTABLE_CORE_SERVICES: &[&str] = &[
 
 pub(crate) struct ServiceFeaturePackDef {
     pub(crate) id: &'static str,
-    pub(crate) title: &'static str,
-    pub(crate) description: &'static str,
+    pub(crate) title_ru: &'static str,
+    pub(crate) title_en: &'static str,
+    pub(crate) description_ru: &'static str,
+    pub(crate) description_en: &'static str,
     pub(crate) services: &'static [&'static str],
+}
+
+impl ServiceFeaturePackDef {
+    pub(crate) const fn title(&self, lang: AppLanguage) -> &'static str {
+        match lang {
+            AppLanguage::En => self.title_en,
+            AppLanguage::Ru => self.title_ru,
+        }
+    }
 }
 
 pub(crate) const SERVICE_FEATURE_PACKS: &[ServiceFeaturePackDef] = &[
     ServiceFeaturePackDef {
         id: "wifi",
-        title: "Wi-Fi и мобильный интернет",
-        description: "Беспроводная сеть Wi-Fi, 4G/5G модем и точка доступа",
+        title_ru: "Wi-Fi и мобильный интернет",
+        title_en: "Wi-Fi & Cellular",
+        description_ru: "Беспроводная сеть Wi-Fi, 4G/5G модем и точка доступа",
+        description_en: "Wireless Wi-Fi adapter, 4G/5G cellular modem, and Mobile Hotspot",
         services: &["WlanSvc", "WwanSvc", "icssvc"],
     },
     ServiceFeaturePackDef {
         id: "bluetooth",
-        title: "Bluetooth",
-        description: "Беспроводные наушники, колонки, геймпады и периферия",
+        title_ru: "Bluetooth",
+        title_en: "Bluetooth",
+        description_ru: "Беспроводные наушники, колонки, геймпады и периферия",
+        description_en: "Wireless headsets, speakers, gamepads, and Bluetooth peripherals",
         services: &["bthserv", "BTAGService", "BthAvctpSvc", "BluetoothUserService"],
     },
     ServiceFeaturePackDef {
         id: "faceit",
-        title: "FACEIT AC",
-        description: "Античит и клиент FACEIT для матчей CS2 (включён по умолчанию)",
+        title_ru: "FACEIT AC",
+        title_en: "FACEIT AC",
+        description_ru: "Античит и клиент FACEIT для матчей CS2 (включён по умолчанию)",
+        description_en: "FACEIT Anti-Cheat and client for CS2 matches (enabled by default)",
         services: &["FACEIT", "FACEITService"],
     },
     ServiceFeaturePackDef {
         id: "camera",
-        title: "Веб-камера",
-        description: "Камера для OBS, Discord, трансляций и видеозвонков",
+        title_ru: "Веб-камера",
+        title_en: "Webcam",
+        description_ru: "Камера для OBS, Discord, трансляций и видеозвонков",
+        description_en: "Webcam frame server for OBS, Discord, streaming, and video calls",
         services: &["FrameServer", "FrameServerMonitor", "StiSvc"],
     },
     ServiceFeaturePackDef {
         id: "xbox",
-        title: "Xbox / Store / Геймпад",
-        description: "Microsoft Store, Game Pass, Xbox Live, Game Bar и геймпад Xbox",
+        title_ru: "Xbox / Store / Геймпад",
+        title_en: "Xbox / Store / Gamepad",
+        description_ru: "Microsoft Store, Game Pass, Xbox Live, Game Bar и геймпад Xbox",
+        description_en: "Microsoft Store, PC Game Pass, Xbox Live, Game Bar, and Xbox controller",
         services: &[
             "XblAuthManager",
             "XblGameSave",
@@ -648,14 +1086,18 @@ pub(crate) const SERVICE_FEATURE_PACKS: &[ServiceFeaturePackDef] = &[
     },
     ServiceFeaturePackDef {
         id: "vpn",
-        title: "VPN / PPPoE",
-        description: "Подключения VPN (L2TP/IKEv2/SSTP) и проводной PPPoE",
+        title_ru: "VPN / PPPoE",
+        title_en: "VPN / PPPoE",
+        description_ru: "Подключения VPN (L2TP/IKEv2/SSTP) и проводной PPPoE",
+        description_en: "Built-in VPN connections (L2TP/IKEv2/SSTP) and wired PPPoE",
         services: &["RasMan", "RasAuto", "IKEEXT", "PolicyAgent"],
     },
     ServiceFeaturePackDef {
         id: "printer",
-        title: "Принтер / PDF",
-        description: "Печать документов, виртуальный принтер PDF и сканеры",
+        title_ru: "Принтер / PDF",
+        title_en: "Printer / PDF",
+        description_ru: "Печать документов, виртуальный принтер PDF и сканеры",
+        description_en: "Document printing, virtual PDF printer, and WIA scanners",
         services: &[
             "Spooler",
             "PrintNotify",
