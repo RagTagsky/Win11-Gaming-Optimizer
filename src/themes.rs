@@ -1681,7 +1681,8 @@ mod tests {
         assert_eq!(loaded_explicit.language, AppLanguage::Ru);
 
         let ro = ThemePreferences::load_readonly(Some(&tmp_dir));
-        assert_eq!(ro.language, detect_system_language());
+        // ui_settings.json saved above carries an explicit language, which wins over the system locale
+        assert_eq!(ro.language, AppLanguage::Ru);
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
