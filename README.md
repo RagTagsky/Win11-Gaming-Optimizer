@@ -44,7 +44,7 @@ if ($actual -eq $expected.ToLower()) { Start-Process "$env:TEMP\UltraGamingMode.
 - **`UltraGamingMode.exe`** — портативная версия в одном файле (не требует установки, все скрипты и конфиги вшиты внутрь).
 - **`UltraGamingMode-Setup.exe`** / **`UltraGamingMode.msi`** — классические установщики NSIS и WiX с ярлыками в меню «Пуск».
 - **Безопасный демо-просмотр без прав администратора (`--demo-mode`):** `UltraGamingMode.exe --demo-mode` открывает интерфейс на тестовых данных без запроса UAC и без каких-либо изменений ОС (подходит для ознакомления и снятия скриншотов).
-- **Winget / Scoop (`TODO`):** локальные манифесты уже подготовлены в [`packaging/`](packaging/README.md) — установка через официальные репозитории `ScoopInstaller/Extras` и `microsoft/winget-pkgs` станет доступна после публикации релиза `v4.3.0` и принятия PR в апстрим.
+- **Winget / Scoop (`TODO`):** локальные манифесты уже подготовлены в [`packaging/`](packaging/README.md) — установка через официальные репозитории `ScoopInstaller/Extras` и `microsoft/winget-pkgs` станет доступна после принятия PR в апстрим.
 
 ---
 
@@ -145,7 +145,7 @@ if ($actual -eq $expected.ToLower()) { Start-Process "$env:TEMP\UltraGamingMode.
      Get-FileHash .\UltraGamingMode.exe -Algorithm SHA256
      gh attestation verify .\UltraGamingMode.exe --repo RagTagsky/Win11-Gaming-Optimizer
      ```
-   - **VirusTotal (`v4.3.0`):** *`TODO`: прямые ссылки на отчёты VirusTotal для `UltraGamingMode.exe`, `UltraGamingMode-Setup.exe` и `UltraGamingMode.msi` будут добавлены сразу после публикации релиза `v4.3.0`.* Подробнее о том, почему эвристика AV иногда реагирует на неподписанные системные утилиты, читайте в [SECURITY.md](SECURITY.md).
+   - **VirusTotal (`SHA-256`):** прямые ссылки проверки по хэшу `https://www.virustotal.com/gui/file/<sha256>` для `UltraGamingMode.exe`, `UltraGamingMode-Setup.exe` и `UltraGamingMode.msi` автоматически публикуются в описании каждого релиза на [GitHub Releases](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest). Подробнее о том, почему эвристика AV иногда реагирует на неподписанные системные утилиты, читайте в [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -275,7 +275,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1
 cargo build --release
 
 # Полная упаковка релиза (.bin\UltraGamingMode.exe, Setup.exe, .msi и SHA256SUMS.txt)
-.\Build-Release.ps1 -Tag v4.3.0
+.\Build-Release.ps1 -Tag v4.3.1
 ```
 
 </details>

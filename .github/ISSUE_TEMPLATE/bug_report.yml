@@ -25,7 +25,7 @@ body:
     id: app-version
     attributes:
       label: "App Version / Версия приложения"
-      placeholder: "v4.3.0"
+      placeholder: "v4.3.1"
     validations:
       required: true
 

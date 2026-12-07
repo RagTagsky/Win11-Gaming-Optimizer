@@ -335,4 +335,131 @@ mod tests {
         assert!(!svcs.all_installed_services.is_empty());
         assert!(!svcs.feature_packs.is_empty());
     }
+
+    #[test]
+    fn test_updater_curl_tls_profiles_and_no_insecure_downgrade() {
+        use crate::backend::updater::{build_curl_github_args, CurlTlsProfile};
+
+        let url = "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/v4.3.1/UltraGamingMode-Setup.exe";
+        for profile in [
+            CurlTlsProfile::ModernBestEffort,
+            CurlTlsProfile::ModernLegacyNoFlag,
+            CurlTlsProfile::Tls12Http11BestEffort,
+            CurlTlsProfile::Tls12Http11LegacyNoFlag,
+        ] {
+            let args = build_curl_github_args("-fsSL", profile, "6", "180", &["-o", "pkg.part"], url);
+            assert_eq!(args[0], "-q");
+            assert_eq!(args[1], "-fsSL");
+            assert!(args.windows(2).any(|w| w == ["--proto", "=https"]));
+            assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]));
+            assert!(args.windows(2).any(|w| w == ["--connect-timeout", "10"]));
+            assert!(args.windows(2).any(|w| w == ["--", url]));
+            for forbidden in ["-k", "--insecure", "--ssl-no-revoke"] {
+                assert!(
+                    !args.iter().any(|a| a == forbidden),
+                    "forbidden TLS-weakening flag '{}' found in {:?}",
+                    forbidden,
+                    profile
+                );
+            }
+        }
+
+        let modern = build_curl_github_args(
+            "-fsSL",
+            CurlTlsProfile::ModernBestEffort,
+            "6",
+            "180",
+            &[],
+            url,
+        );
+        assert!(modern.iter().any(|a| a == "--ssl-revoke-best-effort"));
+        assert!(!modern.iter().any(|a| a == "--http1.1"));
+
+        let tls12 = build_curl_github_args(
+            "-fsSL",
+            CurlTlsProfile::Tls12Http11BestEffort,
+            "6",
+            "180",
+            &[],
+            url,
+        );
+        assert!(tls12.iter().any(|a| a == "--ssl-revoke-best-effort"));
+        assert!(tls12.iter().any(|a| a == "--tlsv1.2"));
+        assert!(tls12.windows(2).any(|w| w == ["--tls-max", "1.2"]));
+        assert!(tls12.iter().any(|a| a == "--http1.1"));
+
+        let legacy = build_curl_github_args(
+            "-fsSL",
+            CurlTlsProfile::Tls12Http11LegacyNoFlag,
+            "6",
+            "180",
+            &[],
+            url,
+        );
+        assert!(!legacy.iter().any(|a| a == "--ssl-revoke-best-effort"));
+        assert!(!legacy.iter().any(|a| a == "--tls-max"));
+        assert!(legacy.iter().any(|a| a == "--tlsv1.2"));
+        assert!(legacy.iter().any(|a| a == "--http1.1"));
+    }
+
+    #[test]
+    fn test_bilingual_release_notes_preview_and_updater_errors() {
+        let bilingual_notes = concat!(
+            "- Повышена устойчивость автообновления через GitHub CDN (Schannel TLS / DPI)\n",
+            "- Полировка тактического режима HUD и двуязычных уведомлений RU / EN\n",
+            "- Hardened GitHub CDN self-updater TLS resilience and Tactical HUD micro-polish\n",
+            "\n",
+            "### Проверка по SHA-256 на VirusTotal / VirusTotal Hash Lookup\n",
+            "- `UltraGamingMode.exe`: https://www.virustotal.com/gui/file/deadbeef\n"
+        );
+        assert_eq!(
+            format_release_notes_preview_lang(bilingual_notes, AppLanguage::Ru),
+            "- Повышена устойчивость автообновления через GitHub CDN (Schannel TLS / DPI)\n- Полировка тактического режима HUD и двуязычных уведомлений RU / EN"
+        );
+        assert_eq!(
+            format_release_notes_preview_lang(bilingual_notes, AppLanguage::En),
+            "- Hardened GitHub CDN self-updater TLS resilience and Tactical HUD micro-polish"
+        );
+
+        // Monolingual fallbacks never return empty when notes only exist in one language
+        let ru_only = "- Исправлена задержка системного таймера";
+        assert_eq!(
+            format_release_notes_preview_lang(ru_only, AppLanguage::En),
+            ru_only
+        );
+        let en_only = "- Improved standby memory purge responsiveness";
+        assert_eq!(
+            format_release_notes_preview_lang(en_only, AppLanguage::Ru),
+            en_only
+        );
+
+        let schannel_err =
+            "curl: (35) schannel: failed to receive handshake, SSL/TLS connection failed";
+        let msg_ru = format_curl_failure_lang(schannel_err, Some(35), 3, AppLanguage::Ru);
+        let msg_en = format_curl_failure_lang(schannel_err, Some(35), 3, AppLanguage::En);
+        assert!(msg_ru.contains("TLS") && msg_ru.contains("GitHub Releases") && msg_ru.contains("curl: (35)"));
+        assert!(msg_en.contains("TLS") && msg_en.contains("GitHub Releases") && msg_en.contains("curl: (35)"));
+
+        let timeout_en = format_curl_failure_lang("", Some(28), 3, AppLanguage::En);
+        assert!(timeout_en.contains("timed out") && timeout_en.contains("curl exit Some(28)"));
+
+        let bad_url_en = validate_release_update_urls_lang(
+            "https://evil.example.com/UltraGamingMode.exe",
+            "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/v9.9.0/SHA256SUMS.txt",
+            "UltraGamingMode.exe",
+            "4.3.0",
+            AppLanguage::En,
+        )
+        .unwrap_err();
+        assert!(bad_url_en.contains("GitHub"));
+
+        let bad_hash_en = verify_sha256_manifest_lang(
+            "0000000000000000000000000000000000000000000000000000000000000000  UltraGamingMode.exe\n",
+            "UltraGamingMode.exe",
+            b"MZ_payload",
+            AppLanguage::En,
+        )
+        .unwrap_err();
+        assert!(bad_hash_en.contains("SHA-256 checksum mismatch"));
+    }
 }

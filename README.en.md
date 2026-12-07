@@ -44,7 +44,7 @@ Or download directly from [**GitHub Releases**](https://github.com/RagTagsky/Win
 - **`UltraGamingMode.exe`** — single-file portable executable (no installation required, all runtime assets embedded).
 - **`UltraGamingMode-Setup.exe`** / **`UltraGamingMode.msi`** — native NSIS and WiX installers.
 - **Zero-Elevation Preview (`--demo-mode`):** Run `UltraGamingMode.exe --demo-mode` (or `--demo-mode --lang=en`) to explore the full UI, Dry-Run tab, and themes safely without UAC prompts or touching host settings.
-- **Winget / Scoop (`TODO`):** Manifest templates live in [`packaging/`](packaging/README.md); upstream submissions to `ScoopInstaller/Extras` and `microsoft/winget-pkgs` are queued once `v4.3.0` release checksums are published.
+- **Winget / Scoop (`TODO`):** Manifest templates live in [`packaging/`](packaging/README.md); upstream submissions to `ScoopInstaller/Extras` and `microsoft/winget-pkgs` are queued pending upstream PR review.
 
 ---
 
@@ -140,7 +140,7 @@ Captured with the **Source 2** engine profiler across an identical 121-second 5v
    Get-FileHash .\UltraGamingMode.exe -Algorithm SHA256
    gh attestation verify .\UltraGamingMode.exe --repo RagTagsky/Win11-Gaming-Optimizer
    ```
-   - **VirusTotal (`v4.3.0`):** *`TODO`: direct VirusTotal scan links for `UltraGamingMode.exe`, `UltraGamingMode-Setup.exe`, and `UltraGamingMode.msi` will be linked once `v4.3.0` is published.* See [SECURITY.md](SECURITY.md) for why unsigned low-level Windows tools can trigger heuristics and how to audit every binary.
+   - **VirusTotal (`SHA-256`):** Direct SHA-256 hash lookup links (`https://www.virustotal.com/gui/file/<sha256>`) for `UltraGamingMode.exe`, `UltraGamingMode-Setup.exe`, and `UltraGamingMode.msi` are published automatically in every [GitHub Release](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest). See [SECURITY.md](SECURITY.md) for why unsigned low-level Windows tools can trigger heuristics and how to audit every binary.
 
 ---
 
@@ -225,7 +225,7 @@ cargo test
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1
 
 # Build release portable binary & installers
-.\Build-Release.ps1 -Tag v4.3.0
+.\Build-Release.ps1 -Tag v4.3.1
 ```
 
 </details>

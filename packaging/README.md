@@ -2,16 +2,16 @@
 
 **🇷🇺 Русский (основной)** · [🇺🇸 English](#english-guide)
 
-Шаблоны в каталоге `packaging/` готовы к отправке в официальные репозитории пакетов **после публикации релиза `v4.3.0` на GitHub Releases**. До принятия PR в апстрим вместо фиктивных хэшей в манифестах стоят явные заполнители `TODO`.
+Шаблоны в каталоге `packaging/` готовы к отправке в официальные репозитории пакетов **после публикации релиза `v4.3.1` на GitHub Releases**. До принятия PR в апстрим вместо фиктивных хэшей в манифестах стоят явные заполнители `TODO`.
 
 ---
 
-## 1. Обновление SHA-256 после публикации релиза `v4.3.0`
+## 1. Обновление SHA-256 после публикации релиза `v4.3.1`
 
 Скачайте `SHA256SUMS.txt` со страницы релиза или сгенерируйте команды подстановки в PowerShell:
 
 ```powershell
-$tag = "v4.3.0"
+$tag = "v4.3.1"
 $sums = (Invoke-WebRequest "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/$tag/SHA256SUMS.txt" -UseBasicParsing).Content
 $sums
 ```
@@ -39,18 +39,18 @@ $sums
    winget settings --enable LocalManifestFiles
    winget install --manifest .\packaging\winget\
    ```
-4. Разместите файлы в форке [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs) по пути `manifests/r/RagTagsky/UltraGamingMode/4.3.0/` и откройте Pull Request (либо используйте `wingetcreate submit`).
+4. Разместите файлы в форке [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs) по пути `manifests/r/RagTagsky/UltraGamingMode/4.3.1/` и откройте Pull Request (либо используйте `wingetcreate submit`).
 
 ---
 
 <a id="english-guide"></a>
 ## English Guide
 
-The manifests under `packaging/` are pre-configured templates ready for submission to **ScoopInstaller/Extras** and **microsoft/winget-pkgs** once the `v4.3.0` GitHub Release is published. Explicit `TODO` placeholders are used until real release hashes exist.
+The manifests under `packaging/` are pre-configured templates ready for submission to **ScoopInstaller/Extras** and **microsoft/winget-pkgs** once the `v4.3.1` GitHub Release is published. Explicit `TODO` placeholders are used until real release hashes exist.
 
 ### 1. Fetch Real SHA-256 Checksums
 ```powershell
-$tag = "v4.3.0"
+$tag = "v4.3.1"
 (Invoke-WebRequest "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/$tag/SHA256SUMS.txt" -UseBasicParsing).Content
 ```
 
@@ -62,4 +62,4 @@ $tag = "v4.3.0"
 ### 3. Winget (`microsoft/winget-pkgs`)
 1. Replace both `TODO_REPLACE_WITH_64_CHAR_SHA256` placeholders in `packaging/winget/RagTagsky.UltraGamingMode.installer.yaml` with the uppercase 64-character SHA-256 hashes of `UltraGamingMode-Setup.exe` and `UltraGamingMode.msi`.
 2. Validate with `winget validate --manifest .\packaging\winget\`.
-3. Copy the 4 YAML files into `manifests/r/RagTagsky/UltraGamingMode/4.3.0/` in a fork of `microsoft/winget-pkgs` and open a Pull Request.
+3. Copy the 4 YAML files into `manifests/r/RagTagsky/UltraGamingMode/4.3.1/` in a fork of `microsoft/winget-pkgs` and open a Pull Request.

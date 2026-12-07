@@ -73,8 +73,8 @@ export component DashboardView inherits Rectangle {
     in property <string> dpc-latency: ThemeTokens.is-en ? "Threaded DPC (optimal)" : "Потоковый DPC (оптимально)";
     in property <string> mpo-status: ThemeTokens.is-en ? "Native DWM pipeline (flicker-free)" : "Штатный конвейер DWM (без мерцания)";
     in property <string> timer-resolution: ThemeTokens.is-en ? "1.000 ms (default)" : "1.000 мс (штатный)";
-    in property <string> app-version: "4.3.0";
-    in property <string> latest-version: "4.3.0";
+    in property <string> app-version: "4.3.1";
+    in property <string> latest-version: "4.3.1";
     in property <bool> has-update: false;
     in property <bool> is-checking-updates: false;
     in property <bool> is-installing-update: false;
@@ -428,7 +428,7 @@ export component DashboardView inherits Rectangle {
 
                     // RestoringPending Banner
                     if root.mode == "RestoringPending" : Rectangle {
-                        border-radius: 8px;
+                        border-radius: ThemeTokens.hud-mode ? 4px : 8px;
                         background: ThemeTokens.status-warn-soft;
                         border-width: 1px;
                         border-color: ThemeTokens.status-warn-border;
@@ -454,7 +454,7 @@ export component DashboardView inherits Rectangle {
                                 alignment: center;
                                 Rectangle {
                                     height: 32px;
-                                    border-radius: 7px;
+                                    border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                                     opacity: root.is-busy ? 0.55 : 1.0;
                                     background: fin-ta.pressed ? ThemeTokens.bg-active : (fin-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-surface);
                                     border-width: 1px;
@@ -652,7 +652,7 @@ export component DashboardView inherits Rectangle {
                             alignment: center;
                             Rectangle {
                                 height: 26px;
-                                border-radius: 7px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                                 background: ThemeTokens.bg-elevated;
                                 border-width: 1px;
                                 border-color: ThemeTokens.border-subtle;
@@ -1188,7 +1188,7 @@ export component DashboardView inherits Rectangle {
 
                             if root.has-update || root.is-installing-update : Rectangle {
                                 height: 32px;
-                                border-radius: 7px;
+                                border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                                 background: (root.is-installing-update || root.is-checking-updates || root.is-busy) ? ThemeTokens.bg-elevated : (inst-ta.pressed ? ThemeTokens.accent-solid-active : (inst-ta.has-hover ? ThemeTokens.accent-solid-hover : ThemeTokens.accent-solid));
                                 border-width: 1px;
                                 border-color: inst-fs.has-focus ? ThemeTokens.focus-ring : ((root.is-installing-update || root.is-checking-updates || root.is-busy) ? ThemeTokens.border-subtle : ThemeTokens.accent-solid);

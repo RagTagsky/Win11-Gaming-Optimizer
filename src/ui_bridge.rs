@@ -856,34 +856,44 @@ fn default_update_status_text(lang: AppLanguage) -> String {
 
 fn refresh_update_status_text(state: &UiAppState, window: &MainWindow) {
     let lang = state.lang();
+    if let Some(ref info) = state.latest_update_info {
+        let preview = if info.has_update {
+            backend::format_release_notes_preview_lang(&info.release_notes, lang)
+        } else {
+            String::new()
+        };
+        window.set_update_release_notes(SharedString::from(preview));
+    }
     if window.get_is_checking_updates() || window.get_is_installing_update() {
         return;
     }
     if let Some(ref info) = state.latest_update_info {
-        let msg = if info.has_update {
-            match lang {
-                AppLanguage::En => format!(
-                    "Update available: v{} (current v{}).",
-                    info.latest_version, info.current_version
-                ),
-                AppLanguage::Ru => format!(
-                    "Доступно обновление v{} (текущая v{}).",
-                    info.latest_version, info.current_version
-                ),
-            }
-        } else {
-            match lang {
-                AppLanguage::En => format!(
-                    "Up to date: v{} (latest release v{}).",
-                    info.current_version, info.latest_version
-                ),
-                AppLanguage::Ru => format!(
-                    "Установлена актуальная версия v{} (последний релиз v{}).",
-                    info.current_version, info.latest_version
-                ),
-            }
-        };
-        window.set_update_status_text(SharedString::from(msg));
+        if !window.get_update_is_error() {
+            let msg = if info.has_update {
+                match lang {
+                    AppLanguage::En => format!(
+                        "Update available: v{} (current v{}).",
+                        info.latest_version, info.current_version
+                    ),
+                    AppLanguage::Ru => format!(
+                        "Доступно обновление v{} (текущая v{}).",
+                        info.latest_version, info.current_version
+                    ),
+                }
+            } else {
+                match lang {
+                    AppLanguage::En => format!(
+                        "Up to date: v{} (latest release v{}).",
+                        info.current_version, info.latest_version
+                    ),
+                    AppLanguage::Ru => format!(
+                        "Установлена актуальная версия v{} (последний релиз v{}).",
+                        info.current_version, info.latest_version
+                    ),
+                }
+            };
+            window.set_update_status_text(SharedString::from(msg));
+        }
     } else if !window.get_update_is_error() {
         window.set_update_status_text(SharedString::from(default_update_status_text(lang)));
     }
@@ -2209,11 +2219,12 @@ pub fn run_native_app() {
             if reject_if_demo(&w) || w.get_is_checking_updates() || w.get_is_installing_update() {
                 return;
             }
+            let req_lang = state.lock().unwrap().lang();
             w.set_is_checking_updates(true);
             let weak_bg = weak.clone();
             let state_bg = state.clone();
             std::thread::spawn(move || {
-                let res = backend::check_for_updates_sync();
+                let res = backend::check_for_updates_sync_lang(req_lang);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_is_checking_updates(false);
@@ -2222,7 +2233,10 @@ pub fn run_native_app() {
                         match res {
                             Ok(info) => {
                                 let preview = if info.has_update {
-                                    backend::format_release_notes_preview(&info.release_notes)
+                                    backend::format_release_notes_preview_lang(
+                                        &info.release_notes,
+                                        lang,
+                                    )
                                 } else {
                                     String::new()
                                 };
@@ -2301,15 +2315,19 @@ pub fn run_native_app() {
             let state_bg = state.clone();
             std::thread::spawn(move || {
                 let weak_prog = weak_bg.clone();
-                let res = backend::prepare_verified_update_sync(cached_info, move |stage_msg| {
-                    let msg_owned = stage_msg.to_string();
-                    let weak_ui = weak_prog.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = weak_ui.upgrade() {
-                            w.set_update_status_text(SharedString::from(&msg_owned));
-                        }
-                    });
-                });
+                let res = backend::prepare_verified_update_sync_lang(
+                    cached_info,
+                    lang,
+                    move |stage_msg| {
+                        let msg_owned = stage_msg.to_string();
+                        let weak_ui = weak_prog.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = weak_ui.upgrade() {
+                                w.set_update_status_text(SharedString::from(&msg_owned));
+                            }
+                        });
+                    },
+                );
 
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(w) = weak_bg.upgrade() else { return };
@@ -2331,7 +2349,7 @@ pub fn run_native_app() {
                                 state_bg.lock().unwrap().push_log(&w, "warn", warn_msg);
                                 return;
                             }
-                            match backend::spawn_detached_update_applier(&prepared) {
+                            match backend::spawn_detached_update_applier_lang(&prepared, ui_lang) {
                                 Ok(()) => {
                                     let msg = match ui_lang {
                                         AppLanguage::En => format!(
@@ -2373,7 +2391,8 @@ pub fn run_native_app() {
         let state_auto = state.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(1500));
-            if let Ok(info) = backend::check_for_updates_sync() {
+            let auto_lang = state_auto.lock().unwrap().lang();
+            if let Ok(info) = backend::check_for_updates_sync_lang(auto_lang) {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_auto.upgrade() {
                         if w.get_is_installing_update() || w.get_is_checking_updates() {
@@ -2382,7 +2401,7 @@ pub fn run_native_app() {
                         let mut st = state_auto.lock().unwrap();
                         let lang = st.lang();
                         let preview = if info.has_update {
-                            backend::format_release_notes_preview(&info.release_notes)
+                            backend::format_release_notes_preview_lang(&info.release_notes, lang)
                         } else {
                             String::new()
                         };

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Automated build and release packaging orchestrator for Ultra Gaming Mode v4.3.0.
+    Automated build and release packaging orchestrator for Ultra Gaming Mode v4.3.1.
     Terminates running instances, compiles native Rust/Slint release via cargo build --release,
     populates .bin/UltraGamingMode.exe and root UltraGamingMode.exe, packages native
     UltraGamingMode-Setup.exe (NSIS) and UltraGamingMode.msi (WiX), and writes SHA256SUMS.txt.
@@ -9,7 +9,7 @@
 param(
     [switch]$SkipBuild,
     [switch]$CreateGhRelease,
-    [string]$Tag = "v4.3.0"
+    [string]$Tag = "v4.3.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,7 +29,7 @@ if (-not (Test-Path $binDir)) {
 
 $cleanVersion = ($Tag -replace '^[vV]', '')
 if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
-    $cleanVersion = "4.3.0"
+    $cleanVersion = "4.3.1"
 }
 
 Write-Host "=====================================================" -ForegroundColor Cyan
@@ -173,10 +173,12 @@ $binFiles = Get-ChildItem -Path $binDir -File -ErrorAction SilentlyContinue |
     Sort-Object Name
 $checksumFile = Join-Path $binDir "SHA256SUMS.txt"
 $hashLines = [System.Collections.Generic.List[string]]::new()
+$vtLines = [System.Collections.Generic.List[string]]::new()
 
 foreach ($f in $binFiles) {
     $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     $hashLines.Add("$hash  $($f.Name)")
+    $vtLines.Add("- ``$($f.Name)``: https://www.virustotal.com/gui/file/$hash")
     Write-Host "  $($f.Name): $hash" -ForegroundColor Gray
 }
 
@@ -191,15 +193,14 @@ if ($hashLines.Count -gt 0) {
 # 7. Optional GitHub Release creation/update
 if ($CreateGhRelease) {
     $notesList = [System.Collections.Generic.List[string]]::new()
-    $notesList.Add(([regex]::Unescape('- \u0414\u0432\u0443\u044f\u0437\u044b\u0447\u043d\u044b\u0439 \u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441 RU / EN (\u0440\u0443\u0441\u0441\u043a\u0438\u0439 \u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e, \u0430\u0432\u0442\u043e\u043e\u043f\u0440\u0435\u0434\u0435\u043b\u0435\u043d\u0438\u0435 \u043b\u043e\u043a\u0430\u043b\u0438 Windows \u043f\u0440\u0438 \u043f\u0435\u0440\u0432\u043e\u043c \u0437\u0430\u043f\u0443\u0441\u043a\u0435, \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u044c \u0432 \u0437\u0430\u0433\u043e\u043b\u043e\u0432\u043a\u0435 \u0438 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0430\u0445)')))
-    $notesList.Add(([regex]::Unescape('- \u041f\u0440\u0435\u0434\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0439 (Dry-Run), \u043e\u043a\u043d\u043e \u00ab\u041e \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0435\u00bb, \u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435 \u043e\u0431\u0435\u0437\u043b\u0438\u0447\u0435\u043d\u043d\u043e\u0433\u043e \u043e\u0442\u0447\u0451\u0442\u0430 \u0434\u043b\u044f Discord / Reddit \u0438 \u0440\u0435\u0436\u0438\u043c --demo-mode \u0431\u0435\u0437 UAC')))
-    $notesList.Add("- Bilingual RU/EN UI (auto-detects Windows locale on first run), Preview Changes (Dry-Run), About overlay, anonymized Copy Benchmark Report, and non-elevated --demo-mode")
+    $notesList.Add(([regex]::Unescape('- \u0423\u0441\u0442\u043e\u0439\u0447\u0438\u0432\u043e\u0435 \u0430\u0432\u0442\u043e\u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0447\u0435\u0440\u0435\u0437 GitHub CDN (\u043e\u0431\u0445\u043e\u0434 \u0441\u0431\u043e\u0435\u0432 Schannel TLS / CRL / DPI \u0441 \u0430\u0432\u0442\u043e\u043f\u043e\u0432\u0442\u043e\u0440\u043e\u043c \u0438 \u0440\u0435\u0437\u0435\u0440\u0432\u043d\u044b\u043c \u043f\u0440\u043e\u0444\u0438\u043b\u0435\u043c TLS 1.2)')))
+    $notesList.Add(([regex]::Unescape('- \u0414\u0432\u0443\u044f\u0437\u044b\u0447\u043d\u0430\u044f \u0444\u0438\u043b\u044c\u0442\u0440\u0430\u0446\u0438\u044f \u0437\u0430\u043c\u0435\u0442\u043e\u043a \u0440\u0435\u043b\u0438\u0437\u0430 (RU / EN), \u043f\u043e\u043b\u043d\u0430\u044f \u043b\u043e\u043a\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f \u0441\u0442\u0430\u0442\u0443\u0441\u043e\u0432 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u0438 \u043f\u043e\u043b\u0438\u0440\u043e\u0432\u043a\u0430 \u0443\u0433\u043b\u043e\u0432 \u0442\u0430\u043a\u0442\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0440\u0435\u0436\u0438\u043c\u0430 HUD')))
+    $notesList.Add("- Hardened GitHub CDN self-updater TLS/DPI resilience (--ssl-revoke-best-effort + TLS 1.2 retry fallback), bilingual RU/EN updater status & release notes filtering, and Tactical HUD corner polish")
     $notesList.Add("")
-    $notesList.Add("### VirusTotal Scan Links (TODO)")
-    $notesList.Add("<!-- TODO: Replace placeholders with actual VirusTotal URLs after publishing v$cleanVersion -->")
-    $notesList.Add('- ``UltraGamingMode.exe``: TODO_VIRUSTOTAL_PORTABLE_URL')
-    $notesList.Add('- ``UltraGamingMode-Setup.exe``: TODO_VIRUSTOTAL_SETUP_URL')
-    $notesList.Add('- ``UltraGamingMode.msi``: TODO_VIRUSTOTAL_MSI_URL')
+    $notesList.Add(([regex]::Unescape('### \u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u043e SHA-256 \u043d\u0430 VirusTotal / VirusTotal SHA-256 Lookup')))
+    foreach ($vt in $vtLines) {
+        $notesList.Add($vt)
+    }
     $notesList.Add("")
     $notesList.Add(([regex]::Unescape('### \u0424\u0430\u0439\u043b\u044b, SHA-256 \u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u043e\u0434\u043b\u0438\u043d\u043d\u043e\u0441\u0442\u0438 / Checksums & Provenance')))
     foreach ($hl in $hashLines) {

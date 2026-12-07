@@ -27,7 +27,7 @@ component ThemePreviewCard inherits Rectangle {
 
     fs := FocusScope {
         key-pressed(event) => {
-            if (event.text == " " || event.text == "\n") {
+            if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
                 root.clicked-theme(root.card.id);
                 return accept;
             }
@@ -743,7 +743,7 @@ export component SettingsView inherits Rectangle {
 
                         Rectangle {
                             height: 30px;
-                            border-radius: 7px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                             opacity: root.autostart-enabled ? 1.0 : 0.45;
                             background: root.autostart-start-in-tray ? ThemeTokens.accent-soft : (tray-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
@@ -775,7 +775,7 @@ export component SettingsView inherits Rectangle {
 
                         Rectangle {
                             height: 30px;
-                            border-radius: 7px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                             opacity: root.autostart-enabled ? 1.0 : 0.45;
                             background: !root.autostart-start-in-tray ? ThemeTokens.accent-soft : (win-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;
@@ -807,7 +807,7 @@ export component SettingsView inherits Rectangle {
 
                         if root.autostart-path-mismatch : Rectangle {
                             height: 30px;
-                            border-radius: 7px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                             background: fix-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.status-warn-soft;
                             border-width: 1px;
                             border-color: ThemeTokens.status-warn-border;
@@ -951,7 +951,7 @@ export component SettingsView inherits Rectangle {
                             { val: 4096, label-ru: "4 ГБ", label-en: "4 GB" },
                         ] : Rectangle {
                             height: 30px;
-                            border-radius: 7px;
+                            border-radius: ThemeTokens.hud-mode ? 4px : 7px;
                             opacity: root.auto-purge-ram-in-gaming ? 1.0 : 0.45;
                             background: root.auto-purge-ram-threshold-mb == thresh.val ? ThemeTokens.accent-soft : (th-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated);
                             border-width: 1px;

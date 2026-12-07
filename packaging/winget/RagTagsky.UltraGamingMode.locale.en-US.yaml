@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: RagTagsky.UltraGamingMode
-PackageVersion: 4.3.0
+PackageVersion: 4.3.1
 PackageLocale: en-US
 Publisher: RagTagsky
 PublisherUrl: https://github.com/RagTagsky
@@ -29,6 +29,6 @@ Tags:
   - rust
   - slint
   - standby-ram
-ReleaseNotesUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/tag/v4.3.0
+ReleaseNotesUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/tag/v4.3.1
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0

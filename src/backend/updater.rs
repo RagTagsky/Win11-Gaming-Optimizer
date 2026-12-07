@@ -27,23 +27,56 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
     }
 }
 
-pub fn format_release_notes_preview(raw_notes: &str) -> String {
-    let mut preview = Vec::with_capacity(3);
+fn contains_cyrillic(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '\u{0400}'..='\u{04FF}'))
+}
+
+pub fn format_release_notes_preview_lang(
+    raw_notes: &str,
+    lang: crate::themes::AppLanguage,
+) -> String {
+    let mut candidates = Vec::new();
     for raw_line in raw_notes.lines() {
         let line = raw_line.trim();
         if line.is_empty() || line == "---" {
             continue;
         }
         let lower = line.to_ascii_lowercase();
-        if line.starts_with('#') || lower.contains("sha-256") || lower.contains("sha256sums") {
+        if line.starts_with('#')
+            || line.starts_with("<!--")
+            || lower.contains("sha-256")
+            || lower.contains("sha256sums")
+        {
             break;
         }
-        preview.push(line);
-        if preview.len() == 3 {
-            break;
-        }
+        candidates.push(line);
     }
-    preview.join("\n")
+
+    let has_ru = candidates.iter().any(|l| contains_cyrillic(l));
+    let has_en = candidates.iter().any(|l| !contains_cyrillic(l));
+
+    let filtered: Vec<&str> = if has_ru && has_en {
+        match lang {
+            crate::themes::AppLanguage::Ru => candidates
+                .into_iter()
+                .filter(|l| contains_cyrillic(l))
+                .take(3)
+                .collect(),
+            crate::themes::AppLanguage::En => candidates
+                .into_iter()
+                .filter(|l| !contains_cyrillic(l))
+                .take(3)
+                .collect(),
+        }
+    } else {
+        candidates.into_iter().take(3).collect()
+    };
+
+    filtered.join("\n")
+}
+
+pub fn format_release_notes_preview(raw_notes: &str) -> String {
+    format_release_notes_preview_lang(raw_notes, crate::themes::AppLanguage::Ru)
 }
 
 pub fn is_allowed_github_url(url: &str) -> bool {
@@ -123,56 +156,130 @@ pub(crate) fn extract_release_download_file(url: &str, tag: &str) -> Option<Stri
     Some(file_part.to_string())
 }
 
+pub fn validate_release_update_urls_lang(
+    installer_url: &str,
+    checksum_url: &str,
+    expected_file_name: &str,
+    current_version: &str,
+    lang: crate::themes::AppLanguage,
+) -> Result<String, String> {
+    let is_en = lang.is_en();
+    if !is_allowed_github_url(installer_url) || !is_allowed_github_url(checksum_url) {
+        return Err(if is_en {
+            "Release URL failed trusted GitHub origin verification.".to_string()
+        } else {
+            "URL релиза не проходит проверку доверенного источника GitHub.".to_string()
+        });
+    }
+    if !is_safe_asset_filename(expected_file_name) {
+        return Err(if is_en {
+            "Invalid installer asset filename.".to_string()
+        } else {
+            "Недопустимое имя файла установщика.".to_string()
+        });
+    }
+
+    let tag_inst = extract_release_download_tag(installer_url).ok_or_else(|| {
+        if is_en {
+            "Installer URL must match /releases/download/<tag>/<file>.".to_string()
+        } else {
+            "URL установщика должен указывать на /releases/download/<tag>/<file>.".to_string()
+        }
+    })?;
+    let tag_sum = extract_release_download_tag(checksum_url).ok_or_else(|| {
+        if is_en {
+            "SHA256SUMS.txt URL must match /releases/download/<tag>/SHA256SUMS.txt.".to_string()
+        } else {
+            "URL SHA256SUMS.txt должен указывать на /releases/download/<tag>/SHA256SUMS.txt."
+                .to_string()
+        }
+    })?;
+
+    if tag_inst != tag_sum {
+        return Err(if is_en {
+            format!(
+                "Release tag mismatch between installer ('{}') and SHA256SUMS.txt ('{}').",
+                tag_inst, tag_sum
+            )
+        } else {
+            format!(
+                "Несовпадение тегов релиза между установщиком ('{}') и SHA256SUMS.txt ('{}').",
+                tag_inst, tag_sum
+            )
+        });
+    }
+    if !is_newer_version(tag_inst, current_version) {
+        return Err(if is_en {
+            format!(
+                "Refusing downgrade or reinstall: release '{}' is not newer than current '{}'.",
+                tag_inst, current_version
+            )
+        } else {
+            format!(
+                "Отказ от понижения или повторной установки версии: релиз '{}' не новее текущей '{}'.",
+                tag_inst, current_version
+            )
+        });
+    }
+
+    let inst_file = extract_release_download_file(installer_url, tag_inst).ok_or_else(|| {
+        if is_en {
+            "Invalid file path in installer URL.".to_string()
+        } else {
+            "Недопустимый путь файла в URL установщика.".to_string()
+        }
+    })?;
+    if !inst_file.eq_ignore_ascii_case(expected_file_name.trim()) {
+        return Err(if is_en {
+            format!(
+                "URL filename ('{}') does not match expected '{}'.",
+                inst_file, expected_file_name
+            )
+        } else {
+            format!(
+                "Имя файла в URL ('{}') не совпадает с ожидаемым '{}'.",
+                inst_file, expected_file_name
+            )
+        });
+    }
+
+    let sum_file = extract_release_download_file(checksum_url, tag_sum).ok_or_else(|| {
+        if is_en {
+            "Invalid file path in SHA256SUMS.txt URL.".to_string()
+        } else {
+            "Недопустимый путь файла в URL SHA256SUMS.txt.".to_string()
+        }
+    })?;
+    if !sum_file.eq_ignore_ascii_case("SHA256SUMS.txt") {
+        return Err(if is_en {
+            format!(
+                "Checksum URL must point to SHA256SUMS.txt, got '{}'.",
+                sum_file
+            )
+        } else {
+            format!(
+                "URL контрольных сумм должен указывать на SHA256SUMS.txt, получено '{}'.",
+                sum_file
+            )
+        });
+    }
+
+    Ok(tag_inst.to_string())
+}
+
 pub fn validate_release_update_urls(
     installer_url: &str,
     checksum_url: &str,
     expected_file_name: &str,
     current_version: &str,
 ) -> Result<String, String> {
-    if !is_allowed_github_url(installer_url) || !is_allowed_github_url(checksum_url) {
-        return Err("URL релиза не проходит проверку доверенного источника GitHub.".to_string());
-    }
-    if !is_safe_asset_filename(expected_file_name) {
-        return Err("Недопустимое имя файла установщика.".to_string());
-    }
-
-    let tag_inst = extract_release_download_tag(installer_url)
-        .ok_or_else(|| "URL установщика должен указывать на /releases/download/<tag>/<file>.".to_string())?;
-    let tag_sum = extract_release_download_tag(checksum_url)
-        .ok_or_else(|| "URL SHA256SUMS.txt должен указывать на /releases/download/<tag>/SHA256SUMS.txt.".to_string())?;
-
-    if tag_inst != tag_sum {
-        return Err(format!(
-            "Несовпадение тегов релиза между установщиком ('{}') и SHA256SUMS.txt ('{}').",
-            tag_inst, tag_sum
-        ));
-    }
-    if !is_newer_version(tag_inst, current_version) {
-        return Err(format!(
-            "Отказ от понижения или повторной установки версии: релиз '{}' не новее текущей '{}'.",
-            tag_inst, current_version
-        ));
-    }
-
-    let inst_file = extract_release_download_file(installer_url, tag_inst)
-        .ok_or_else(|| "Недопустимый путь файла в URL установщика.".to_string())?;
-    if !inst_file.eq_ignore_ascii_case(expected_file_name.trim()) {
-        return Err(format!(
-            "Имя файла в URL ('{}') не совпадает с ожидаемым '{}'.",
-            inst_file, expected_file_name
-        ));
-    }
-
-    let sum_file = extract_release_download_file(checksum_url, tag_sum)
-        .ok_or_else(|| "Недопустимый путь файла в URL SHA256SUMS.txt.".to_string())?;
-    if !sum_file.eq_ignore_ascii_case("SHA256SUMS.txt") {
-        return Err(format!(
-            "URL контрольных сумм должен указывать на SHA256SUMS.txt, получено '{}'.",
-            sum_file
-        ));
-    }
-
-    Ok(tag_inst.to_string())
+    validate_release_update_urls_lang(
+        installer_url,
+        checksum_url,
+        expected_file_name,
+        current_version,
+        crate::themes::AppLanguage::Ru,
+    )
 }
 
 pub fn is_safe_asset_filename(name: &str) -> bool {
@@ -262,10 +369,11 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex
 }
 
-pub fn verify_sha256_manifest(
+pub fn verify_sha256_manifest_lang(
     manifest_text: &str,
     expected_filename: &str,
     file_bytes: &[u8],
+    lang: crate::themes::AppLanguage,
 ) -> Result<(), String> {
     let mut expected_hash: Option<String> = None;
     for raw_line in manifest_text.trim_start_matches('\u{feff}').lines() {
@@ -290,32 +398,72 @@ pub fn verify_sha256_manifest(
         }
     }
     let expected = expected_hash.ok_or_else(|| {
-        format!(
-            "Файл '{}' не найден в SHA256SUMS.txt — установка отменена по соображениям безопасности.",
-            expected_filename
-        )
+        if lang.is_en() {
+            format!(
+                "File '{}' was not found in SHA256SUMS.txt — installation aborted for security.",
+                expected_filename
+            )
+        } else {
+            format!(
+                "Файл '{}' не найден в SHA256SUMS.txt — установка отменена по соображениям безопасности.",
+                expected_filename
+            )
+        }
     })?;
     let actual = sha256_hex(file_bytes);
     if actual != expected {
-        return Err(format!(
-            "Несовпадение контрольной суммы SHA-256 для '{}': ожидалось {}, получено {}.",
-            expected_filename, expected, actual
-        ));
+        return Err(if lang.is_en() {
+            format!(
+                "SHA-256 checksum mismatch for '{}': expected {}, got {}.",
+                expected_filename, expected, actual
+            )
+        } else {
+            format!(
+                "Несовпадение контрольной суммы SHA-256 для '{}': ожидалось {}, получено {}.",
+                expected_filename, expected, actual
+            )
+        });
     }
     Ok(())
 }
 
-pub fn parse_github_release_json(
+pub fn verify_sha256_manifest(
+    manifest_text: &str,
+    expected_filename: &str,
+    file_bytes: &[u8],
+) -> Result<(), String> {
+    verify_sha256_manifest_lang(
+        manifest_text,
+        expected_filename,
+        file_bytes,
+        crate::themes::AppLanguage::Ru,
+    )
+}
+
+pub fn parse_github_release_json_lang(
     raw_json: &str,
     current_version: &str,
+    lang: crate::themes::AppLanguage,
 ) -> Result<UpdateInfo, String> {
     let val: serde_json::Value = serde_json::from_str(raw_json.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("Ошибка разбора ответа GitHub Releases API: {}", e))?;
+        .map_err(|e| {
+            if lang.is_en() {
+                format!("Failed to parse GitHub Releases API response: {}", e)
+            } else {
+                format!("Ошибка разбора ответа GitHub Releases API: {}", e)
+            }
+        })?;
 
     let tag_raw = val
         .get("tag_name")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "Ответ GitHub API не содержит tag_name".to_string())?;
+        .ok_or_else(|| {
+            if lang.is_en() {
+                "GitHub API response is missing tag_name".to_string()
+            } else {
+                "Ответ GitHub API не содержит tag_name".to_string()
+            }
+        })?;
     let latest_version = tag_raw.trim().trim_start_matches(['v', 'V']).to_string();
     let default_url = format!("https://github.com/{}/releases", GITHUB_REPO);
     let html_url = val
@@ -403,117 +551,355 @@ pub fn parse_github_release_json(
     })
 }
 
+pub fn parse_github_release_json(
+    raw_json: &str,
+    current_version: &str,
+) -> Result<UpdateInfo, String> {
+    parse_github_release_json_lang(raw_json, current_version, crate::themes::AppLanguage::Ru)
+}
+
 pub(crate) fn resolve_curl_exe() -> PathBuf {
     resolve_system32_binary("curl.exe")
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\curl.exe"))
 }
 
-pub fn http_get_text_github(url: &str, timeout_secs: &str) -> Result<String, String> {
-    if !is_allowed_github_url(url) {
-        return Err("URL не прошёл проверку белого списка GitHub.".to_string());
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CurlTlsProfile {
+    ModernBestEffort,
+    ModernLegacyNoFlag,
+    Tls12Http11BestEffort,
+    Tls12Http11LegacyNoFlag,
+}
+
+pub(crate) fn build_curl_github_args(
+    mode_flag: &str,
+    profile: CurlTlsProfile,
+    max_redirs: &str,
+    timeout_secs: &str,
+    extra_args: &[&str],
+    url: &str,
+) -> Vec<String> {
+    let mut args = vec![
+        "-q".to_string(),
+        mode_flag.to_string(),
+        "--proto".to_string(),
+        "=https".to_string(),
+        "--proto-redir".to_string(),
+        "=https".to_string(),
+        "--connect-timeout".to_string(),
+        "10".to_string(),
+    ];
+    match profile {
+        CurlTlsProfile::ModernBestEffort => {
+            args.push("--ssl-revoke-best-effort".to_string());
+        }
+        CurlTlsProfile::ModernLegacyNoFlag => {}
+        CurlTlsProfile::Tls12Http11BestEffort => {
+            args.push("--ssl-revoke-best-effort".to_string());
+            args.push("--tlsv1.2".to_string());
+            args.push("--tls-max".to_string());
+            args.push("1.2".to_string());
+            args.push("--http1.1".to_string());
+        }
+        CurlTlsProfile::Tls12Http11LegacyNoFlag => {
+            args.push("--tlsv1.2".to_string());
+            args.push("--http1.1".to_string());
+        }
     }
-    let curl = resolve_curl_exe();
-    let mut cmd = Command::new(&curl);
-    cmd.args([
-        "-fsSL",
-        "--proto",
-        "=https",
-        "--max-redirs",
-        "5",
-        "--max-time",
-        timeout_secs,
-        "-A",
-        &format!("UltraGamingMode/{}", APP_VERSION),
-        "-H",
-        "Accept: application/vnd.github+json",
-        "--",
-        url,
+    args.extend([
+        "--max-redirs".to_string(),
+        max_redirs.to_string(),
+        "--max-time".to_string(),
+        timeout_secs.to_string(),
+        "-A".to_string(),
+        format!("UltraGamingMode/{}", APP_VERSION),
     ]);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Не удалось запустить curl.exe: {}", e))?;
-    if !output.status.success() {
-        let stderr = decode_powershell_output(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("HTTP-запрос завершился с кодом {:?}", output.status.code())
+    for extra in extra_args {
+        args.push((*extra).to_string());
+    }
+    args.push("--".to_string());
+    args.push(url.to_string());
+    args
+}
+
+pub fn format_curl_failure_lang(
+    raw_stderr: &str,
+    exit_code: Option<i32>,
+    attempts: usize,
+    lang: crate::themes::AppLanguage,
+) -> String {
+    let clean_detail: String = raw_stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let detail = if clean_detail.is_empty() {
+        format!("curl exit {:?}", exit_code)
+    } else {
+        clean_detail
+    };
+    let lower = detail.to_ascii_lowercase();
+    let is_tls = matches!(exit_code, Some(35 | 51 | 58 | 60 | 77 | 83 | 90 | 91))
+        || lower.contains("schannel")
+        || lower.contains("ssl")
+        || lower.contains("tls")
+        || lower.contains("handshake");
+    let is_timeout_or_reset = matches!(exit_code, Some(6 | 7 | 16 | 18 | 28 | 52 | 55 | 56 | 92))
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("connection reset")
+        || lower.contains("receiving data");
+
+    let tries = attempts.max(1);
+    if is_tls {
+        if lang.is_en() {
+            format!(
+                "Secure TLS connection to GitHub CDN failed after {} attempts (possible ISP / DPI interference). Retry or download via 'GitHub Releases'. [{}]",
+                tries, detail
+            )
         } else {
-            stderr
+            format!(
+                "Сбой TLS-соединения с CDN GitHub после {} попыток (возможна фильтрация DPI / провайдера). Повторите попытку или скачайте пакет через «GitHub Releases». [{}]",
+                tries, detail
+            )
+        }
+    } else if is_timeout_or_reset {
+        if lang.is_en() {
+            format!(
+                "Connection to GitHub timed out or was reset after {} attempts. Please retry or open 'GitHub Releases'. [{}]",
+                tries, detail
+            )
+        } else {
+            format!(
+                "Соединение с GitHub прервано или истекло время ожидания (попыток: {}). Повторите попытку или откройте «GitHub Releases». [{}]",
+                tries, detail
+            )
+        }
+    } else if lang.is_en() {
+        format!("GitHub request failed (attempts: {}): {}", tries, detail)
+    } else {
+        format!("Ошибка запроса к GitHub (попыток: {}): {}", tries, detail)
+    }
+}
+
+fn run_curl_github_with_retries<F>(
+    mode_flag: &str,
+    max_redirs: &str,
+    timeout_secs: &str,
+    extra_args: &[&str],
+    url: &str,
+    lang: crate::themes::AppLanguage,
+    mut before_attempt: F,
+) -> Result<std::process::Output, String>
+where
+    F: FnMut(usize, usize),
+{
+    let curl = resolve_curl_exe();
+    let total_attempts = 3usize;
+    let mut modern_flags_supported = true;
+    let mut last_stderr = String::new();
+    let mut last_code: Option<i32> = None;
+    let mut executed_attempts = 0usize;
+
+    for attempt_idx in 0..total_attempts {
+        if attempt_idx == 1 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        } else if attempt_idx >= 2 {
+            std::thread::sleep(std::time::Duration::from_millis(850));
+        }
+
+        before_attempt(attempt_idx + 1, total_attempts);
+        executed_attempts = attempt_idx + 1;
+
+        let profile = match (attempt_idx, modern_flags_supported) {
+            (0 | 1, true) => CurlTlsProfile::ModernBestEffort,
+            (0 | 1, false) => CurlTlsProfile::ModernLegacyNoFlag,
+            (_, true) => CurlTlsProfile::Tls12Http11BestEffort,
+            (_, false) => CurlTlsProfile::Tls12Http11LegacyNoFlag,
+        };
+
+        let mut args = build_curl_github_args(
+            mode_flag,
+            profile,
+            max_redirs,
+            timeout_secs,
+            extra_args,
+            url,
+        );
+        let mut cmd = Command::new(&curl);
+        cmd.args(&args);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let mut output = cmd.output().map_err(|e| {
+            if lang.is_en() {
+                format!("Failed to execute curl.exe: {}", e)
+            } else {
+                format!("Не удалось запустить curl.exe: {}", e)
+            }
+        })?;
+
+        // Fallback for older Windows 10 builds whose System32\curl.exe predates --ssl-revoke-best-effort / --tls-max
+        if output.status.code() == Some(2) && modern_flags_supported {
+            modern_flags_supported = false;
+            before_attempt(attempt_idx + 1, total_attempts);
+            let legacy_profile = if attempt_idx >= 2 {
+                CurlTlsProfile::Tls12Http11LegacyNoFlag
+            } else {
+                CurlTlsProfile::ModernLegacyNoFlag
+            };
+            args = build_curl_github_args(
+                mode_flag,
+                legacy_profile,
+                max_redirs,
+                timeout_secs,
+                extra_args,
+                url,
+            );
+            let mut retry_cmd = Command::new(&curl);
+            retry_cmd.args(&args);
+            #[cfg(target_os = "windows")]
+            retry_cmd.creation_flags(CREATE_NO_WINDOW);
+            output = retry_cmd.output().map_err(|e| {
+                if lang.is_en() {
+                    format!("Failed to execute curl.exe: {}", e)
+                } else {
+                    format!("Не удалось запустить curl.exe: {}", e)
+                }
+            })?;
+        }
+
+        if output.status.success() {
+            return Ok(output);
+        }
+
+        last_code = output.status.code();
+        last_stderr = decode_powershell_output(&output.stderr).trim().to_string();
+
+        // Do not waste retries on deterministic HTTP 403 (rate limit) or 404 responses
+        if last_code == Some(22)
+            && (last_stderr.contains(" 403")
+                || last_stderr.contains(" 404")
+                || last_stderr.ends_with("403")
+                || last_stderr.ends_with("404"))
+        {
+            break;
+        }
+    }
+
+    Err(format_curl_failure_lang(
+        &last_stderr,
+        last_code,
+        executed_attempts,
+        lang,
+    ))
+}
+
+pub fn http_get_text_github_lang(
+    url: &str,
+    timeout_secs: &str,
+    lang: crate::themes::AppLanguage,
+) -> Result<String, String> {
+    if !is_allowed_github_url(url) {
+        return Err(if lang.is_en() {
+            "URL failed GitHub allowlist verification.".to_string()
+        } else {
+            "URL не прошёл проверку белого списка GitHub.".to_string()
         });
     }
+    let output = run_curl_github_with_retries(
+        "-fsSL",
+        "5",
+        timeout_secs,
+        &["-H", "Accept: application/vnd.github+json"],
+        url,
+        lang,
+        |_, _| {},
+    )?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-pub fn http_download_file_github(url: &str, dest_path: &Path) -> Result<(), String> {
+pub fn http_get_text_github(url: &str, timeout_secs: &str) -> Result<String, String> {
+    http_get_text_github_lang(url, timeout_secs, crate::themes::AppLanguage::Ru)
+}
+
+pub fn http_download_file_github_with_progress_lang<F>(
+    url: &str,
+    dest_path: &Path,
+    lang: crate::themes::AppLanguage,
+    mut on_retry: F,
+) -> Result<(), String>
+where
+    F: FnMut(usize, usize),
+{
     if !is_allowed_github_url(url) {
-        return Err("URL скачивания не прошёл проверку белого списка GitHub.".to_string());
-    }
-    let dest_str = dest_path
-        .to_str()
-        .ok_or_else(|| "Недопустимый временный путь скачивания".to_string())?;
-    let curl = resolve_curl_exe();
-    let mut cmd = Command::new(&curl);
-    cmd.args([
-        "-fsSL",
-        "--proto",
-        "=https",
-        "--max-redirs",
-        "6",
-        "--max-time",
-        "180",
-        "-A",
-        &format!("UltraGamingMode/{}", APP_VERSION),
-        "-o",
-        dest_str,
-        "--",
-        url,
-    ]);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Не удалось запустить curl.exe для загрузки: {}", e))?;
-    if !output.status.success() {
-        let stderr = decode_powershell_output(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("Ошибка загрузки (код {:?})", output.status.code())
+        return Err(if lang.is_en() {
+            "Download URL failed GitHub allowlist verification.".to_string()
         } else {
-            stderr
+            "URL скачивания не прошёл проверку белого списка GitHub.".to_string()
         });
     }
+    let dest_str = dest_path.to_str().ok_or_else(|| {
+        if lang.is_en() {
+            "Invalid temporary download file path.".to_string()
+        } else {
+            "Недопустимый временный путь скачивания".to_string()
+        }
+    })?;
+    run_curl_github_with_retries(
+        "-fsSL",
+        "6",
+        "180",
+        &["-o", dest_str],
+        url,
+        lang,
+        |attempt, total| {
+            let _ = std::fs::remove_file(dest_path);
+            if attempt > 1 {
+                on_retry(attempt, total);
+            }
+        },
+    )?;
     Ok(())
 }
 
-pub fn resolve_latest_release_via_redirect(current_version: &str) -> Result<UpdateInfo, String> {
+pub fn http_download_file_github(url: &str, dest_path: &Path) -> Result<(), String> {
+    http_download_file_github_with_progress_lang(
+        url,
+        dest_path,
+        crate::themes::AppLanguage::Ru,
+        |_, _| {},
+    )
+}
+
+pub fn resolve_latest_release_via_redirect_lang(
+    current_version: &str,
+    lang: crate::themes::AppLanguage,
+) -> Result<UpdateInfo, String> {
     let url = format!("https://github.com/{}/releases/latest", GITHUB_REPO);
-    let curl = resolve_curl_exe();
-    let mut cmd = Command::new(&curl);
-    cmd.args([
+    let output = run_curl_github_with_retries(
         "-sSLI",
-        "--proto",
-        "=https",
-        "--max-redirs",
         "5",
-        "--max-time",
-        "10",
-        "-A",
-        &format!("UltraGamingMode/{}", APP_VERSION),
-        "-o",
-        "NUL",
-        "-w",
-        "%{url_effective}",
-        "--",
+        "12",
+        &["-o", "NUL", "-w", "%{url_effective}"],
         &url,
-    ]);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Не удалось проверить редирект GitHub: {}", e))?;
+        lang,
+        |_, _| {},
+    )
+    .map_err(|_| {
+        if lang.is_en() {
+            "GitHub API and Releases page are temporarily unreachable.".to_string()
+        } else {
+            "GitHub API и страница релизов временно недоступны.".to_string()
+        }
+    })?;
     let effective = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !output.status.success() || !is_allowed_github_url(&effective) {
-        return Err("GitHub API и страница релизов временно недоступны.".to_string());
+    if !is_allowed_github_url(&effective) {
+        return Err(if lang.is_en() {
+            "GitHub API and Releases page are temporarily unreachable.".to_string()
+        } else {
+            "GitHub API и страница релизов временно недоступны.".to_string()
+        });
     }
     let tag = effective
         .split("/releases/tag/")
@@ -521,7 +907,13 @@ pub fn resolve_latest_release_via_redirect(current_version: &str) -> Result<Upda
         .and_then(|s| s.split(['?', '#']).next())
         .map(|s| s.trim())
         .filter(|s| !s.is_empty() && parse_semver_tuple(s).is_some())
-        .ok_or_else(|| "Не удалось определить тег последнего релиза на GitHub.".to_string())?;
+        .ok_or_else(|| {
+            if lang.is_en() {
+                "Could not determine the latest release tag on GitHub.".to_string()
+            } else {
+                "Не удалось определить тег последнего релиза на GitHub.".to_string()
+            }
+        })?;
     let clean_ver = tag.trim_start_matches(['v', 'V']).to_string();
     let dl_base = format!(
         "https://github.com/{}/releases/download/{}",
@@ -531,13 +923,14 @@ pub fn resolve_latest_release_via_redirect(current_version: &str) -> Result<Upda
     let msi_url = Some(format!("{}/UltraGamingMode.msi", dl_base));
     let portable_url = Some(format!("{}/UltraGamingMode.exe", dl_base));
     let checksum_url = Some(format!("{}/SHA256SUMS.txt", dl_base));
+    let fallback_notes = "- Подробности изменений доступны на странице релиза GitHub (API временно ограничен по лимиту).\n- Full release notes are available on the GitHub Release page (API temporarily rate-limited).".to_string();
     Ok(UpdateInfo {
         current_version: current_version.to_string(),
         latest_version: clean_ver.clone(),
         has_update: is_newer_version(&clean_ver, current_version),
         release_url: effective,
         published_at: None,
-        release_notes: "Подробности изменений доступны на странице релиза GitHub (API временно ограничен по лимиту).".to_string(),
+        release_notes: fallback_notes,
         installer_url: setup_url.clone(),
         installer_name: Some("UltraGamingMode-Setup.exe".to_string()),
         checksum_url,
@@ -549,6 +942,10 @@ pub fn resolve_latest_release_via_redirect(current_version: &str) -> Result<Upda
         portable_url,
         portable_size_bytes: None,
     })
+}
+
+pub fn resolve_latest_release_via_redirect(current_version: &str) -> Result<UpdateInfo, String> {
+    resolve_latest_release_via_redirect_lang(current_version, crate::themes::AppLanguage::Ru)
 }
 
 pub fn clean_win_path(p: &Path) -> PathBuf {
@@ -626,18 +1023,29 @@ pub fn detect_install_kind_for_exe(exe_path: &Path) -> InstallKind {
     }
 }
 
-pub fn select_update_target_for_kind(
+pub fn select_update_target_for_kind_lang(
     info: &UpdateInfo,
     kind: InstallKind,
+    lang: crate::themes::AppLanguage,
 ) -> Result<(String, String, String, Option<u64>), String> {
+    let is_en = lang.is_en();
     let checksum_url = info.checksum_url.clone().ok_or_else(|| {
-        "В релизе отсутствует SHA256SUMS.txt — автоматическая установка отменена для защиты целостности."
-            .to_string()
+        if is_en {
+            "Release is missing SHA256SUMS.txt — automatic installation aborted for integrity protection."
+                .to_string()
+        } else {
+            "В релизе отсутствует SHA256SUMS.txt — автоматическая установка отменена для защиты целостности."
+                .to_string()
+        }
     })?;
     match kind {
         InstallKind::NsisSetup => {
             let url = info.setup_url.clone().ok_or_else(|| {
-                "В релизе не найден пакет обновления UltraGamingMode-Setup.exe.".to_string()
+                if is_en {
+                    "Release does not contain UltraGamingMode-Setup.exe.".to_string()
+                } else {
+                    "В релизе не найден пакет обновления UltraGamingMode-Setup.exe.".to_string()
+                }
             })?;
             Ok((
                 url,
@@ -648,7 +1056,11 @@ pub fn select_update_target_for_kind(
         }
         InstallKind::WixMsi => {
             let url = info.msi_url.clone().ok_or_else(|| {
-                "В релизе не найден пакет обновления UltraGamingMode.msi.".to_string()
+                if is_en {
+                    "Release does not contain UltraGamingMode.msi.".to_string()
+                } else {
+                    "В релизе не найден пакет обновления UltraGamingMode.msi.".to_string()
+                }
             })?;
             Ok((
                 url,
@@ -659,7 +1071,11 @@ pub fn select_update_target_for_kind(
         }
         InstallKind::Portable => {
             let url = info.portable_url.clone().ok_or_else(|| {
-                "В релизе не найден портативный бинарник UltraGamingMode.exe.".to_string()
+                if is_en {
+                    "Release does not contain portable UltraGamingMode.exe.".to_string()
+                } else {
+                    "В релизе не найден портативный бинарник UltraGamingMode.exe.".to_string()
+                }
             })?;
             Ok((
                 url,
@@ -669,6 +1085,13 @@ pub fn select_update_target_for_kind(
             ))
         }
     }
+}
+
+pub fn select_update_target_for_kind(
+    info: &UpdateInfo,
+    kind: InstallKind,
+) -> Result<(String, String, String, Option<u64>), String> {
+    select_update_target_for_kind_lang(info, kind, crate::themes::AppLanguage::Ru)
 }
 
 pub fn cleanup_stale_update_artifacts() {
@@ -781,51 +1204,77 @@ pub fn build_update_applier_script() -> &'static str {
     )
 }
 
-pub fn prepare_verified_update_sync<F>(
+pub fn prepare_verified_update_sync_lang<F>(
     cached_info: Option<UpdateInfo>,
+    lang: crate::themes::AppLanguage,
     mut on_progress: F,
 ) -> Result<PreparedUpdate, String>
 where
     F: FnMut(&str),
 {
-    let raw_exe = std::env::current_exe()
-        .map_err(|e| format!("Не удалось определить путь текущего исполняемого файла: {}", e))?;
+    let is_en = lang.is_en();
+    let raw_exe = std::env::current_exe().map_err(|e| {
+        if is_en {
+            format!("Failed to determine current executable path: {}", e)
+        } else {
+            format!("Не удалось определить путь текущего исполняемого файла: {}", e)
+        }
+    })?;
     let target_exe = clean_win_path(&raw_exe);
     let kind = detect_install_kind_for_exe(&target_exe);
 
     if kind == InstallKind::Portable {
         let Some(exe_dir) = target_exe.parent() else {
-            return Err("Не удалось определить каталог установки программы.".to_string());
+            return Err(if is_en {
+                "Failed to determine application directory.".to_string()
+            } else {
+                "Не удалось определить каталог установки программы.".to_string()
+            });
         };
         if !is_dir_writable(exe_dir) {
-            return Err(
+            return Err(if is_en {
+                "Application folder is not writable. Move UltraGamingMode.exe to a writable folder or run as Administrator."
+                    .to_string()
+            } else {
                 "Папка с программой недоступна для записи. Переместите UltraGamingMode.exe в доступную папку или запустите от имени администратора."
-                    .to_string(),
-            );
+                    .to_string()
+            });
         }
     }
 
     let info = match cached_info.filter(|c| c.has_update && c.checksum_url.is_some()) {
         Some(c) => c,
         None => {
-            on_progress("Получение метаданных релиза…");
-            check_for_updates_sync()?
+            on_progress(if is_en {
+                "Fetching release metadata…"
+            } else {
+                "Получение метаданных релиза…"
+            });
+            check_for_updates_sync_lang(lang)?
         }
     };
 
     if !info.has_update || !is_newer_version(&info.latest_version, APP_VERSION) {
-        return Err(format!(
-            "Установлена актуальная версия v{} — обновление не требуется.",
-            APP_VERSION
-        ));
+        return Err(if is_en {
+            format!("Already up to date (v{}) — no update needed.", APP_VERSION)
+        } else {
+            format!(
+                "Установлена актуальная версия v{} — обновление не требуется.",
+                APP_VERSION
+            )
+        });
     }
 
     let (asset_url, asset_name, checksum_url, expected_size) =
-        select_update_target_for_kind(&info, kind)?;
-    validate_release_update_urls(&asset_url, &checksum_url, &asset_name, APP_VERSION)?;
+        select_update_target_for_kind_lang(&info, kind, lang)?;
+    validate_release_update_urls_lang(&asset_url, &checksum_url, &asset_name, APP_VERSION, lang)?;
 
-    on_progress("Загрузка контрольных сумм SHA-256…");
-    let manifest_text = http_get_text_github(&checksum_url, "20")?;
+    on_progress(if is_en {
+        "Downloading SHA-256 checksums…"
+    } else {
+        "Загрузка контрольных сумм SHA-256…"
+    });
+    let manifest_text = http_get_text_github_lang(&checksum_url, "20", lang)?;
 
     let safe_ver: String = info
         .latest_version
@@ -838,46 +1287,99 @@ where
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&stage_dir);
-    std::fs::create_dir_all(&stage_dir)
-        .map_err(|e| format!("Не удалось создать временный каталог обновления: {}", e))?;
+    std::fs::create_dir_all(&stage_dir).map_err(|e| {
+        if is_en {
+            format!("Failed to create temporary update directory: {}", e)
+        } else {
+            format!("Не удалось создать временный каталог обновления: {}", e)
+        }
+    })?;
 
     let dl_label = match expected_size {
-        Some(sz) if sz > 0 => format!(
-            "Скачивание {} ({:.1} МБ)…",
-            asset_name,
-            sz as f64 / (1024.0 * 1024.0)
-        ),
-        _ => format!("Скачивание {}…", asset_name),
+        Some(sz) if sz > 0 => {
+            let mb = sz as f64 / (1024.0 * 1024.0);
+            if is_en {
+                format!("Downloading {} ({:.1} MB)…", asset_name, mb)
+            } else {
+                format!("Скачивание {} ({:.1} МБ)…", asset_name, mb)
+            }
+        }
+        _ => {
+            if is_en {
+                format!("Downloading {}…", asset_name)
+            } else {
+                format!("Скачивание {}…", asset_name)
+            }
+        }
     };
     on_progress(&dl_label);
 
     let part_path = stage_dir.join(format!("{}.part", asset_name));
-    if let Err(e) = http_download_file_github(&asset_url, &part_path) {
+    let dl_res = http_download_file_github_with_progress_lang(
+        &asset_url,
+        &part_path,
+        lang,
+        |attempt, total| {
+            let retry_msg = if is_en {
+                format!(
+                    "Retrying GitHub CDN download {} (attempt {}/{})…",
+                    asset_name, attempt, total
+                )
+            } else {
+                format!(
+                    "Повтор загрузки {} с CDN GitHub (попытка {}/{})…",
+                    asset_name, attempt, total
+                )
+            };
+            on_progress(&retry_msg);
+        },
+    );
+    if let Err(e) = dl_res {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(e);
     }
 
-    on_progress("Проверка контрольной суммы SHA-256…");
+    on_progress(if is_en {
+        "Verifying SHA-256 checksum…"
+    } else {
+        "Проверка контрольной суммы SHA-256…"
+    });
     let file_bytes = match std::fs::read(&part_path) {
         Ok(b) => b,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&stage_dir);
-            return Err(format!("Не удалось прочитать скачанный пакет обновления: {}", e));
+            return Err(if is_en {
+                format!("Failed to read downloaded update package: {}", e)
+            } else {
+                format!("Не удалось прочитать скачанный пакет обновления: {}", e)
+            });
         }
     };
 
     if file_bytes.len() < 512 * 1024 {
         let _ = std::fs::remove_dir_all(&stage_dir);
-        return Err("Скачанный файл обновления повреждён или неполный (слишком малый размер).".to_string());
+        return Err(if is_en {
+            "Downloaded update file is corrupt or incomplete (size too small).".to_string()
+        } else {
+            "Скачанный файл обновления повреждён или неполный (слишком малый размер).".to_string()
+        });
     }
     if let Some(exp_sz) = expected_size {
         if exp_sz > 0 && file_bytes.len() as u64 != exp_sz {
             let _ = std::fs::remove_dir_all(&stage_dir);
-            return Err(format!(
-                "Размер скачанного файла ({} байт) не совпадает с ожидаемым ({} байт).",
-                file_bytes.len(),
-                exp_sz
-            ));
+            return Err(if is_en {
+                format!(
+                    "Downloaded file size ({} bytes) does not match expected size ({} bytes).",
+                    file_bytes.len(),
+                    exp_sz
+                )
+            } else {
+                format!(
+                    "Размер скачанного файла ({} байт) не совпадает с ожидаемым ({} байт).",
+                    file_bytes.len(),
+                    exp_sz
+                )
+            });
         }
     }
 
@@ -888,10 +1390,14 @@ where
     };
     if !valid_magic {
         let _ = std::fs::remove_dir_all(&stage_dir);
-        return Err("Скачанный пакет не прошёл проверку сигнатуры исполняемого файла.".to_string());
+        return Err(if is_en {
+            "Downloaded package failed executable magic header verification.".to_string()
+        } else {
+            "Скачанный пакет не прошёл проверку сигнатуры исполняемого файла.".to_string()
+        });
     }
 
-    if let Err(e) = verify_sha256_manifest(&manifest_text, &asset_name, &file_bytes) {
+    if let Err(e) = verify_sha256_manifest_lang(&manifest_text, &asset_name, &file_bytes, lang) {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(e);
     }
@@ -899,7 +1405,11 @@ where
     let package_path = stage_dir.join(&asset_name);
     if let Err(e) = std::fs::rename(&part_path, &package_path) {
         let _ = std::fs::remove_dir_all(&stage_dir);
-        return Err(format!("Не удалось подготовить проверенный пакет обновления: {}", e));
+        return Err(if is_en {
+            format!("Failed to stage verified update package: {}", e)
+        } else {
+            format!("Не удалось подготовить проверенный пакет обновления: {}", e)
+        });
     }
 
     Ok(PreparedUpdate {
@@ -911,10 +1421,28 @@ where
     })
 }
 
-pub fn spawn_detached_update_applier(prepared: &PreparedUpdate) -> Result<(), String> {
+pub fn prepare_verified_update_sync<F>(
+    cached_info: Option<UpdateInfo>,
+    on_progress: F,
+) -> Result<PreparedUpdate, String>
+where
+    F: FnMut(&str),
+{
+    prepare_verified_update_sync_lang(cached_info, crate::themes::AppLanguage::Ru, on_progress)
+}
+
+pub fn spawn_detached_update_applier_lang(
+    prepared: &PreparedUpdate,
+    lang: crate::themes::AppLanguage,
+) -> Result<(), String> {
     let script_path = prepared.stage_dir.join("apply_update.ps1");
-    std::fs::write(&script_path, build_update_applier_script().as_bytes())
-        .map_err(|e| format!("Не удалось записать сценарий применения обновления: {}", e))?;
+    std::fs::write(&script_path, build_update_applier_script().as_bytes()).map_err(|e| {
+        if lang.is_en() {
+            format!("Failed to write update applier script: {}", e)
+        } else {
+            format!("Не удалось записать сценарий применения обновления: {}", e)
+        }
+    })?;
 
     let mode_str = match prepared.kind {
         InstallKind::Portable => "portable",
@@ -946,22 +1474,35 @@ pub fn spawn_detached_update_applier(prepared: &PreparedUpdate) -> Result<(), St
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
 
-    cmd.spawn()
-        .map_err(|e| format!("Не удалось запустить фоновый процесс обновления: {}", e))?;
+    cmd.spawn().map_err(|e| {
+        if lang.is_en() {
+            format!("Failed to launch background update applier: {}", e)
+        } else {
+            format!("Не удалось запустить фоновый процесс обновления: {}", e)
+        }
+    })?;
     Ok(())
 }
 
-pub fn check_for_updates_sync() -> Result<UpdateInfo, String> {
+pub fn spawn_detached_update_applier(prepared: &PreparedUpdate) -> Result<(), String> {
+    spawn_detached_update_applier_lang(prepared, crate::themes::AppLanguage::Ru)
+}
+
+pub fn check_for_updates_sync_lang(lang: crate::themes::AppLanguage) -> Result<UpdateInfo, String> {
     let api_url = format!(
         "https://api.github.com/repos/{}/releases/latest",
         GITHUB_REPO
     );
-    match http_get_text_github(&api_url, "10")
-        .and_then(|body| parse_github_release_json(&body, APP_VERSION))
+    match http_get_text_github_lang(&api_url, "10", lang)
+        .and_then(|body| parse_github_release_json_lang(&body, APP_VERSION, lang))
     {
         Ok(info) => Ok(info),
-        Err(_) => resolve_latest_release_via_redirect(APP_VERSION),
+        Err(_) => resolve_latest_release_via_redirect_lang(APP_VERSION, lang),
     }
+}
+
+pub fn check_for_updates_sync() -> Result<UpdateInfo, String> {
+    check_for_updates_sync_lang(crate::themes::AppLanguage::Ru)
 }
 
 pub fn open_release_url_sync_lang(url: &str, lang: crate::themes::AppLanguage) -> Result<(), String> {
