@@ -864,38 +864,32 @@ pub fn execute_emergency_repair_sync_lang(
             let root = get_workspace_root();
             return run_verify_engine_sync(&root);
         }
-        _ => {}
-    }
-
-    let root = get_workspace_root();
-    let script_path = root.join("UltraGamingMode.ps1");
-
-    let (args, script_to_run): (Vec<&'static str>, PathBuf) = match kind {
-        "display" => (vec!["-Action", "RepairDisplay", "-SkipUpdateCheck"], script_path),
-        "services" => (vec!["-Action", "RepairServices", "-SkipUpdateCheck"], script_path),
-        "debloat" => (vec!["-Action", "Debloat", "-SkipUpdateCheck"], script_path),
-        "restore_debloat" => (
-            vec!["-Action", "RestoreDebloat", "-SkipUpdateCheck"],
-            script_path,
-        ),
+        "display" => {
+            let res = repair_display_pipeline_native(lang);
+            invalidate_active_state_cache();
+            return res;
+        }
+        "services" => {
+            let res = repair_core_services_native(lang);
+            invalidate_active_state_cache();
+            return res;
+        }
+        "debloat" => {
+            let root = get_workspace_root();
+            let res = apply_windows11_debloat_native(&root, lang);
+            invalidate_active_state_cache();
+            return res;
+        }
+        "restore_debloat" => {
+            let root = get_workspace_root();
+            let res = restore_windows11_debloat_native(&root, lang);
+            invalidate_active_state_cache();
+            return res;
+        }
         _ => {
             return Err(tr(lang, "Unknown repair action", "Неизвестный тип операции").into());
         }
-    };
-
-    let res = run_powershell_script_lang(
-        &root,
-        &script_to_run,
-        &args,
-        match lang {
-            AppLanguage::En => format!("Operation [{}] completed successfully.", kind),
-            AppLanguage::Ru => format!("Операция [{}] выполнена успешно.", kind),
-        },
-        tr(lang, "Command execution failed", "Не удалось выполнить команду"),
-        lang,
-    );
-    invalidate_active_state_cache();
-    res
+    }
 }
 
 pub fn execute_emergency_repair_sync(kind: &str) -> Result<ActionResult, String> {

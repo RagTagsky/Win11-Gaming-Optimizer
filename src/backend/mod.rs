@@ -1,8 +1,11 @@
 pub mod actions;
 pub mod autostart;
 pub mod config;
+pub mod debloat;
 pub mod preview;
 pub mod processes;
+pub mod repairs;
+pub mod scm_manager;
 pub mod timer;
 pub mod types;
 pub mod updater;
@@ -12,8 +15,11 @@ pub mod win_hw;
 pub use actions::*;
 pub use autostart::*;
 pub use config::*;
+pub use debloat::*;
 pub use preview::*;
 pub use processes::*;
+pub use repairs::*;
+pub use scm_manager::*;
 pub use types::*;
 pub use updater::*;
 

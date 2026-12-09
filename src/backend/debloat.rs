@@ -1,0 +1,1612 @@
+//! Нативный движок глубокого деблоата Windows 11.
+//!
+//! Портирование декларативной таблицы `Get-Windows11DebloatRegistryTargets`
+//! из `Core/SystemOptimizer.ps1`: запись политик через сырой `advapi32` FFI,
+//! снимок исходных DWORD в `Backups\debloat_snapshot.json` и точный откат.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::backend::config::resolve_system32_binary;
+use crate::backend::types::{tr, write_json_no_bom, ActionResult};
+use crate::themes::AppLanguage;
+
+#[cfg(target_os = "windows")]
+use crate::backend::types::CREATE_NO_WINDOW;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+#[cfg(target_os = "windows")]
+use std::process::Command;
+
+/// Область реестра (корневой ключ) для цели деблоата.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegScope {
+    Hkcu,
+    Hklm,
+}
+
+/// Логическая категория твиков (совпадает со `Category` в PowerShell).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DebloatCategory {
+    GameBar,
+    EdgeBoost,
+    Ai,
+    Widgets,
+    BingSearch,
+    OemBloat,
+    DeliveryOpt,
+    TelemetryAds,
+    ShellQoL,
+}
+
+/// Одна декларативная цель глубокого деблоата.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DebloatTarget {
+    pub id: &'static str,
+    pub scope: RegScope,
+    /// Ветка реестра уже без префикса `HKCU:\` / `HKLM:\`.
+    pub subkey: &'static str,
+    pub value_name: &'static str,
+    pub apply_dword: u32,
+    pub default_restore: Option<u32>,
+    pub category: DebloatCategory,
+}
+
+/// Таблица целей деблоата, 1-в-1 по `Get-Windows11DebloatRegistryTargets`.
+pub const DEBLOAT_TARGETS: &[DebloatTarget] = &[
+    // 1. GameDVR & background recording.
+    DebloatTarget {
+        id: "GameDVR_Enabled",
+        scope: RegScope::Hkcu,
+        subkey: r"System\GameConfigStore",
+        value_name: "GameDVR_Enabled",
+        apply_dword: 0,
+        default_restore: Some(1),
+        category: DebloatCategory::GameBar,
+    },
+    DebloatTarget {
+        id: "AppCaptureEnabled",
+        scope: RegScope::Hkcu,
+        subkey: r"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR",
+        value_name: "AppCaptureEnabled",
+        apply_dword: 0,
+        default_restore: Some(1),
+        category: DebloatCategory::GameBar,
+    },
+    DebloatTarget {
+        id: "AllowGameDVR",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\GameDVR",
+        value_name: "AllowGameDVR",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::GameBar,
+    },
+    DebloatTarget {
+        id: "PresenceWriterActivation",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter",
+        value_name: "ActivationType",
+        apply_dword: 0,
+        default_restore: Some(1),
+        category: DebloatCategory::GameBar,
+    },
+    // 2. Microsoft Edge startup boost & background mode.
+    DebloatTarget {
+        id: "EdgeStartupBoost",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Edge",
+        value_name: "StartupBoostEnabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::EdgeBoost,
+    },
+    DebloatTarget {
+        id: "EdgeBackgroundMode",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Edge",
+        value_name: "BackgroundModeEnabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::EdgeBoost,
+    },
+    // 3. Windows Copilot, Recall & 24H2 content generation policies.
+    DebloatTarget {
+        id: "TurnOffWindowsCopilot",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Policies\Microsoft\Windows\WindowsCopilot",
+        value_name: "TurnOffWindowsCopilot",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::Ai,
+    },
+    DebloatTarget {
+        id: "TurnOffWindowsCopilotMachine",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot",
+        value_name: "TurnOffWindowsCopilot",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::Ai,
+    },
+    DebloatTarget {
+        id: "DisableAIDataAnalysis",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+        value_name: "DisableAIDataAnalysis",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::Ai,
+    },
+    DebloatTarget {
+        id: "ClickToDoEnabled",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+        value_name: "ClickToDoEnabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::Ai,
+    },
+    DebloatTarget {
+        id: "DisableNotepadAI",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\WindowsNotepad",
+        value_name: "DisableAIFeatures",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::Ai,
+    },
+    DebloatTarget {
+        id: "DisablePaintCocreator",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\Paint",
+        value_name: "DisableCocreator",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::Ai,
+    },
+    DebloatTarget {
+        id: "DisablePaintImageCreator",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\Paint",
+        value_name: "DisableImageCreator",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::Ai,
+    },
+    // 4. Widgets & news feeds.
+    DebloatTarget {
+        id: "TaskbarDa",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+        value_name: "TaskbarDa",
+        apply_dword: 0,
+        default_restore: Some(1),
+        category: DebloatCategory::Widgets,
+    },
+    DebloatTarget {
+        id: "AllowNewsAndInterests",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Dsh",
+        value_name: "AllowNewsAndInterests",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::Widgets,
+    },
+    // 5. Start Menu web search & suggestions.
+    DebloatTarget {
+        id: "BingSearchEnabled",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\Search",
+        value_name: "BingSearchEnabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::BingSearch,
+    },
+    DebloatTarget {
+        id: "DisableSearchBoxSuggestions",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Policies\Microsoft\Windows\Explorer",
+        value_name: "DisableSearchBoxSuggestions",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::BingSearch,
+    },
+    // 6. OEM / peripheral auto-install bloat block.
+    DebloatTarget {
+        id: "DisableWPBTExecution",
+        scope: RegScope::Hklm,
+        subkey: r"SYSTEM\CurrentControlSet\Control\Session Manager",
+        value_name: "DisableWPBTExecution",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::OemBloat,
+    },
+    DebloatTarget {
+        id: "PreventDeviceMetadataFromNetwork",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata",
+        value_name: "PreventDeviceMetadataFromNetwork",
+        apply_dword: 1,
+        default_restore: Some(0),
+        category: DebloatCategory::OemBloat,
+    },
+    DebloatTarget {
+        id: "DisableWindowsConsumerFeatures",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\CloudContent",
+        value_name: "DisableWindowsConsumerFeatures",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::OemBloat,
+    },
+    // 7. Windows Update P2P delivery optimization suppression.
+    DebloatTarget {
+        id: "DODownloadMode",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization",
+        value_name: "DODownloadMode",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::DeliveryOpt,
+    },
+    // 8. Activity history & ContentDeliveryManager ads/tips.
+    DebloatTarget {
+        id: "PublishUserActivities",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\System",
+        value_name: "PublishUserActivities",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::TelemetryAds,
+    },
+    DebloatTarget {
+        id: "UploadUserActivities",
+        scope: RegScope::Hklm,
+        subkey: r"SOFTWARE\Policies\Microsoft\Windows\System",
+        value_name: "UploadUserActivities",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::TelemetryAds,
+    },
+    DebloatTarget {
+        id: "SilentInstalledAppsEnabled",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
+        value_name: "SilentInstalledAppsEnabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::TelemetryAds,
+    },
+    DebloatTarget {
+        id: "SystemPaneSuggestionsEnabled",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
+        value_name: "SystemPaneSuggestionsEnabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::TelemetryAds,
+    },
+    DebloatTarget {
+        id: "SoftLandingEnabled",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
+        value_name: "SoftLandingEnabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::TelemetryAds,
+    },
+    DebloatTarget {
+        id: "SubscribedContent338393",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
+        value_name: "SubscribedContent-338393Enabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::TelemetryAds,
+    },
+    DebloatTarget {
+        id: "SubscribedContent353694",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
+        value_name: "SubscribedContent-353694Enabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::TelemetryAds,
+    },
+    DebloatTarget {
+        id: "SubscribedContent353696",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
+        value_name: "SubscribedContent-353696Enabled",
+        apply_dword: 0,
+        default_restore: None,
+        category: DebloatCategory::TelemetryAds,
+    },
+    // 9. Taskbar right-click "End Task" quick kill.
+    DebloatTarget {
+        id: "TaskbarEndTask",
+        scope: RegScope::Hkcu,
+        subkey: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings",
+        value_name: "TaskbarEndTask",
+        apply_dword: 1,
+        default_restore: None,
+        category: DebloatCategory::ShellQoL,
+    },
+];
+
+/// Служебная служба подсистемы Windows, отключаемая вместе с ИИ-компонентами.
+pub const WSAI_SERVICE_NAME: &str = "WSAIFabricSvc";
+/// Ветка реестра `HKLM\SYSTEM\CurrentControlSet\Services\WSAIFabricSvc`.
+pub const WSAI_SERVICE_SUBKEY: &str = r"SYSTEM\CurrentControlSet\Services\WSAIFabricSvc";
+/// Имя DWORD-параметра типа запуска службы.
+pub const WSAI_START_VALUE: &str = "Start";
+/// Ключ снимка, в котором хранится исходный тип запуска службы.
+pub const WSAI_SNAPSHOT_KEY: &str = "WSAIFabricSvcStart";
+/// Ветка рекомендуемых политик Microsoft Edge.
+pub const EDGE_RECOMMENDED_SUBKEY: &str = r"SOFTWARE\Policies\Microsoft\Edge\Recommended";
+/// Политика разгона при старте Microsoft Edge.
+pub const EDGE_STARTUP_BOOST_VALUE: &str = "StartupBoostEnabled";
+/// Политика фоновых процессов Microsoft Edge.
+pub const EDGE_BACKGROUND_MODE_VALUE: &str = "BackgroundModeEnabled";
+/// Имя файла снимка деблоата в каталоге `Backups`.
+pub const DEBLOAT_SNAPSHOT_FILE: &str = "debloat_snapshot.json";
+
+/// Приватный FFI-слой `advapi32` без внешних крейтов.
+#[cfg(target_os = "windows")]
+#[allow(dead_code)]
+mod win32 {
+    pub(super) const HKEY_CURRENT_USER: usize = 0x8000_0001;
+    pub(super) const HKEY_LOCAL_MACHINE: usize = 0x8000_0002;
+    pub(super) const KEY_QUERY_VALUE: u32 = 0x0001;
+    pub(super) const KEY_SET_VALUE: u32 = 0x0002;
+    pub(super) const KEY_WOW64_64KEY: u32 = 0x0100;
+    pub(super) const REG_DWORD: u32 = 4;
+
+    pub(super) const SC_MANAGER_CONNECT: u32 = 0x0001;
+    pub(super) const SERVICE_QUERY_STATUS: u32 = 0x0004;
+    pub(super) const SERVICE_STOP: u32 = 0x0020;
+    pub(super) const SERVICE_CHANGE_CONFIG: u32 = 0x0002;
+    pub(super) const SERVICE_CONTROL_STOP: u32 = 0x0000_0001;
+    pub(super) const SERVICE_NO_CHANGE: u32 = 0xFFFF_FFFF;
+    pub(super) const SERVICE_DEMAND_START: u32 = 0x0000_0003;
+    pub(super) const SERVICE_DISABLED: u32 = 0x0000_0004;
+
+    pub(super) const ERROR_FILE_NOT_FOUND: i32 = 2;
+
+    /// Null-terminated UTF-16 строка для Win32 API.
+    pub(super) fn to_wide(s: &str) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    #[repr(C)]
+    pub(super) struct SERVICE_STATUS {
+        dw_service_type: u32,
+        dw_current_state: u32,
+        dw_controls_accepted: u32,
+        dw_win32_exit_code: u32,
+        dw_service_specific_exit_code: u32,
+        dw_check_point: u32,
+        dw_wait_hint: u32,
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        pub(super) fn RegOpenKeyExW(
+            hKey: usize,
+            lpSubKey: *const u16,
+            ulOptions: u32,
+            samDesired: u32,
+            phkResult: *mut usize,
+        ) -> i32;
+        pub(super) fn RegCreateKeyExW(
+            hKey: usize,
+            lpSubKey: *const u16,
+            Reserved: u32,
+            lpClass: *const u16,
+            dwOptions: u32,
+            samDesired: u32,
+            lpSecurityAttributes: *const std::ffi::c_void,
+            phkResult: *mut usize,
+            lpdwDisposition: *mut u32,
+        ) -> i32;
+        pub(super) fn RegQueryValueExW(
+            hKey: usize,
+            lpValueName: *const u16,
+            lpReserved: *const u32,
+            lpType: *mut u32,
+            lpData: *mut u8,
+            lpcbData: *mut u32,
+        ) -> i32;
+        pub(super) fn RegSetValueExW(
+            hKey: usize,
+            lpValueName: *const u16,
+            Reserved: u32,
+            dwType: u32,
+            lpData: *const u8,
+            cbData: u32,
+        ) -> i32;
+        pub(super) fn RegDeleteValueW(hKey: usize, lpValueName: *const u16) -> i32;
+        pub(super) fn RegCloseKey(hKey: usize) -> i32;
+
+        pub(super) fn OpenSCManagerW(
+            lpMachineName: *const u16,
+            lpDatabaseName: *const u16,
+            dwDesiredAccess: u32,
+        ) -> usize;
+        pub(super) fn OpenServiceW(
+            hSCManager: usize,
+            lpServiceName: *const u16,
+            dwDesiredAccess: u32,
+        ) -> usize;
+        pub(super) fn ControlService(
+            hService: usize,
+            dwControl: u32,
+            lpServiceStatus: *mut SERVICE_STATUS,
+        ) -> i32;
+        pub(super) fn ChangeServiceConfigW(
+            hService: usize,
+            dwServiceType: u32,
+            dwStartType: u32,
+            dwErrorControl: u32,
+            lpBinaryPathName: *const u16,
+            lpLoadOrderGroup: *const u16,
+            lpdwTagId: *mut u32,
+            lpDependencies: *const u16,
+            lpServiceStartName: *const u16,
+            lpPassword: *const u16,
+            lpDisplayName: *const u16,
+        ) -> i32;
+        pub(super) fn CloseServiceHandle(hSCObject: usize) -> i32;
+    }
+}
+
+/// Корневой ключ `RegScope` как handle для Win32 API.
+#[cfg(target_os = "windows")]
+fn root_key(scope: RegScope) -> usize {
+    match scope {
+        RegScope::Hkcu => win32::HKEY_CURRENT_USER,
+        RegScope::Hklm => win32::HKEY_LOCAL_MACHINE,
+    }
+}
+
+/// Чтение DWORD из реестра; `None` если параметр или ветка отсутствуют.
+#[cfg(target_os = "windows")]
+fn read_reg_dword(scope: RegScope, subkey: &str, name: &str) -> Option<u32> {
+    let path = win32::to_wide(subkey);
+    let value = win32::to_wide(name);
+    let mut handle = 0usize;
+    let rc = unsafe {
+        win32::RegOpenKeyExW(
+            root_key(scope),
+            path.as_ptr(),
+            0,
+            win32::KEY_QUERY_VALUE | win32::KEY_WOW64_64KEY,
+            &mut handle,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+
+    let mut data: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    let mut reg_type: u32 = 0;
+    let rc = unsafe {
+        win32::RegQueryValueExW(
+            handle,
+            value.as_ptr(),
+            std::ptr::null(),
+            &mut reg_type,
+            (&mut data as *mut u32).cast::<u8>(),
+            &mut size,
+        )
+    };
+    unsafe {
+        win32::RegCloseKey(handle);
+    }
+
+    if rc == 0 && reg_type == win32::REG_DWORD {
+        Some(data)
+    } else {
+        None
+    }
+}
+
+/// Создание ветки при необходимости и запись DWORD; возвращает Win32 код ошибки.
+#[cfg(target_os = "windows")]
+fn write_reg_dword(scope: RegScope, subkey: &str, name: &str, val: u32) -> Result<(), i32> {
+    let path = win32::to_wide(subkey);
+    let value = win32::to_wide(name);
+    let mut handle = 0usize;
+    let rc = unsafe {
+        win32::RegCreateKeyExW(
+            root_key(scope),
+            path.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            win32::KEY_SET_VALUE | win32::KEY_WOW64_64KEY,
+            std::ptr::null(),
+            &mut handle,
+            std::ptr::null_mut(),
+        )
+    };
+    if rc != 0 {
+        return Err(rc);
+    }
+
+    let bytes = val.to_ne_bytes();
+    let rc = unsafe {
+        win32::RegSetValueExW(
+            handle,
+            value.as_ptr(),
+            0,
+            win32::REG_DWORD,
+            bytes.as_ptr(),
+            bytes.len() as u32,
+        )
+    };
+    unsafe {
+        win32::RegCloseKey(handle);
+    }
+
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(rc)
+    }
+}
+
+/// Удаление значения реестра; отсутствие параметра (`ERROR_FILE_NOT_FOUND`) — успех.
+#[cfg(target_os = "windows")]
+fn delete_reg_value(scope: RegScope, subkey: &str, name: &str) -> Result<(), i32> {
+    let path = win32::to_wide(subkey);
+    let value = win32::to_wide(name);
+    let mut handle = 0usize;
+    let rc = unsafe {
+        win32::RegOpenKeyExW(
+            root_key(scope),
+            path.as_ptr(),
+            0,
+            win32::KEY_SET_VALUE | win32::KEY_WOW64_64KEY,
+            &mut handle,
+        )
+    };
+    if rc != 0 {
+        // Ветки нет — удалять нечего, это штатная ситуация.
+        return Ok(());
+    }
+
+    let rc = unsafe { win32::RegDeleteValueW(handle, value.as_ptr()) };
+    unsafe {
+        win32::RegCloseKey(handle);
+    }
+
+    if rc == 0 || rc == win32::ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        Err(rc)
+    }
+}
+
+/// Проверка существования ветки реестра.
+#[cfg(target_os = "windows")]
+fn reg_key_exists(scope: RegScope, subkey: &str) -> bool {
+    let path = win32::to_wide(subkey);
+    let mut handle = 0usize;
+    let rc = unsafe {
+        win32::RegOpenKeyExW(
+            root_key(scope),
+            path.as_ptr(),
+            0,
+            win32::KEY_QUERY_VALUE | win32::KEY_WOW64_64KEY,
+            &mut handle,
+        )
+    };
+    if rc == 0 {
+        unsafe {
+            win32::RegCloseKey(handle);
+        }
+        true
+    } else {
+        false
+    }
+}
+
+/// Текущий процесс работает от `NT AUTHORITY\SYSTEM`.
+#[cfg(target_os = "windows")]
+fn is_running_as_system() -> bool {
+    std::env::var_os("USERDOMAIN").is_some()
+        && std::env::var("USERNAME")
+            .map(|u| u.eq_ignore_ascii_case("SYSTEM"))
+            .unwrap_or(false)
+}
+
+/// Останов службы и перевод её в указанный тип запуска.
+///
+/// Отсутствующая служба (`ERROR_SERVICE_DOES_NOT_EXIST` = 1060) не является
+/// ошибкой: на сборках Windows до 24H2 подсистема просто не установлена.
+#[cfg(target_os = "windows")]
+fn set_service_start_type(service_name: &str, start_type: u32) -> Result<(), i32> {
+    let name = win32::to_wide(service_name);
+    let scm = unsafe {
+        win32::OpenSCManagerW(
+            std::ptr::null(),
+            std::ptr::null(),
+            win32::SC_MANAGER_CONNECT,
+        )
+    };
+    if scm == 0 {
+        return Err(std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(0));
+    }
+
+    let access = win32::SERVICE_QUERY_STATUS | win32::SERVICE_STOP | win32::SERVICE_CHANGE_CONFIG;
+    let service = unsafe { win32::OpenServiceW(scm, name.as_ptr(), access) };
+    if service == 0 {
+        let err = std::io::Error::last_os_error();
+        unsafe {
+            win32::CloseServiceHandle(scm);
+        }
+        if err.raw_os_error() == Some(1060) {
+            return Ok(());
+        }
+        return Err(err.raw_os_error().unwrap_or(0));
+    }
+
+    if start_type == win32::SERVICE_DISABLED {
+        let mut status = unsafe { std::mem::zeroed::<win32::SERVICE_STATUS>() };
+        unsafe {
+            win32::ControlService(service, win32::SERVICE_CONTROL_STOP, &mut status);
+        }
+    }
+
+    let ok = unsafe {
+        win32::ChangeServiceConfigW(
+            service,
+            win32::SERVICE_NO_CHANGE,
+            start_type,
+            win32::SERVICE_NO_CHANGE,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    let err_code = if ok == 0 {
+        std::io::Error::last_os_error().raw_os_error().unwrap_or(1)
+    } else {
+        0
+    };
+    unsafe {
+        win32::CloseServiceHandle(service);
+        win32::CloseServiceHandle(scm);
+    }
+
+    if ok == 0 {
+        Err(err_code)
+    } else {
+        Ok(())
+    }
+}
+
+/// Служба установлена в SCM (проверка по дескриптору с запросом статуса).
+#[cfg(target_os = "windows")]
+fn service_is_installed(service_name: &str) -> bool {
+    let name = win32::to_wide(service_name);
+    let scm = unsafe {
+        win32::OpenSCManagerW(
+            std::ptr::null(),
+            std::ptr::null(),
+            win32::SC_MANAGER_CONNECT,
+        )
+    };
+    if scm == 0 {
+        return false;
+    }
+    let service = unsafe { win32::OpenServiceW(scm, name.as_ptr(), win32::SERVICE_QUERY_STATUS) };
+    let installed = service != 0;
+    unsafe {
+        if installed {
+            win32::CloseServiceHandle(service);
+        }
+        win32::CloseServiceHandle(scm);
+    }
+    installed
+}
+
+/// Путь к файлу снимка: `<root>\Backups\debloat_snapshot.json`.
+pub fn debloat_snapshot_path(root: &Path) -> PathBuf {
+    root.join("Backups").join(DEBLOAT_SNAPSHOT_FILE)
+}
+
+/// Разбор плоского JSON-снимка в стиле PowerShell `ConvertTo-Json`.
+///
+/// Формат: `{"<id>": <DWORD|null>, ...}`. Пропускает UTF-8 BOM, созданный
+/// старыми версиями движка, и принимает знаковые/беззнаковые целые JSON-значения.
+pub fn parse_debloat_snapshot(raw_json: &str) -> Result<BTreeMap<String, Option<u32>>, String> {
+    let trimmed = raw_json.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+
+    let parsed: serde_json::Value =
+        serde_json::from_str(trimmed).map_err(|e| format!("Snapshot JSON parse error: {e}"))?;
+
+    let obj = parsed
+        .as_object()
+        .ok_or_else(|| "Snapshot JSON must be a flat object of DWORD or null values".to_string())?;
+
+    let mut map: BTreeMap<String, Option<u32>> = BTreeMap::new();
+    for (key, value) in obj {
+        match value {
+            serde_json::Value::Null => {
+                map.insert(key.clone(), None);
+            }
+            serde_json::Value::Number(num) => {
+                let converted = if let Some(u) = num.as_u64() {
+                    u32::try_from(u).ok()
+                } else if let Some(i) = num.as_i64() {
+                    i32::try_from(i).ok().map(|s| s as u32)
+                } else {
+                    None
+                };
+                match converted {
+                    Some(dword) => {
+                        map.insert(key.clone(), Some(dword));
+                    }
+                    None => {
+                        return Err(format!(
+                            "Snapshot key '{}' is not a valid DWORD value",
+                            key
+                        ));
+                    }
+                }
+            }
+            other => {
+                return Err(format!(
+                    "Snapshot key '{}' has unsupported value type: {other}",
+                    key
+                ));
+            }
+        }
+    }
+
+    Ok(map)
+}
+
+/// План отката: `(цель, значение)`, где `None` означает удаление параметра.
+///
+/// Значения из снимка приоритетнее `default_restore`; снимок может отсутствовать
+/// целиком, если пользователь запускал откат без предварительного сохранения.
+pub fn compute_restore_plan(
+    snapshot: Option<&BTreeMap<String, Option<u32>>>,
+    user_only: bool,
+    is_system: bool,
+) -> Vec<(&'static DebloatTarget, Option<u32>)> {
+    let mut plan: Vec<(&'static DebloatTarget, Option<u32>)> = Vec::new();
+
+    for target in DEBLOAT_TARGETS {
+        if is_system && target.scope == RegScope::Hkcu {
+            continue;
+        }
+        if user_only && target.scope == RegScope::Hklm {
+            continue;
+        }
+
+        let snapshot_value = snapshot.and_then(|map| map.get(target.id)).copied().flatten();
+        let resolved = match snapshot_value {
+            Some(value) => Some(value),
+            None => target.default_restore,
+        };
+        plan.push((target, resolved));
+    }
+
+    plan
+}
+
+/// Чтение `services_whitelist.json` -> `ProtectedServices`.
+fn read_protected_services(root: &Path) -> Vec<String> {
+    let path = root.join("Config").join("services_whitelist.json");
+    read_json_string_array(&path, "ProtectedServices")
+}
+
+/// Чтение `services_blacklist.json` -> `TargetServices[].Name`.
+fn read_blacklisted_services(root: &Path) -> Vec<String> {
+    let path = root.join("Config").join("services_blacklist.json");
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(_) => return Vec::new(),
+    };
+    let value: serde_json::Value = match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
+        Ok(value) => value,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut names = Vec::new();
+    if let Some(list) = value.get("TargetServices").and_then(|v| v.as_array()) {
+        for item in list {
+            match item {
+                serde_json::Value::String(name) => names.push(name.clone()),
+                serde_json::Value::Object(map) => {
+                    if let Some(name) = map.get("Name").and_then(|v| v.as_str()) {
+                        names.push(name.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    names
+}
+
+/// Чтение массива строк из произвольного JSON-ключа файла конфигурации.
+fn read_json_string_array(path: &Path, key: &str) -> Vec<String> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(_) => return Vec::new(),
+    };
+    let value: serde_json::Value = match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
+        Ok(value) => value,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut names = Vec::new();
+    if let Some(list) = value.get(key).and_then(|v| v.as_array()) {
+        for item in list {
+            if let Some(name) = item.as_str() {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
+/// Разрешено ли отключить `WSAIFabricSvc` текущей конфигурацией служб.
+///
+/// Служба отключается только если её нет в `ProtectedServices` и при этом она
+/// явно перечислена в `TargetServices` (сравнение без учёта регистра).
+fn service_allowed_to_disable(root: &Path, service_name: &str) -> bool {
+    let protected = read_protected_services(root);
+    if protected
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(service_name))
+    {
+        return false;
+    }
+
+    let blacklisted = read_blacklisted_services(root);
+    blacklisted
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(service_name))
+}
+
+/// Запуск `auditpol.exe` с заданными аргументами (best-effort, без окна).
+#[cfg(target_os = "windows")]
+fn run_auditpol(args: &[&str]) {
+    if let Some(binary) = resolve_system32_binary("auditpol.exe") {
+        let mut cmd = Command::new(binary);
+        cmd.args(args);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.output();
+    }
+}
+
+/// Применение глубокого деблоата Windows 11 (аналог `-All` в PowerShell).
+///
+/// 1. Фиксирует исходные DWORD всех целей и типа запуска `WSAIFabricSvc`
+///    в `Backups\debloat_snapshot.json` (только если снимка ещё нет).
+/// 2. Пишет политики реестра, пропуская `HKCU` под `NT AUTHORITY\SYSTEM`.
+/// 3. Блокирует Startup Boost и фоновый режим Microsoft Edge.
+/// 4. Останавливает и отключает `WSAIFabricSvc`, если это разрешено
+///    конфигурацией служб.
+/// 5. Подавляет аудит событий безопасности через `auditpol`.
+#[cfg(target_os = "windows")]
+pub fn apply_windows11_debloat_native(
+    root: &Path,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    let is_system = is_running_as_system();
+
+    let backups = root.join("Backups");
+    if !backups.exists() {
+        std::fs::create_dir_all(&backups).map_err(|e| match lang {
+            AppLanguage::En => format!(
+                "Failed to create Backups directory '{}': {e}",
+                backups.display()
+            ),
+            AppLanguage::Ru => format!(
+                "Не удалось создать каталог Backups '{}': {e}",
+                backups.display()
+            ),
+        })?;
+    }
+
+    let mut log_entries: Vec<(String, String)> = Vec::new();
+
+    // Снимок до деблоата — единственный источник точного отката.
+    let snap_path = debloat_snapshot_path(root);
+    if !snap_path.exists() {
+        let mut snapshot: BTreeMap<String, Option<u32>> = BTreeMap::new();
+        for target in DEBLOAT_TARGETS {
+            if is_system && target.scope == RegScope::Hkcu {
+                continue;
+            }
+            let current = read_reg_dword(target.scope, target.subkey, target.value_name);
+            snapshot.insert(target.id.to_string(), current);
+        }
+        snapshot.insert(
+            WSAI_SNAPSHOT_KEY.to_string(),
+            read_reg_dword(RegScope::Hklm, WSAI_SERVICE_SUBKEY, WSAI_START_VALUE),
+        );
+
+        write_json_no_bom(&snap_path, &snapshot).map_err(|e| match lang {
+            AppLanguage::En => format!(
+                "Failed to write debloat snapshot '{}': {e}",
+                snap_path.display()
+            ),
+            AppLanguage::Ru => format!(
+                "Не удалось записать снимок деблоата '{}': {e}",
+                snap_path.display()
+            ),
+        })?;
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "Pre-debloat snapshot saved.",
+                "Снимок до деблоата сохранён.",
+            )
+            .to_string(),
+        ));
+    } else {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "Existing debloat snapshot reused.",
+                "Существующий снимок деблоата переиспользован.",
+            )
+            .to_string(),
+        ));
+    }
+
+    // Реестр: все цели таблицы, HKCU пропускается под SYSTEM.
+    let mut applied = 0usize;
+    let mut skipped = 0usize;
+    for target in DEBLOAT_TARGETS {
+        if is_system && target.scope == RegScope::Hkcu {
+            skipped += 1;
+            continue;
+        }
+        match write_reg_dword(
+            target.scope,
+            target.subkey,
+            target.value_name,
+            target.apply_dword,
+        ) {
+            Ok(()) => applied += 1,
+            Err(code) => {
+                let detail = match lang {
+                    AppLanguage::En => format!(
+                        "Registry value '{}' not written (Win32 error {code}).",
+                        target.id
+                    ),
+                    AppLanguage::Ru => format!(
+                        "Параметр реестра '{}' не записан (ошибка Win32 {code}).",
+                        target.id
+                    ),
+                };
+                log_entries.push(("warning".into(), detail));
+            }
+        }
+    }
+
+    if skipped > 0 {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "HKCU targets skipped under the SYSTEM account.",
+                "Цели HKCU пропущены под учётной записью SYSTEM.",
+            )
+            .to_string(),
+        ));
+    }
+
+    let registry_summary = match lang {
+        AppLanguage::En => format!("Registry policies written: {applied}."),
+        AppLanguage::Ru => format!("Политик реестра записано: {applied}."),
+    };
+    log_entries.push(("info".into(), registry_summary));
+
+    // Microsoft Edge: Startup Boost и фоновые процессы.
+    for (value_name, english, russian) in [
+        (
+            EDGE_STARTUP_BOOST_VALUE,
+            "Edge Startup Boost blocked.",
+            "Startup Boost Edge заблокирован.",
+        ),
+        (
+            EDGE_BACKGROUND_MODE_VALUE,
+            "Edge background mode blocked.",
+            "Фоновый режим Edge заблокирован.",
+        ),
+    ] {
+        match write_reg_dword(RegScope::Hklm, EDGE_RECOMMENDED_SUBKEY, value_name, 0) {
+            Ok(()) => {
+                log_entries.push(("info".into(), tr(lang, english, russian).to_string()));
+            }
+            Err(code) => {
+                let detail = match lang {
+                    AppLanguage::En => format!(
+                        "Edge policy '{value_name}' not written (Win32 error {code})."
+                    ),
+                    AppLanguage::Ru => format!(
+                        "Политика Edge '{value_name}' не записана (ошибка Win32 {code})."
+                    ),
+                };
+                log_entries.push(("warn".into(), detail));
+            }
+        }
+    }
+
+    // Служба подсистемы: отключение только при явном разрешении конфигурации.
+    if service_allowed_to_disable(root, WSAI_SERVICE_NAME) {
+        let detail = match set_service_start_type(WSAI_SERVICE_NAME, win32::SERVICE_DISABLED) {
+            Ok(()) => (
+                "info".to_string(),
+                tr(
+                    lang,
+                    "WSAIFabricSvc stopped and set to Disabled.",
+                    "WSAIFabricSvc остановлена и переведена в Disabled.",
+                )
+                .to_string(),
+            ),
+            Err(code) => {
+                let detail = match lang {
+                    AppLanguage::En => {
+                        format!("WSAIFabricSvc not changed (Win32 error {code}).")
+                    }
+                    AppLanguage::Ru => {
+                        format!("WSAIFabricSvc не изменена (ошибка Win32 {code}).")
+                    }
+                };
+                ("warn".to_string(), detail)
+            }
+        };
+        log_entries.push(detail);
+    } else {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "WSAIFabricSvc retained per service configuration.",
+                "WSAIFabricSvc сохранена согласно конфигурации служб.",
+            )
+            .to_string(),
+        ));
+    }
+
+    // Аудит событий безопасности: полное подачение.
+    run_auditpol(&["/set", "/category:*", "/success:disable", "/failure:disable"]);
+    log_entries.push((
+        "info".into(),
+        tr(
+            lang,
+            "Security event auditing suppressed.",
+            "Аудит событий безопасности подавлен.",
+        )
+        .to_string(),
+    ));
+    let message = tr(
+        lang,
+        "Windows 11 deep debloat applied successfully.",
+        "Глубокий деблоат Windows 11 применён успешно.",
+    )
+    .to_string();
+    log_entries.push(("success".into(), message.clone()));
+    Ok(ActionResult {
+        success: true,
+        message,
+        log_entries,
+    })
+}
+
+/// Откат глубокого деблоата Windows 11
+/// (аналог `Restore-Windows11DebloatOptimizations` в PowerShell).
+///
+/// Читает `Backups\debloat_snapshot.json`, восстанавливает исходные DWORD
+/// (или удаляет параметры, которых не было), снимает политики Edge,
+/// возвращает `WSAIFabricSvc` в исходный тип запуска и включает аудит входов.
+#[cfg(target_os = "windows")]
+pub fn restore_windows11_debloat_native(
+    root: &Path,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    let is_system = is_running_as_system();
+    let snap_path = debloat_snapshot_path(root);
+
+    let mut log_entries: Vec<(String, String)> = Vec::new();
+
+    let mut snapshot: Option<BTreeMap<String, Option<u32>>> = None;
+    let used_standalone_snap = snap_path.exists();
+    if used_standalone_snap {
+        match std::fs::read_to_string(&snap_path) {
+            Ok(raw) => match parse_debloat_snapshot(&raw) {
+                Ok(map) => snapshot = Some(map),
+                Err(e) => {
+                    let detail = match lang {
+                        AppLanguage::En => format!("Snapshot ignored, using defaults: {e}"),
+                        AppLanguage::Ru => format!("Снимок проигнорирован, взяты значения по умолчанию: {e}"),
+                    };
+                    log_entries.push(("warn".into(), detail));
+                }
+            },
+            Err(e) => {
+                let detail = match lang {
+                    AppLanguage::En => format!("Snapshot unreadable, using defaults: {e}"),
+                    AppLanguage::Ru => format!("Снимок недоступен, взяты значения по умолчанию: {e}"),
+                };
+                log_entries.push(("warning".into(), detail));
+            }
+        }
+    } else {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "No debloat snapshot found, restoring defaults.",
+                "Снимок деблоата не найден, выполняется откат к значениям по умолчанию.",
+            )
+            .to_string(),
+        ));
+    }
+
+    // Реестр: восстановление значений из снимка или удаление параметров.
+    let plan = compute_restore_plan(snapshot.as_ref(), false, is_system);
+    let mut restored = 0usize;
+    let mut removed = 0usize;
+    for (target, value) in plan {
+        match value {
+            Some(dword) => match write_reg_dword(target.scope, target.subkey, target.value_name, dword) {
+                Ok(()) => restored += 1,
+                Err(code) => {
+                    let detail = match lang {
+                        AppLanguage::En => format!(
+                            "Registry value '{}' not restored (Win32 error {code}).",
+                            target.id
+                        ),
+                        AppLanguage::Ru => format!(
+                            "Параметр реестра '{}' не восстановлен (ошибка Win32 {code}).",
+                            target.id
+                        ),
+                    };
+                    log_entries.push(("warn".into(), detail));
+                }
+            },
+            None => match delete_reg_value(target.scope, target.subkey, target.value_name) {
+                Ok(()) => removed += 1,
+                Err(code) => {
+                    let detail = match lang {
+                        AppLanguage::En => format!(
+                            "Registry value '{}' not removed (Win32 error {code}).",
+                            target.id
+                        ),
+                        AppLanguage::Ru => format!(
+                            "Параметр реестра '{}' не удалён (ошибка Win32 {code}).",
+                            target.id
+                        ),
+                    };
+                    log_entries.push(("warn".into(), detail));
+                }
+            },
+        }
+    }
+    let registry_summary = match lang {
+        AppLanguage::En => {
+            format!("Registry values restored: {restored}, removed: {removed}.")
+        }
+        AppLanguage::Ru => {
+            format!("Значений реестра восстановлено: {restored}, удалено: {removed}.")
+        }
+    };
+    log_entries.push(("info".into(), registry_summary));
+
+    // Политики Microsoft Edge снимаются полностью.
+    for value_name in [EDGE_STARTUP_BOOST_VALUE, EDGE_BACKGROUND_MODE_VALUE] {
+        if let Err(code) =
+            delete_reg_value(RegScope::Hklm, EDGE_RECOMMENDED_SUBKEY, value_name)
+        {
+            let detail = match lang {
+                AppLanguage::En => {
+                    format!("Edge policy '{value_name}' not removed (Win32 error {code}).")
+                }
+                AppLanguage::Ru => {
+                    format!("Политика Edge '{value_name}' не удалена (ошибка Win32 {code}).")
+                }
+            };
+            log_entries.push(("warning".into(), detail));
+        }
+    }
+    log_entries.push((
+        "info".into(),
+        tr(
+            lang,
+            "Edge policies removed.",
+            "Политики Edge удалены.",
+        )
+        .to_string(),
+    ));
+
+    // Служба подсистемы: исходный тип запуска из снимка либо Manual.
+    let wsai_start = snapshot
+        .as_ref()
+        .and_then(|map| map.get(WSAI_SNAPSHOT_KEY))
+        .and_then(|value| *value);
+    if let Some(start) = wsai_start {
+        if reg_key_exists(RegScope::Hklm, WSAI_SERVICE_SUBKEY) {
+            match write_reg_dword(
+                RegScope::Hklm,
+                WSAI_SERVICE_SUBKEY,
+                WSAI_START_VALUE,
+                start,
+            ) {
+                Ok(()) => log_entries.push((
+                    "info".into(),
+                    tr(
+                        lang,
+                        "WSAIFabricSvc start type restored from snapshot.",
+                        "Тип запуска WSAIFabricSvc восстановлен из снимка.",
+                    )
+                    .to_string(),
+                )),
+                Err(code) => {
+                    let detail = match lang {
+                        AppLanguage::En => {
+                            format!("WSAIFabricSvc start type not restored (Win32 error {code}).")
+                        }
+                        AppLanguage::Ru => format!(
+                            "Тип запуска WSAIFabricSvc не восстановлен (ошибка Win32 {code})."
+                        ),
+                    };
+                    log_entries.push(("warn".into(), detail));
+                }
+            }
+        } else if service_is_installed(WSAI_SERVICE_NAME) {
+            let _ = set_service_start_type(WSAI_SERVICE_NAME, win32::SERVICE_DEMAND_START);
+            log_entries.push((
+                "info".into(),
+                tr(
+                    lang,
+                    "WSAIFabricSvc set to Manual (registry key absent).",
+                    "WSAIFabricSvc переведена в Manual (ветка реестра отсутствует).",
+                )
+                .to_string(),
+            ));
+        }
+    } else if service_is_installed(WSAI_SERVICE_NAME) {
+        let _ = set_service_start_type(WSAI_SERVICE_NAME, win32::SERVICE_DEMAND_START);
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "WSAIFabricSvc set to Manual.",
+                "WSAIFabricSvc переведена в Manual.",
+            )
+            .to_string(),
+        ));
+    }
+
+    // Аудит входов в систему возвращается в исходное состояние.
+    run_auditpol(&["/set", "/subcategory:Logon", "/success:enable", "/failure:enable"]);
+    log_entries.push((
+        "info".into(),
+        tr(
+            lang,
+            "Security event auditing for logon restored.",
+            "Аудит событий входа в систему восстановлен.",
+        )
+        .to_string(),
+    ));
+
+    // Самоснимаемый файл удаляется, но только вне учётной записи SYSTEM.
+    if used_standalone_snap && !is_system {
+        if let Err(e) = std::fs::remove_file(&snap_path) {
+            let detail = match lang {
+                AppLanguage::En => {
+                    format!("Snapshot file not deleted '{}': {e}", snap_path.display())
+                }
+                AppLanguage::Ru => {
+                    format!("Файл снимка не удалён '{}': {e}", snap_path.display())
+                }
+            };
+            log_entries.push(("warning".into(), detail));
+        } else {
+            log_entries.push((
+                "info".into(),
+                tr(
+                    lang,
+                    "Debloat snapshot file deleted.",
+                    "Файл снимка деблоата удалён.",
+                )
+                .to_string(),
+            ));
+        }
+    }
+
+    let message = tr(
+        lang,
+        "Windows 11 debloat reverted to the original state.",
+        "Деблоат Windows 11 возвращён в исходное состояние.",
+    )
+    .to_string();
+    log_entries.push(("success".into(), message.clone()));
+    Ok(ActionResult {
+        success: true,
+        message,
+        log_entries,
+    })
+}
+
+/// Кросс-платформенная заглушка: реестр и SCM доступны только в Windows.
+#[cfg(not(target_os = "windows"))]
+pub fn apply_windows11_debloat_native(
+    _root: &Path,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    Err(tr(
+        lang,
+        "Windows 11 debloat is only available on Windows.",
+        "Деблоат Windows 11 доступен только в Windows.",
+    )
+    .to_string())
+}
+
+/// Кросс-платформенная заглушка: реестр и SCM доступны только в Windows.
+#[cfg(not(target_os = "windows"))]
+pub fn restore_windows11_debloat_native(
+    _root: &Path,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    Err(tr(
+        lang,
+        "Windows 11 debloat restore is only available on Windows.",
+        "Откат деблоата Windows 11 доступен только в Windows.",
+    )
+    .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Таблица целей: количество, уникальность и чистота путей реестра.
+    #[test]
+    fn test_debloat_targets_integrity() {
+        assert_eq!(DEBLOAT_TARGETS.len(), 30);
+
+        let mut ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for target in DEBLOAT_TARGETS {
+            assert!(ids.insert(target.id), "duplicate debloat id: {}", target.id);
+            assert!(
+                !target.subkey.starts_with("HKCU"),
+                "{} has HKCU prefix",
+                target.id
+            );
+            assert!(
+                !target.subkey.starts_with("HKLM"),
+                "{} has HKLM prefix",
+                target.id
+            );
+            assert!(
+                !target.subkey.starts_with('\\'),
+                "{} has leading backslash",
+                target.id
+            );
+            assert!(!target.subkey.is_empty(), "{} has empty subkey", target.id);
+            assert!(
+                !target.value_name.is_empty(),
+                "{} has empty value name",
+                target.id
+            );
+        }
+        assert_eq!(ids.len(), DEBLOAT_TARGETS.len());
+
+        // Точечные проверки по источнику в Core/SystemOptimizer.ps1.
+        let by_id = |id: &str| DEBLOAT_TARGETS.iter().find(|t| t.id == id).copied();
+
+        let game_dvr = by_id("GameDVR_Enabled").expect("GameDVR_Enabled present");
+        assert_eq!(game_dvr.scope, RegScope::Hkcu);
+        assert_eq!(game_dvr.subkey, r"System\GameConfigStore");
+        assert_eq!(game_dvr.value_name, "GameDVR_Enabled");
+        assert_eq!(game_dvr.apply_dword, 0);
+        assert_eq!(game_dvr.default_restore, Some(1));
+        assert_eq!(game_dvr.category, DebloatCategory::GameBar);
+
+        let copilot = by_id("TurnOffWindowsCopilot").expect("TurnOffWindowsCopilot present");
+        assert_eq!(copilot.scope, RegScope::Hkcu);
+        assert_eq!(
+            copilot.subkey,
+            r"Software\Policies\Microsoft\Windows\WindowsCopilot"
+        );
+        assert_eq!(copilot.apply_dword, 1);
+        assert_eq!(copilot.default_restore, None);
+        assert_eq!(copilot.category, DebloatCategory::Ai);
+
+        let widgets = by_id("TaskbarDa").expect("TaskbarDa present");
+        assert_eq!(
+            widgets.subkey,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+        );
+        assert_eq!(widgets.apply_dword, 0);
+        assert_eq!(widgets.default_restore, Some(1));
+        assert_eq!(widgets.category, DebloatCategory::Widgets);
+
+        let wpbt = by_id("DisableWPBTExecution").expect("DisableWPBTExecution present");
+        assert_eq!(wpbt.scope, RegScope::Hklm);
+        assert_eq!(wpbt.subkey, r"SYSTEM\CurrentControlSet\Control\Session Manager");
+        assert_eq!(wpbt.apply_dword, 1);
+        assert_eq!(wpbt.default_restore, None);
+        assert_eq!(wpbt.category, DebloatCategory::OemBloat);
+
+        let end_task = by_id("TaskbarEndTask").expect("TaskbarEndTask present");
+        assert_eq!(end_task.scope, RegScope::Hkcu);
+        assert_eq!(
+            end_task.subkey,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings"
+        );
+        assert_eq!(end_task.apply_dword, 1);
+        assert_eq!(end_task.default_restore, None);
+        assert_eq!(end_task.category, DebloatCategory::ShellQoL);
+    }
+
+    /// Совместимость формата снимка PowerShell: BOM, `null` и числовые DWORD.
+    #[test]
+    fn test_powershell_snapshot_json_compat() {
+        let raw = "\u{feff}{\"WSAIFabricSvcStart\": 3, \"GameDVR_Enabled\": 1, \"AllowGameDVR\": null}";
+        let parsed = parse_debloat_snapshot(raw).expect("BOM + null + DWORD must parse");
+
+        assert_eq!(parsed.get("WSAIFabricSvcStart"), Some(&Some(3)));
+        assert_eq!(parsed.get("GameDVR_Enabled"), Some(&Some(1)));
+        assert_eq!(parsed.get("AllowGameDVR"), Some(&None));
+
+        // PowerShell [int] сохраняет старший бит REG_DWORD как знаковый Int32 (-1 == 0xFFFFFFFF).
+        let signed_snap = parse_debloat_snapshot("{\"GameDVR_Enabled\": -1}")
+            .expect("PowerShell signed Int32 DWORD must parse as u32");
+        assert_eq!(signed_snap.get("GameDVR_Enabled"), Some(&Some(u32::MAX)));
+
+        // Значения за пределами 32 бит и нечисловые типы отклоняются.
+        assert!(parse_debloat_snapshot("{\"GameDVR_Enabled\": -2147483649}").is_err());
+        assert!(parse_debloat_snapshot("{\"GameDVR_Enabled\": 4294967296}").is_err());
+        assert!(parse_debloat_snapshot("[1,2,3]").is_err());
+        assert!(parse_debloat_snapshot("{not json}").is_err());
+        assert!(parse_debloat_snapshot("").is_ok());
+
+        // Round-trip через write_json_no_bom: BOM не появляется, значения сохраняются.
+        let dir =
+            std::env::temp_dir().join(format!("ugm_debloat_snap_{}", std::process::id()));
+        let path = debloat_snapshot_path(&dir);
+        assert_eq!(
+            path,
+            dir.join("Backups").join(DEBLOAT_SNAPSHOT_FILE)
+        );
+
+        write_json_no_bom(&path, &parsed).expect("snapshot must be written");
+        let bytes = std::fs::read(&path).expect("snapshot file must exist");
+        assert!(
+            !bytes.starts_with(&[0xEF, 0xBB, 0xBF]),
+            "UTF-8 BOM must not be written"
+        );
+
+        let reloaded = std::fs::read_to_string(&path).expect("read snapshot back");
+        let round_trip = parse_debloat_snapshot(&reloaded).expect("written snapshot must re-parse");
+        assert_eq!(round_trip, parsed);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// План отката: приоритет снимка, фолбэк и фильтры области реестра.
+    #[test]
+    fn test_compute_restore_plan_filters_and_fallbacks() {
+        let value_of = |plan: &[( &'static DebloatTarget, Option<u32>)], id: &str| {
+            plan.iter()
+                .find(|(t, _)| t.id == id)
+                .map(|(_, v)| *v)
+        };
+
+        // Без снимка: только default_restore, иначе удаление параметра.
+        let plan = compute_restore_plan(None, false, false);
+        assert_eq!(plan.len(), DEBLOAT_TARGETS.len());
+        assert_eq!(value_of(&plan, "GameDVR_Enabled"), Some(Some(1)));
+        assert_eq!(value_of(&plan, "TaskbarDa"), Some(Some(1)));
+        assert_eq!(value_of(&plan, "AllowGameDVR"), Some(None));
+        assert_eq!(value_of(&plan, "TurnOffWindowsCopilot"), Some(None));
+        assert_eq!(
+            value_of(&plan, "PreventDeviceMetadataFromNetwork"),
+            Some(Some(0))
+        );
+
+        // Снимок переопределяет default_restore и задаёт явное значение.
+        let mut snapshot: BTreeMap<String, Option<u32>> = BTreeMap::new();
+        snapshot.insert("AllowGameDVR".to_string(), Some(1));
+        snapshot.insert("TaskbarDa".to_string(), Some(0));
+        snapshot.insert("GameDVR_Enabled".to_string(), None);
+        let plan = compute_restore_plan(Some(&snapshot), false, false);
+        assert_eq!(value_of(&plan, "AllowGameDVR"), Some(Some(1)));
+        assert_eq!(value_of(&plan, "TaskbarDa"), Some(Some(0)));
+        // Явный null в снимке не отменяет default_restore (строки 4074-4077).
+        assert_eq!(value_of(&plan, "GameDVR_Enabled"), Some(Some(1)));
+
+        // user_only исключает все HKLM-цели.
+        let plan = compute_restore_plan(None, true, false);
+        assert_eq!(plan.iter().filter(|(t, _)| t.scope == RegScope::Hklm).count(), 0);
+        assert!(plan.iter().any(|(t, _)| t.scope == RegScope::Hkcu));
+        assert_eq!(
+            plan.len(),
+            DEBLOAT_TARGETS
+                .iter()
+                .filter(|t| t.scope == RegScope::Hkcu)
+                .count()
+        );
+
+        // is_system исключает все HKCU-цели.
+        let plan = compute_restore_plan(None, false, true);
+        assert_eq!(plan.iter().filter(|(t, _)| t.scope == RegScope::Hkcu).count(), 0);
+        assert!(plan.iter().any(|(t, _)| t.scope == RegScope::Hklm));
+        assert_eq!(
+            plan.len(),
+            DEBLOAT_TARGETS
+                .iter()
+                .filter(|t| t.scope == RegScope::Hklm)
+                .count()
+        );
+    }
+
+    /// Разрешение на отключение службы читается из локальных JSON-конфигов.
+    #[test]
+    fn test_service_allowed_to_disable_reads_config_files() {
+        let dir =
+            std::env::temp_dir().join(format!("ugm_debloat_svc_{}", std::process::id()));
+        let config = dir.join("Config");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&config).expect("config dir must be created");
+
+        // Файлов нет — отключать нельзя.
+        assert!(!service_allowed_to_disable(&dir, WSAI_SERVICE_NAME));
+
+        std::fs::write(
+            config.join("services_blacklist.json"),
+            format!(
+                "{{\"TargetServices\": [{{\"Name\": \"{}\", \"Reason\": \"test\"}}]}}",
+                WSAI_SERVICE_NAME
+            ),
+        )
+        .expect("blacklist must be written");
+        assert!(service_allowed_to_disable(&dir, WSAI_SERVICE_NAME));
+
+        // Присутствие в ProtectedServices блокирует отключение.
+        std::fs::write(
+            config.join("services_whitelist.json"),
+            "\u{feff}{\"ProtectedServices\": [\"wsaifabricsvc\"]}",
+        )
+        .expect("whitelist must be written");
+        assert!(!service_allowed_to_disable(&dir, WSAI_SERVICE_NAME));
+
+        // Повреждённый JSON трактуется как пустой список.
+        std::fs::write(config.join("services_whitelist.json"), "{broken")
+            .expect("broken whitelist must be written");
+        assert!(service_allowed_to_disable(&dir, WSAI_SERVICE_NAME));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
