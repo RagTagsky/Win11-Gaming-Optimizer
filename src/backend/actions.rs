@@ -111,6 +111,103 @@ pub fn run_powershell_script(
     )
 }
 
+/// Порог профиля LowRamProfile: общий физический ОЗУ ≤ 8.5 ГиБ
+/// (зеркало `Test-IsLowRamSystem` из `Core/SystemOptimizer.ps1`).
+#[cfg(target_os = "windows")]
+const LOW_RAM_PROFILE_MAX_BYTES: u64 = 9_126_805_504;
+
+/// Размер очереди ввода для игровых твиков ядра (зеркало `-QueueSize 100`
+/// из `Core/StateEngine.ps1`).
+const GAMING_INPUT_QUEUE_SIZE: u32 = 100;
+
+/// Вендор GPU для твиков ядра/реестра; вне Windows — безопасный `Unknown`.
+pub fn detect_gaming_gpu_vendor() -> GpuVendorKind {
+    #[cfg(target_os = "windows")]
+    let gpu_vendor = win_hw::detect_gpu_name()
+        .as_deref()
+        .map(GpuVendorKind::from_label)
+        .unwrap_or(GpuVendorKind::Unknown);
+    #[cfg(not(target_os = "windows"))]
+    let gpu_vendor = GpuVendorKind::Unknown;
+    gpu_vendor
+}
+
+/// Профиль LowRamProfile: общий физический ОЗУ ≤ 8.5 ГиБ; вне Windows — `false`.
+pub fn detect_gaming_low_ram_profile() -> bool {
+    #[cfg(target_os = "windows")]
+    let low_ram = win_hw::total_ram_bytes()
+        .map(|bytes| bytes > 0 && bytes <= LOW_RAM_PROFILE_MAX_BYTES)
+        .unwrap_or(false);
+    #[cfg(not(target_os = "windows"))]
+    let low_ram = false;
+    low_ram
+}
+
+/// Чтение `Config\services_whitelist.json` -> `ProtectedServices`.
+/// При отсутствии или повреждении файла возвращается пустой список:
+/// восстановление не должно блокироваться белым списком служб.
+pub fn read_gaming_whitelist_svcs(root: &Path) -> Vec<String> {
+    let path = root.join("Config").join("services_whitelist.json");
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| {
+            serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')).ok()
+        })
+        .and_then(|doc| doc.get("ProtectedServices").cloned())
+        .and_then(|value| value.as_array().cloned())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Нативное включение игрового режима: конфиги из `Config\` + твики `state_engine`.
+fn run_enable_gaming_mode_native_sync(
+    root: &Path,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    let tuning = load_tuning_from_disk(root);
+    let lists = read_services_lists_from_root(root, false)?;
+    let procs = read_process_lists_from_root_lang(root, lang)?;
+    let blacklist_svcs: Vec<String> = lists
+        .blacklist
+        .iter()
+        .map(|item| item.name.clone())
+        .collect();
+    let res = state_engine::enable_gaming_mode_native(
+        root,
+        detect_gaming_gpu_vendor(),
+        detect_gaming_low_ram_profile(),
+        &blacklist_svcs,
+        &lists.whitelist,
+        &procs.blacklist_processes,
+        &procs.protected_startup_names,
+        GAMING_INPUT_QUEUE_SIZE,
+        lang,
+    );
+    if res.is_ok() && tuning.auto_lock_timer_in_gaming {
+        let _ = timer::lock_timer_resolution_05ms();
+    }
+    res
+}
+
+/// Нативное восстановление игрового режима с учётом `RestoreScope`.
+fn run_restore_gaming_mode_native_sync(
+    root: &Path,
+    scope: RestoreScope,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    state_engine::restore_gaming_mode_native(
+        root,
+        scope,
+        detect_gaming_gpu_vendor(),
+        &read_gaming_whitelist_svcs(root),
+        lang,
+    )
+}
+
 pub fn run_execute_mode_action_sync_lang(
     action: &str,
     lang: AppLanguage,
@@ -134,23 +231,10 @@ pub fn run_execute_mode_action_sync_lang(
         .to_string());
     };
     let root = get_workspace_root();
-    let script_path = root.join("UltraGamingMode.ps1");
-
-    let res = run_powershell_script_lang(
-        &root,
-        &script_path,
-        &["-Action", safe_action, "-SkipUpdateCheck"],
-        match lang {
-            AppLanguage::En => format!("Action [{}] completed successfully.", safe_action),
-            AppLanguage::Ru => format!("Действие [{}] выполнено успешно.", safe_action),
-        },
-        tr(
-            lang,
-            "Failed to launch PowerShell",
-            "Не удалось запустить PowerShell",
-        ),
-        lang,
-    );
+    let res = match safe_action {
+        "Enable" => run_enable_gaming_mode_native_sync(&root, lang),
+        _ => run_restore_gaming_mode_native_sync(&root, RestoreScope::All, lang),
+    };
     if safe_action == "Restore" {
         if TIMER_LOCKED.swap(false, Ordering::SeqCst) {
             let _ = timer::unlock_timer_resolution();
@@ -174,7 +258,6 @@ pub fn run_finish_pending_restore_sync_lang(lang: AppLanguage) -> Result<ActionR
         .to_string());
     };
     let root = get_workspace_root();
-    let script_path = root.join("UltraGamingMode.ps1");
     let state_file = root.join("Backups").join("active_state.json");
     let raw_state_name = std::fs::read_to_string(&state_file)
         .ok()
@@ -191,23 +274,12 @@ pub fn run_finish_pending_restore_sync_lang(lang: AppLanguage) -> Result<ActionR
         "RestoreUser"
     };
 
-    let res = run_powershell_script_lang(
-        &root,
-        &script_path,
-        &["-Action", action_arg, "-SkipUpdateCheck"],
-        tr(
-            lang,
-            "Profile restore completed successfully.",
-            "Восстановление профиля успешно завершено.",
-        )
-        .to_string(),
-        tr(
-            lang,
-            "Failed to finish profile restore",
-            "Не удалось завершить восстановление профиля",
-        ),
-        lang,
-    );
+    let scope = if action_arg == "Restore" {
+        RestoreScope::All
+    } else {
+        RestoreScope::User
+    };
+    let res = run_restore_gaming_mode_native_sync(&root, scope, lang);
     if TIMER_LOCKED.swap(false, Ordering::SeqCst) {
         let _ = timer::unlock_timer_resolution();
     }
