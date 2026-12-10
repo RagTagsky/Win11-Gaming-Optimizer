@@ -26,31 +26,6 @@ pub struct EmbeddedAsset {
 
 pub const EMBEDDED_RUNTIME_ASSETS: &[EmbeddedAsset] = &[
     EmbeddedAsset {
-        rel_path: "UltraGamingMode.ps1",
-        bytes: include_bytes!("../../UltraGamingMode.ps1"),
-        preserve_if_exists: false,
-    },
-    EmbeddedAsset {
-        rel_path: "UltraGamingMode.bat",
-        bytes: include_bytes!("../../UltraGamingMode.bat"),
-        preserve_if_exists: false,
-    },
-    EmbeddedAsset {
-        rel_path: "Core/ServiceManager.ps1",
-        bytes: include_bytes!("../../Core/ServiceManager.ps1"),
-        preserve_if_exists: false,
-    },
-    EmbeddedAsset {
-        rel_path: "Core/StateEngine.ps1",
-        bytes: include_bytes!("../../Core/StateEngine.ps1"),
-        preserve_if_exists: false,
-    },
-    EmbeddedAsset {
-        rel_path: "Core/SystemOptimizer.ps1",
-        bytes: include_bytes!("../../Core/SystemOptimizer.ps1"),
-        preserve_if_exists: false,
-    },
-    EmbeddedAsset {
         rel_path: "Config/services_blacklist.json",
         bytes: include_bytes!("../../Config/services_blacklist.json"),
         preserve_if_exists: true,

@@ -542,10 +542,12 @@ pub fn resolve_runtime_root_fresh() -> PathBuf {
     // Clean up any leftover .exe.old or stale ugm_update_* temp staging folders from a prior self-update
     cleanup_stale_update_artifacts();
 
-    // Portable or installed bundle with UltraGamingMode.ps1 beside UltraGamingMode.exe
+    // Portable or installed bundle with Config/ beside UltraGamingMode.exe
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
-            if exe_dir.join("UltraGamingMode.ps1").exists() && is_dir_writable(exe_dir) {
+            if exe_dir.join("Config").join("services_blacklist.json").exists()
+                && is_dir_writable(exe_dir)
+            {
                 if let Err(e) = sync_embedded_runtime(exe_dir) {
                     record_startup_migration_log(
                         "error",
@@ -587,7 +589,7 @@ pub fn get_workspace_root() -> PathBuf {
     let root = RUNTIME_ROOT_CACHE
         .get_or_init(resolve_runtime_root_fresh)
         .clone();
-    if !is_dev_repo_root(&root) && !root.join("UltraGamingMode.ps1").exists() {
+    if !is_dev_repo_root(&root) && !root.join("Config").join("services_blacklist.json").exists() {
         let _ = sync_embedded_runtime(&root);
     }
     root
