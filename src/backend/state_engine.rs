@@ -250,7 +250,7 @@ pub fn enable_gaming_mode_native(
 
     // 2) Сохранение снимка в `active_state.json`.
     let state = ActiveStateSnapshot {
-        state: "Gaming".to_string(),
+        state: "GameMode_Active".to_string(),
         services,
         startup_items,
         startup_shortcuts,

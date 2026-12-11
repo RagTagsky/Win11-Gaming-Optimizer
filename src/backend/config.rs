@@ -915,7 +915,7 @@ pub(crate) fn read_cached_active_state(root: &Path) -> Option<CachedActiveState>
     let json = serde_json::from_str::<serde_json::Value>(clean).ok()?;
 
     let mode = match json.get("State").and_then(|v| v.as_str()) {
-        Some("GameMode_Active") => "Gaming".to_string(),
+        Some("GameMode_Active") | Some("Gaming") => "Gaming".to_string(),
         Some("Armed") => "Armed".to_string(),
         Some("Restoring_SystemDone") | Some("Restoring_UserDone") => "RestoringPending".to_string(),
         _ => "Normal".to_string(),
