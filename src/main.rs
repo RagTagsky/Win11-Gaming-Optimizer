@@ -1,12 +1,29 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--boot-gaming") {
+        std::process::exit(run_boot_gaming());
+    }
     // Watchdog-восстановление (RunOnce при загрузке): выполняется без GUI;
     // код возврата 0 при успехе, 1 при ошибке.
     if std::env::args().any(|arg| arg == "--watchdog-restore") {
         std::process::exit(run_watchdog_restore());
     }
     ultra_gaming_mode_lib::run();
+}
+
+fn run_boot_gaming() -> i32 {
+    use ultra_gaming_mode_lib::backend::get_workspace_root;
+    use ultra_gaming_mode_lib::themes::AppLanguage;
+
+    let root = get_workspace_root();
+    match ultra_gaming_mode_lib::backend::state_engine::activate_boot_gaming_native(
+        &root,
+        AppLanguage::Ru,
+    ) {
+        Ok(result) if result.success => 0,
+        Ok(_) | Err(_) => 1,
+    }
 }
 
 /// Восстановление игрового режима для флага `--watchdog-restore`:

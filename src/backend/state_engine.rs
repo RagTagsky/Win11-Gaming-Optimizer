@@ -250,7 +250,7 @@ pub fn enable_gaming_mode_native(
 
     // 2) Сохранение снимка в `active_state.json`.
     let state = ActiveStateSnapshot {
-        state: "GameMode_Active".to_string(),
+        state: "Armed".to_string(),
         services,
         startup_items,
         startup_shortcuts,
@@ -328,8 +328,8 @@ pub fn enable_gaming_mode_native(
     {
         let command = std::env::current_exe()
             .ok()
-            .map(|p| format!("\"{}\" --watchdog-restore", p.display()))
-            .unwrap_or_else(|| "\"UltraGamingMode\" --watchdog-restore".to_string());
+            .map(|p| format!("\"{}\" --boot-gaming", p.display()))
+            .unwrap_or_else(|| "\"UltraGamingMode\" --boot-gaming".to_string());
         match write_runonce_restore_watchdog(&command) {
             Ok(()) => log_entries.push(("info".to_string(), tr(
                 lang,
@@ -347,15 +347,64 @@ pub fn enable_gaming_mode_native(
     Ok(ActionResult {
         success,
         message: if success {
-            tr(lang, "Игровой режим включён", "Gaming mode enabled")
+            tr(
+                lang,
+                "Gaming mode armed. Reboot PC to enter the clean gaming session.",
+                "Игровой режим подготовлен. Перезагрузите ПК для входа в чистую игровую сессию.",
+            )
         } else {
             tr(
                 lang,
-                "Игровой режим включён с ошибками (см. журнал)",
-                "Gaming mode enabled with errors (see log)",
+                "Gaming mode armed with errors (see log)",
+                "Игровой режим подготовлен с ошибками (см. журнал)",
             )
         },
         log_entries,
+    })
+}
+
+/// Переход из `Armed` в `GameMode_Active` на первой перезагрузке (`--boot-gaming`)
+/// и постановка одноразового отката `--watchdog-restore` на следующую перезагрузку.
+pub fn activate_boot_gaming_native(root: &Path, lang: AppLanguage) -> Result<ActionResult, String> {
+    let mut state = load_active_state(root).ok_or_else(|| {
+        tr(
+            lang,
+            "active_state.json not found.",
+            "Файл active_state.json не найден.",
+        )
+    })?;
+    if state.state != "Armed" {
+        return Ok(ActionResult {
+            success: true,
+            message: tr(
+                lang,
+                "Boot gaming transition skipped (not armed).",
+                "Переход в игровой режим пропущен (режим не в ожидании).",
+            ),
+            log_entries: Vec::new(),
+        });
+    }
+    state.state = "GameMode_Active".to_string();
+    state.boot_run_count = state.boot_run_count.saturating_add(1);
+    save_active_state(root, &state)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let command = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.to_str().map(|s| format!("\"{s}\" --watchdog-restore")))
+            .unwrap_or_else(|| "\"UltraGamingMode\" --watchdog-restore".to_string());
+        let _ = write_runonce_restore_watchdog(&command);
+    }
+
+    Ok(ActionResult {
+        success: true,
+        message: tr(
+            lang,
+            "Gaming session active. Next reboot will restore normal mode.",
+            "Игровая сессия активна. Следующая перезагрузка вернёт штатный режим.",
+        ),
+        log_entries: Vec::new(),
     })
 }
 
