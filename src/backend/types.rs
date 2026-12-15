@@ -55,11 +55,6 @@ pub const EMBEDDED_RUNTIME_ASSETS: &[EmbeddedAsset] = &[
         bytes: include_bytes!("../../Config/tuning.json"),
         preserve_if_exists: true,
     },
-    EmbeddedAsset {
-        rel_path: "Tests/Verify-UniversalEngine.ps1",
-        bytes: include_bytes!("../../Tests/Verify-UniversalEngine.ps1"),
-        preserve_if_exists: false,
-    },
 ];
 
 pub(crate) static RUNTIME_ROOT_CACHE: OnceLock<PathBuf> = OnceLock::new();

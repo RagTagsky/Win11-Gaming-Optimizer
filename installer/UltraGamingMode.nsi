@@ -7,7 +7,7 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "4.3.1"
+  !define APP_VERSION "5.0.3"
 !endif
 !ifndef OUT_FILE
   !define OUT_FILE "..\.bin\UltraGamingMode-Setup.exe"
@@ -137,17 +137,11 @@ Section "MainApplication" SecMain
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "..\.bin\${APP_EXE}"
-  File "..\UltraGamingMode.ps1"
-  File "..\UltraGamingMode.bat"
   Delete "$INSTDIR\${LEGACY_EXE}"
-
-  SetOutPath "$INSTDIR\Core"
-  File "..\Core\ServiceManager.ps1"
-  File "..\Core\StateEngine.ps1"
-  File "..\Core\SystemOptimizer.ps1"
-
-  SetOutPath "$INSTDIR\Tests"
-  File "..\Tests\Verify-UniversalEngine.ps1"
+  Delete "$INSTDIR\UltraGamingMode.ps1"
+  Delete "$INSTDIR\UltraGamingMode.bat"
+  RMDir /r "$INSTDIR\Core"
+  RMDir /r "$INSTDIR\Tests"
 
   SetOutPath "$INSTDIR\Config"
   ; Always update curated descriptions

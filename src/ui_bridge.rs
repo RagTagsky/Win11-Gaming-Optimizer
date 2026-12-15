@@ -901,9 +901,25 @@ fn refresh_update_status_text(state: &UiAppState, window: &MainWindow) {
 
 fn apply_status_to_window_lang(window: &MainWindow, status: &SystemStatus, lang: AppLanguage) {
     window.set_mode(SharedString::from(&status.mode));
-    window.set_active_since(SharedString::from(
-        status.active_since.as_deref().unwrap_or(""),
-    ));
+    let since_display = status
+        .active_since
+        .as_deref()
+        .map(|s| {
+            let b = s.as_bytes();
+            if b.len() >= 19
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && (b[10] == b'T' || b[10] == b' ')
+                && b[13] == b':'
+                && b[16] == b':'
+            {
+                &s[11..19]
+            } else {
+                s
+            }
+        })
+        .unwrap_or("");
+    window.set_active_since(SharedString::from(since_display));
     window.set_cpu_name(SharedString::from(&status.hardware.cpu));
     window.set_gpu_name(SharedString::from(&status.hardware.gpu));
     window.set_ram_summary(SharedString::from(&status.hardware.ram));
@@ -1068,6 +1084,24 @@ pub fn run_native_app() {
     } else {
         let root = backend::get_workspace_root();
         let prefs = ThemePreferences::load_from_runtime(&root);
+        #[cfg(target_os = "windows")]
+        if backend::win_hw::is_current_process_elevated() {
+            let wl = backend::read_gaming_whitelist_svcs(&root);
+            let gpu_v = backend::detect_gaming_gpu_vendor();
+            let (bl_p, prot_p) = backend::read_process_lists_from_root(&root)
+                .map(|p| (p.blacklist_processes, p.protected_startup_names))
+                .unwrap_or_default();
+            let _ = backend::state_engine::handle_watchdog_boot_native(
+                &root,
+                gpu_v,
+                &wl,
+                &bl_p,
+                &prot_p,
+                false,
+                prefs.language,
+            );
+            backend::invalidate_active_state_cache();
+        }
         let tuning = backend::load_tuning_from_disk(&root);
         let mode = backend::read_current_mode_fast(&root);
         if mode == "Gaming" && tuning.auto_lock_timer_in_gaming {
@@ -3502,6 +3536,13 @@ pub fn run_native_app() {
                 if sig != last_sig {
                     last_sig = sig;
                     backend::invalidate_active_state_cache();
+                    let mode_after = backend::read_current_mode_fast(&runtime_root_watcher);
+                    if mode_after == "Gaming" && !TIMER_LOCKED.load(Ordering::SeqCst) {
+                        let t_cfg = backend::load_tuning_from_disk(&runtime_root_watcher);
+                        if t_cfg.auto_lock_timer_in_gaming {
+                            let _ = backend::timer::lock_timer_resolution_05ms();
+                        }
+                    }
                     let weak_ui = weak_watcher.clone();
                     let lang_now = lang_from_flag(&lang_flag_watcher);
                     let _ = slint::invoke_from_event_loop(move || {

@@ -96,9 +96,119 @@ pub fn read_active_session_elapsed_secs(root: &Path) -> Option<u64> {
 }
 
 pub fn is_dev_repo_root(dir: &Path) -> bool {
-    dir.join("UltraGamingMode.ps1").exists()
-        && dir.join("Core").join("StateEngine.ps1").exists()
-        && (dir.join(".git").exists() || dir.join("Build-Release.ps1").exists())
+    dir.join("Cargo.toml").is_file()
+        && dir.join("src").join("main.rs").is_file()
+        && (dir.join(".git").exists() || dir.join("Build-Release.ps1").is_file())
+}
+
+pub fn civil_from_days(z_days: i64) -> (i64, u32, u32) {
+    let z = z_days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let mut y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    if m <= 2 {
+        y += 1;
+    }
+    (y, m, d)
+}
+
+pub fn current_local_iso8601() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct SystemTimeWin32 {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocalTime(lp_system_time: *mut SystemTimeWin32);
+            fn GetSystemTime(lp_system_time: *mut SystemTimeWin32);
+        }
+        let mut lt = SystemTimeWin32 {
+            year: 1970,
+            month: 1,
+            day_of_week: 0,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        let mut ut = SystemTimeWin32 {
+            year: 1970,
+            month: 1,
+            day_of_week: 0,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe {
+            GetLocalTime(&mut lt);
+            GetSystemTime(&mut ut);
+        }
+        let local_secs = days_from_civil(lt.year as i64, lt.month as u32, lt.day as u32) * 86_400
+            + (lt.hour as i64) * 3600
+            + (lt.minute as i64) * 60
+            + (lt.second as i64);
+        let utc_secs = days_from_civil(ut.year as i64, ut.month as u32, ut.day as u32) * 86_400
+            + (ut.hour as i64) * 3600
+            + (ut.minute as i64) * 60
+            + (ut.second as i64);
+        let diff_secs = local_secs - utc_secs;
+        let offset_mins = ((if diff_secs >= 0 {
+            diff_secs + 30
+        } else {
+            diff_secs - 30
+        }) / 60)
+            .clamp(-14 * 60, 14 * 60);
+        let sign = if offset_mins >= 0 { '+' } else { '-' };
+        let abs_mins = offset_mins.unsigned_abs();
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{}{:02}:{:02}",
+            lt.year,
+            lt.month,
+            lt.day,
+            lt.hour,
+            lt.minute,
+            lt.second,
+            sign,
+            abs_mins / 60,
+            abs_mins % 60
+        )
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let days = (secs / 86_400) as i64;
+        let rem = secs % 86_400;
+        let (y, m, d) = civil_from_days(days);
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+            y,
+            m,
+            d,
+            rem / 3600,
+            (rem % 3600) / 60,
+            rem % 60
+        )
+    }
 }
 
 pub fn is_dir_writable(dir: &Path) -> bool {

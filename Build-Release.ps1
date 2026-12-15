@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.0.2.
+    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.0.3.
     Terminates running instances, compiles native Rust/Slint release via cargo build --release,
     populates .bin/UltraGamingMode.exe and root UltraGamingMode.exe, packages native
     UltraGamingMode-Setup.exe (NSIS) and UltraGamingMode.msi (WiX), and writes SHA256SUMS.txt.
@@ -9,14 +9,14 @@
 param(
     [switch]$SkipBuild,
     [switch]$CreateGhRelease,
-    [string]$Tag = "v5.0.2"
+    [string]$Tag = "v5.0.3"
 )
 
 $ErrorActionPreference = "Stop"
 
-if (Test-Path (Join-Path $PSScriptRoot "UltraGamingMode.ps1")) {
+if (Test-Path (Join-Path $PSScriptRoot "Cargo.toml")) {
     $rootDir = $PSScriptRoot
-} elseif (Test-Path (Join-Path $PSScriptRoot "..\UltraGamingMode.ps1")) {
+} elseif (Test-Path (Join-Path $PSScriptRoot "..\Cargo.toml")) {
     $rootDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 } else {
     $rootDir = $PSScriptRoot
@@ -29,7 +29,7 @@ if (-not (Test-Path $binDir)) {
 
 $cleanVersion = ($Tag -replace '^[vV]', '')
 if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
-    $cleanVersion = "5.0.2"
+    $cleanVersion = "5.0.3"
 }
 
 Write-Host "=====================================================" -ForegroundColor Cyan
@@ -193,9 +193,9 @@ if ($hashLines.Count -gt 0) {
 # 7. Optional GitHub Release creation/update
 if ($CreateGhRelease) {
     $notesList = [System.Collections.Generic.List[string]]::new()
-    $notesList.Add(([regex]::Unescape('- \u0423\u0441\u0442\u043e\u0439\u0447\u0438\u0432\u043e\u0435 \u0430\u0432\u0442\u043e\u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0447\u0435\u0440\u0435\u0437 GitHub CDN (\u043e\u0431\u0445\u043e\u0434 \u0441\u0431\u043e\u0435\u0432 Schannel TLS / CRL / DPI \u0441 \u0430\u0432\u0442\u043e\u043f\u043e\u0432\u0442\u043e\u0440\u043e\u043c \u0438 \u0440\u0435\u0437\u0435\u0440\u0432\u043d\u044b\u043c \u043f\u0440\u043e\u0444\u0438\u043b\u0435\u043c TLS 1.2)')))
-    $notesList.Add(([regex]::Unescape('- \u0414\u0432\u0443\u044f\u0437\u044b\u0447\u043d\u0430\u044f \u0444\u0438\u043b\u044c\u0442\u0440\u0430\u0446\u0438\u044f \u0437\u0430\u043c\u0435\u0442\u043e\u043a \u0440\u0435\u043b\u0438\u0437\u0430 (RU / EN), \u043f\u043e\u043b\u043d\u0430\u044f \u043b\u043e\u043a\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f \u0441\u0442\u0430\u0442\u0443\u0441\u043e\u0432 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u0438 \u043f\u043e\u043b\u0438\u0440\u043e\u0432\u043a\u0430 \u0443\u0433\u043b\u043e\u0432 \u0442\u0430\u043a\u0442\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0440\u0435\u0436\u0438\u043c\u0430 HUD')))
-    $notesList.Add("- Hardened GitHub CDN self-updater TLS/DPI resilience (--ssl-revoke-best-effort + TLS 1.2 retry fallback), bilingual RU/EN updater status & release notes filtering, and Tactical HUD corner polish")
+    $notesList.Add("- 100% нативный движок Rust + Win32 FFI без зависимости от PowerShell и WMI: мгновенное управление службами SCM, автозагрузкой, сетевым стеком, ядром/GPU и встроенная самодиагностика")
+    $notesList.Add("- Надёжный двухшаговый цикл перезагрузки (Armed -> Игровая сессия -> Автооткат) через повышенную задачу Планировщика UltraGamingMode_Watchdog без окон UAC, защита базового снимка и исправление локализации RU / EN")
+    $notesList.Add("- 100% pure native Rust + Win32 FFI engine (zero PowerShell/WMI runtime), elevated Task Scheduler boot/rollback watchdog (--watchdog-boot), baseline snapshot protection, and native engine self-test")
     $notesList.Add("")
     $notesList.Add(([regex]::Unescape('### \u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u043e SHA-256 \u043d\u0430 VirusTotal / VirusTotal SHA-256 Lookup')))
     foreach ($vt in $vtLines) {

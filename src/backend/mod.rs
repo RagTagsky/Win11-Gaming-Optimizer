@@ -478,4 +478,34 @@ mod tests {
         .unwrap_err();
         assert!(bad_hash_en.contains("SHA-256 checksum mismatch"));
     }
+
+    #[test]
+    fn test_native_verify_engine_suite_and_watchdog_xml() {
+        let tmp = std::env::temp_dir().join(format!(
+            "ugm_native_verify_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        sync_embedded_runtime(&tmp).expect("materialize embedded runtime configs");
+
+        for lang in [AppLanguage::Ru, AppLanguage::En] {
+            let res = run_verify_engine_sync_lang(&tmp, lang).expect("native verify suite");
+            assert!(res.success, "verify failed ({:?}): {}", lang, res.message);
+            assert!(res.message.contains("TEST RESULTS: 6 Tests Run | 0 Failures"));
+        }
+
+        let xml = build_watchdog_task_xml(
+            "S-1-5-21-1000-2000-3000-1001",
+            r"C:\Program Files\UltraGamingMode\UltraGamingMode.exe",
+            "--watchdog-boot",
+        );
+        assert!(xml.contains("<RunLevel>HighestAvailable</RunLevel>"));
+        assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(xml.contains("<Arguments>--watchdog-boot</Arguments>"));
+        assert!(xml.contains("<Hidden>true</Hidden>"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

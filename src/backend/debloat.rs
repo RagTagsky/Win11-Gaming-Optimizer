@@ -1006,7 +1006,7 @@ pub fn apply_windows11_debloat_native(
                         target.id
                     ),
                 };
-                log_entries.push(("warning".into(), detail));
+                log_entries.push(("warn".into(), detail));
             }
         }
     }
@@ -1157,7 +1157,7 @@ pub fn restore_windows11_debloat_native(
                     AppLanguage::En => format!("Snapshot unreadable, using defaults: {e}"),
                     AppLanguage::Ru => format!("Снимок недоступен, взяты значения по умолчанию: {e}"),
                 };
-                log_entries.push(("warning".into(), detail));
+                log_entries.push(("warn".into(), detail));
             }
         }
     } else {
@@ -1235,7 +1235,7 @@ pub fn restore_windows11_debloat_native(
                     format!("Политика Edge '{value_name}' не удалена (ошибка Win32 {code}).")
                 }
             };
-            log_entries.push(("warning".into(), detail));
+            log_entries.push(("warn".into(), detail));
         }
     }
     log_entries.push((
@@ -1330,7 +1330,7 @@ pub fn restore_windows11_debloat_native(
                     format!("Файл снимка не удалён '{}': {e}", snap_path.display())
                 }
             };
-            log_entries.push(("warning".into(), detail));
+            log_entries.push(("warn".into(), detail));
         } else {
             log_entries.push((
                 "info".into(),

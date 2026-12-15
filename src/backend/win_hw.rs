@@ -258,6 +258,7 @@ extern "system" {
     fn Process32FirstW(hSnapshot: isize, lppe: *mut PROCESSENTRY32W) -> i32;
     fn Process32NextW(hSnapshot: isize, lppe: *mut PROCESSENTRY32W) -> i32;
     fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
+    fn TerminateProcess(hProcess: isize, uExitCode: u32) -> i32;
     fn CloseHandle(hObject: isize) -> i32;
     fn QueryFullProcessImageNameW(
         hProcess: isize,
@@ -302,6 +303,8 @@ extern "system" {
     ) -> isize;
     fn SetEvent(hEvent: isize) -> i32;
     fn WaitForSingleObject(hHandle: isize, dwMilliseconds: u32) -> u32;
+    fn ReleaseMutex(hMutex: isize) -> i32;
+    fn GetTickCount64() -> u64;
     fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> isize;
     fn GlobalLock(h_mem: isize) -> *mut u16;
     fn GlobalUnlock(h_mem: isize) -> i32;
@@ -2032,4 +2035,112 @@ pub fn set_clipboard_unicode_text_lang(text: &str, lang: AppLanguage) -> Result<
 
 pub fn set_clipboard_unicode_text(text: &str) -> Result<(), String> {
     set_clipboard_unicode_text_lang(text, AppLanguage::Ru)
+}
+
+/// Returns a deterministic identifier for the current Windows boot session combining
+/// kernel `PrefetchParameters\BootId` (if available) with the kernel boot Unix epoch.
+pub fn current_boot_token() -> String {
+    let uptime_secs = unsafe { GetTickCount64() / 1000 };
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(uptime_secs);
+    let boot_epoch = now_secs.saturating_sub(uptime_secs);
+    if let Some(boot_id) = read_reg_dword(
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters",
+        "BootId",
+    ) {
+        format!("boot:{boot_id}:epoch:{boot_epoch}")
+    } else {
+        format!("epoch:{boot_epoch}")
+    }
+}
+
+/// Serializes cross-process boot/watchdog state transitions across logon triggers and GUI startup.
+pub fn with_watchdog_boot_mutex<R, F: FnOnce() -> R>(f: F) -> R {
+    let name: Vec<u16> = "Local\\UltraGamingMode_BootWatchdog\0".encode_utf16().collect();
+    unsafe {
+        let h_mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if h_mutex == 0 {
+            return f();
+        }
+        // WAIT_OBJECT_0 (0) or WAIT_ABANDONED (0x80) both acquire ownership.
+        let wait_rc = WaitForSingleObject(h_mutex, 15_000);
+        let result = f();
+        if wait_rc == 0 || wait_rc == 0x0000_0080 {
+            let _ = ReleaseMutex(h_mutex);
+        }
+        let _ = CloseHandle(h_mutex);
+        result
+    }
+}
+
+/// Terminates running processes matching `blacklist_procs` while unconditionally protecting
+/// PID <= 4, current PID, `is_protected_process_name` (OS core, shell, anti-cheats, Zapret),
+/// and user `protected_procs`.
+pub fn terminate_blacklisted_processes_win32(
+    blacklist_procs: &[String],
+    protected_procs: &[String],
+) -> usize {
+    use super::{is_protected_process_name, strip_exe_suffix};
+
+    let targets: Vec<String> = blacklist_procs
+        .iter()
+        .map(|s| strip_exe_suffix(s).trim().to_ascii_lowercase())
+        .filter(|s| {
+            !s.is_empty()
+                && !is_protected_process_name(s)
+                && !protected_procs
+                    .iter()
+                    .any(|p| strip_exe_suffix(p).trim().eq_ignore_ascii_case(s))
+        })
+        .collect();
+    if targets.is_empty() {
+        return 0;
+    }
+
+    let self_pid = std::process::id();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(0x0000_0002, 0);
+        if snap == -1 || snap == 0 {
+            return 0;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut terminated = 0usize;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let pid = entry.th32_process_id;
+                if pid > 4 && pid != self_pid {
+                    let len = entry
+                        .sz_exe_file
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.sz_exe_file.len());
+                    let exe_raw = String::from_utf16_lossy(&entry.sz_exe_file[..len]);
+                    let stem = strip_exe_suffix(exe_raw.trim()).trim();
+                    if !stem.is_empty()
+                        && !is_protected_process_name(stem)
+                        && !protected_procs
+                            .iter()
+                            .any(|p| strip_exe_suffix(p).trim().eq_ignore_ascii_case(stem))
+                        && targets.iter().any(|t| t.eq_ignore_ascii_case(stem))
+                    {
+                        let h_proc = OpenProcess(0x0001, 0, pid); // PROCESS_TERMINATE
+                        if h_proc != 0 {
+                            if TerminateProcess(h_proc, 0) != 0 {
+                                terminated += 1;
+                            }
+                            let _ = CloseHandle(h_proc);
+                        }
+                    }
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        terminated
+    }
 }

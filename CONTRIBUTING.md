@@ -11,8 +11,7 @@
 Никакого Node.js, Electron или WebView2 SDK не требуется. Для сборки нужны только:
 1. **Rust (`stable-x86_64-pc-windows-msvc`)** через [rustup.rs](https://rustup.rs/).
 2. **Visual Studio Build Tools** с компонентом *Разработка классических приложений на C++* (`Desktop development with C++`) и Windows 10/11 SDK.
-3. **PowerShell 7 (`pwsh`)** (для запуска автотестов движка `Verify-UniversalEngine.ps1`).
-4. *(Опционально для полной упаковки установщиков)* **NSIS** (`makensis.exe`) и **WiX Toolset v3.14** (`candle.exe`, `light.exe`).
+3. *(Опционально для полной упаковки установщиков)* **NSIS** (`makensis.exe`) и **WiX Toolset v3.14** (`candle.exe`, `light.exe`).
 
 ### Быстрая проверка UI без прав администратора (`--demo-mode`)
 Для разработки интерфейса, тестирования локализации (`RU / EN`) и снятия чистых скриншотов используйте безопасный режим без UAC и без записи на диск или в реестр:
@@ -28,19 +27,16 @@ cargo run -- --demo-mode --theme=oled-obsidian --tab=5
 
 ## 2. Обязательные проверки перед Pull Request
 
-Перед каждым PR все три проверки должны проходить с кодом возврата `0`:
+Перед каждым PR обе проверки должны проходить с кодом возврата `0`:
 
 ```powershell
 # 1. Строгая проверка компиляции Rust без предупреждений
 $env:RUSTFLAGS = "-D warnings"
 cargo check --all-targets --color never
-Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 
-# 2. Модульные тесты Rust и Slint
+# 2. Модульные тесты Rust, Slint и встроенной самодиагностики движка / JSON-конфигов
 cargo test --color never
-
-# 3. Проверка целостности движка, JSON-конфигов, белого списка и Win11 Debloat
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1
+Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 ```
 
 Если в системе установлен `cargo-clippy`, также выполните:
@@ -78,17 +74,16 @@ cargo clippy --all-targets --color never -- -D warnings
 Thank you for contributing to **Ultra Gaming Mode**!
 
 ### Local Dev Setup (Windows)
-- Install **Rust (`stable-x86_64-pc-windows-msvc`)**, **Visual Studio C++ Build Tools** (Desktop development with C++ + Windows SDK), and **PowerShell 7 (`pwsh`)**. No Node.js or WebView2 SDK is needed.
+- Install **Rust (`stable-x86_64-pc-windows-msvc`)** and **Visual Studio C++ Build Tools** (Desktop development with C++ + Windows SDK). No Node.js, WebView2 SDK, or external runtime scripts are needed.
 - Use `--demo-mode` to iterate on UI, themes, and localization without UAC prompts or modifying host state:
   ```powershell
   cargo run -- --demo-mode --lang=en --hud
   ```
 
 ### Mandatory Verification Gates
-Every PR must pass all three checks with zero warnings/failures:
+Every PR must pass both checks with zero warnings/failures:
 1. `$env:RUSTFLAGS = "-D warnings"; cargo check --all-targets --color never`
-2. `cargo test --color never`
-3. `pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1`
+2. `$env:RUSTFLAGS = "-D warnings"; cargo test --color never`
 
 ### Non-Negotiable Architecture Rules
 - **Zero WebView2 / Zero Glass:** Strictly opaque rendering (`alpha == 255`), no `Mica`/`Acrylic`/`DWM` backdrop blur.

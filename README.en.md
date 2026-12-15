@@ -41,7 +41,7 @@ if ($actual -eq $expected.ToLower()) { Start-Process "$env:TEMP\UltraGamingMode.
 ```
 
 Or download directly from [**GitHub Releases**](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest):
-- **`UltraGamingMode.exe`** — single-file portable executable (no installation required, all runtime assets embedded).
+- **`UltraGamingMode.exe`** — single-file portable executable (100% pure native Rust + Win32 FFI engine; zero PowerShell or WMI runtime dependency).
 - **`UltraGamingMode-Setup.exe`** / **`UltraGamingMode.msi`** — native NSIS and WiX installers.
 - **Zero-Elevation Preview (`--demo-mode`):** Run `UltraGamingMode.exe --demo-mode` (or `--demo-mode --lang=en`) to explore the full UI, Dry-Run tab, and themes safely without UAC prompts or touching host settings.
 - **Winget / Scoop (`TODO`):** Manifest templates live in [`packaging/`](packaging/README.md); upstream submissions to `ScoopInstaller/Extras` and `microsoft/winget-pkgs` are queued pending upstream PR review.
@@ -213,6 +213,7 @@ UltraGamingMode.exe --demo-mode --lang=en --hud   # English UI in Tactical HUD m
 UltraGamingMode.exe --demo-mode --mini-hud        # Launch directly in Mini HUD (388×248)
 UltraGamingMode.exe --demo-mode --tab=5           # Open Dry-Run Preview tab directly
 UltraGamingMode.exe --tray                        # Start silently in the system tray
+UltraGamingMode.exe --watchdog-boot               # Headless boot session & rollback watchdog
 ```
 
 Requires **Rust (`stable-x86_64-pc-windows-msvc`)** and **Visual Studio C++ Build Tools** (see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines):
@@ -220,12 +221,11 @@ Requires **Rust (`stable-x86_64-pc-windows-msvc`)** and **Visual Studio C++ Buil
 ```powershell
 $env:RUSTFLAGS = "-D warnings"
 cargo check --all-targets
-Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 cargo test
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1
+Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 
 # Build release portable binary & installers
-.\Build-Release.ps1 -Tag v4.3.1
+.\Build-Release.ps1 -Tag v5.0.3
 ```
 
 </details>

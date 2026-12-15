@@ -6,113 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering;
 
-pub fn run_powershell_script_lang(
-    root: &Path,
-    script_path: &Path,
-    args: &[&str],
-    success_fallback: String,
-    spawn_error_prefix: &str,
-    lang: AppLanguage,
-) -> Result<ActionResult, String> {
-    if !script_path.exists() {
-        return Err(match lang {
-            AppLanguage::En => format!("Engine script not found at: {}", script_path.display()),
-            AppLanguage::Ru => format!("Скрипт движка не найден по пути: {}", script_path.display()),
-        });
-    }
-    let script_str = script_path.to_str().ok_or_else(|| {
-        tr(
-            lang,
-            "Script path contains invalid characters.",
-            "Путь к скрипту содержит недопустимые символы",
-        )
-        .to_string()
-    })?;
-
-    let mut cmd = Command::new(resolve_powershell_exe());
-    cmd.current_dir(root)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            script_str,
-        ])
-        .args(args);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let output = cmd
-        .output()
-        .map_err(|e| format!("{}: {}", spawn_error_prefix, e))?;
-
-    let stdout = decode_powershell_output(&output.stdout).trim().to_string();
-    let stderr = decode_powershell_output(&output.stderr).trim().to_string();
-    let success = output.status.success();
-
-    let message = if success {
-        if stdout.is_empty() {
-            success_fallback
-        } else {
-            stdout
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .rev()
-                .take(3)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join(" | ")
-        }
-    } else {
-        let mut err = String::new();
-        if !stderr.is_empty() {
-            err.push_str(&stderr);
-        }
-        if !stdout.is_empty() {
-            if !err.is_empty() {
-                err.push('\n');
-            }
-            err.push_str(&stdout);
-        }
-        if err.is_empty() {
-            match lang {
-                AppLanguage::En => format!("Process exited with error code {:?}", output.status.code()),
-                AppLanguage::Ru => format!("Процесс завершился с кодом ошибки {:?}", output.status.code()),
-            }
-        } else {
-            err
-        }
-    };
-
-    Ok(ActionResult {
-        success,
-        message,
-        log_entries: Vec::new(),
-    })
-}
-
-pub fn run_powershell_script(
-    root: &Path,
-    script_path: &Path,
-    args: &[&str],
-    success_fallback: String,
-    spawn_error_prefix: &str,
-) -> Result<ActionResult, String> {
-    run_powershell_script_lang(
-        root,
-        script_path,
-        args,
-        success_fallback,
-        spawn_error_prefix,
-        AppLanguage::Ru,
-    )
-}
-
-/// Порог профиля LowRamProfile: общий физический ОЗУ ≤ 8.5 ГиБ
-/// (зеркало `Test-IsLowRamSystem` из `Core/SystemOptimizer.ps1`).
+/// Порог профиля LowRamProfile: общий физический ОЗУ ≤ 8.5 ГиБ.
 #[cfg(target_os = "windows")]
 const LOW_RAM_PROFILE_MAX_BYTES: u64 = 9_126_805_504;
 
@@ -703,17 +597,21 @@ pub fn save_verify_full_log(
     Ok(log_path)
 }
 
-pub fn build_verify_action_result(
+pub fn build_verify_action_result_lang(
     verdict: VerifyVerdict,
     migration_changes: &[String],
     saved_log: Result<PathBuf, String>,
     root: &Path,
+    lang: AppLanguage,
 ) -> ActionResult {
     let mut log_entries: Vec<(String, String)> = Vec::new();
     for ch in migration_changes {
         log_entries.push((
             "info".to_string(),
-            format!("Автоисправление конфига: {}", ch),
+            match lang {
+                AppLanguage::En => format!("Config auto-heal: {}", ch),
+                AppLanguage::Ru => format!("Автоисправление конфига: {}", ch),
+            },
         ));
     }
 
@@ -725,7 +623,12 @@ pub fn build_verify_action_result(
         Err(err) => {
             log_entries.push((
                 "warn".to_string(),
-                format!("Не удалось сохранить полный лог проверки: {}", err),
+                match lang {
+                    AppLanguage::En => format!("Failed to save verification log: {}", err),
+                    AppLanguage::Ru => {
+                        format!("Не удалось сохранить полный лог проверки: {}", err)
+                    }
+                },
             ));
             None
         }
@@ -735,20 +638,41 @@ pub fn build_verify_action_result(
         VerifyVerdict::Passed { summary } => {
             let log_suffix = log_rel
                 .as_deref()
-                .map(|r| format!(" (полный лог: {})", r))
+                .map(|r| match lang {
+                    AppLanguage::En => format!(" (full log: {})", r),
+                    AppLanguage::Ru => format!(" (полный лог: {})", r),
+                })
                 .unwrap_or_default();
             let mig_suffix = if migration_changes.is_empty() {
                 String::new()
             } else {
-                format!(" Исправлено конфигов: {}.", migration_changes.len())
+                match lang {
+                    AppLanguage::En => {
+                        format!(" Auto-healed configs: {}.", migration_changes.len())
+                    }
+                    AppLanguage::Ru => format!(" Исправлено конфигов: {}.", migration_changes.len()),
+                }
             };
-            let banner = format!(
-                "Проверка конфигов и движка пройдена: {}.{}{}",
-                summary, mig_suffix, log_suffix
-            );
+            let banner = match lang {
+                AppLanguage::En => format!(
+                    "Native engine & config verification passed: {}.{}{}",
+                    summary, mig_suffix, log_suffix
+                ),
+                AppLanguage::Ru => format!(
+                    "Проверка конфигов и движка пройдена: {}.{}{}",
+                    summary, mig_suffix, log_suffix
+                ),
+            };
             log_entries.push((
                 "success".to_string(),
-                format!("Проверка конфигов пройдена: {}{}", summary, log_suffix),
+                match lang {
+                    AppLanguage::En => {
+                        format!("Config & engine verification passed: {}{}", summary, log_suffix)
+                    }
+                    AppLanguage::Ru => {
+                        format!("Проверка конфигов пройдена: {}{}", summary, log_suffix)
+                    }
+                },
             ));
             ActionResult {
                 success: true,
@@ -759,7 +683,10 @@ pub fn build_verify_action_result(
         VerifyVerdict::Unknown { reason } => {
             let log_suffix = log_rel
                 .as_deref()
-                .map(|r| format!(" Полный лог: {}", r))
+                .map(|r| match lang {
+                    AppLanguage::En => format!(" Full log: {}", r),
+                    AppLanguage::Ru => format!(" Полный лог: {}", r),
+                })
                 .unwrap_or_default();
             let banner = format!("{}{}", reason, log_suffix);
             log_entries.push(("warn".to_string(), banner.clone()));
@@ -774,17 +701,28 @@ pub fn build_verify_action_result(
             fail_lines,
             extra_error,
         } => {
-            let sum_str = summary
-                .clone()
-                .unwrap_or_else(|| format!("обнаружено ошибок: {}", fail_lines.len().max(1)));
+            let sum_str = summary.clone().unwrap_or_else(|| match lang {
+                AppLanguage::En => format!("errors found: {}", fail_lines.len().max(1)),
+                AppLanguage::Ru => format!("обнаружено ошибок: {}", fail_lines.len().max(1)),
+            });
             let log_suffix = log_rel
                 .as_deref()
-                .map(|r| format!(" (полный лог: {})", r))
+                .map(|r| match lang {
+                    AppLanguage::En => format!(" (full log: {})", r),
+                    AppLanguage::Ru => format!(" (полный лог: {})", r),
+                })
                 .unwrap_or_default();
 
             log_entries.push((
                 "error".to_string(),
-                format!("Проверка конфигов не пройдена: {}{}", sum_str, log_suffix),
+                match lang {
+                    AppLanguage::En => {
+                        format!("Verification failed: {}{}", sum_str, log_suffix)
+                    }
+                    AppLanguage::Ru => {
+                        format!("Проверка конфигов не пройдена: {}{}", sum_str, log_suffix)
+                    }
+                },
             ));
             for fl in fail_lines.iter().take(25) {
                 log_entries.push(("error".to_string(), fl.clone()));
@@ -792,7 +730,14 @@ pub fn build_verify_action_result(
             if fail_lines.len() > 25 {
                 log_entries.push((
                     "warn".to_string(),
-                    format!("…и ещё {} ошибок (см. полный лог).", fail_lines.len() - 25),
+                    match lang {
+                        AppLanguage::En => {
+                            format!("…and {} more errors (see full log).", fail_lines.len() - 25)
+                        }
+                        AppLanguage::Ru => {
+                            format!("…и ещё {} ошибок (см. полный лог).", fail_lines.len() - 25)
+                        }
+                    },
                 ));
             }
             if fail_lines.is_empty() {
@@ -802,15 +747,22 @@ pub fn build_verify_action_result(
             }
 
             let mut banner_lines: Vec<String> = Vec::new();
-            banner_lines.push(format!(
-                "Обнаружены проблемы при проверке конфигов ({}):",
-                sum_str
-            ));
+            banner_lines.push(match lang {
+                AppLanguage::En => {
+                    format!("Issues detected during config verification ({}):", sum_str)
+                }
+                AppLanguage::Ru => {
+                    format!("Обнаружены проблемы при проверке конфигов ({}):", sum_str)
+                }
+            });
             for fl in fail_lines.iter().take(8) {
                 banner_lines.push(fl.clone());
             }
             if fail_lines.len() > 8 {
-                banner_lines.push(format!("…и ещё {} ошибок.", fail_lines.len() - 8));
+                banner_lines.push(match lang {
+                    AppLanguage::En => format!("…and {} more errors.", fail_lines.len() - 8),
+                    AppLanguage::Ru => format!("…и ещё {} ошибок.", fail_lines.len() - 8),
+                });
             }
             if fail_lines.is_empty() {
                 if let Some(extra) = extra_error {
@@ -818,7 +770,10 @@ pub fn build_verify_action_result(
                 }
             }
             if let Some(r) = log_rel {
-                banner_lines.push(format!("Полный лог сохранён: {}", r));
+                banner_lines.push(match lang {
+                    AppLanguage::En => format!("Full log saved: {}", r),
+                    AppLanguage::Ru => format!("Полный лог сохранён: {}", r),
+                });
             }
 
             ActionResult {
@@ -830,19 +785,216 @@ pub fn build_verify_action_result(
     }
 }
 
-pub fn run_verify_engine_sync(root: &Path) -> Result<ActionResult, String> {
+pub fn build_verify_action_result(
+    verdict: VerifyVerdict,
+    migration_changes: &[String],
+    saved_log: Result<PathBuf, String>,
+    root: &Path,
+) -> ActionResult {
+    build_verify_action_result_lang(verdict, migration_changes, saved_log, root, AppLanguage::Ru)
+}
+
+fn run_native_engine_verification_report(root: &Path) -> (String, bool) {
+    let mut lines: Vec<String> = vec![
+        "=== ULTRA GAMING MODE NATIVE RUST ENGINE VERIFICATION SUITE ===".to_string(),
+    ];
+    let mut tests_run = 0u64;
+    let mut failures = 0u64;
+
+    let mut check = |cond: bool, msg: &str| {
+        tests_run += 1;
+        if cond {
+            lines.push(format!("  [PASS] {}", msg));
+        } else {
+            failures += 1;
+            lines.push(format!("  [FAIL] {}", msg));
+        }
+    };
+
+    // 1. Config/*.json existence, UTF-8 without BOM, and JSON syntax
+    let cfg_dir = root.join("Config");
+    let required_cfgs = [
+        "services_blacklist.json",
+        "services_whitelist.json",
+        "service_descriptions.json",
+        "process_descriptions.json",
+        "startup_apps.json",
+        "tuning.json",
+    ];
+    let mut all_cfg_valid = cfg_dir.is_dir();
+    for name in required_cfgs {
+        let p = cfg_dir.join(name);
+        match std::fs::read(&p) {
+            Ok(bytes) => {
+                if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                    all_cfg_valid = false;
+                }
+                if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
+                    all_cfg_valid = false;
+                }
+            }
+            Err(_) => all_cfg_valid = false,
+        }
+    }
+    check(
+        all_cfg_valid,
+        "Config/*.json files exist and are valid UTF-8 JSON without BOM",
+    );
+
+    // 2. Service lists & zero blacklist/whitelist overlap
+    let lists_opt = read_services_lists_from_root(root, false).ok();
+    let bl_names: Vec<String> = lists_opt
+        .as_ref()
+        .map(|l| l.blacklist.iter().map(|b| b.name.clone()).collect())
+        .unwrap_or_default();
+    let wl_names: Vec<String> = lists_opt
+        .as_ref()
+        .map(|l| l.whitelist.clone())
+        .unwrap_or_default();
+    let has_overlap = bl_names
+        .iter()
+        .any(|b| wl_names.iter().any(|w| service_names_match(w, b)));
+    check(
+        lists_opt.is_some() && !has_overlap,
+        "Zero overlap between services_blacklist.json and services_whitelist.json",
+    );
+
+    // 3. Immutable core, audio, network, anti-cheat, and Zapret service protection
+    let must_protect_svcs = [
+        "RpcSs",
+        "Dhcp",
+        "Dnscache",
+        "Audiosrv",
+        "AudioEndpointBuilder",
+        "MMCSS",
+        "FACEIT",
+        "vgk",
+        "BEService",
+        "zapret",
+        "WinDivert",
+        "WinDivert14",
+    ];
+    let svcs_protected = must_protect_svcs.iter().all(|svc| {
+        !scm_manager::should_disable_service_in_gaming(svc, &bl_names, &wl_names)
+    });
+    check(
+        svcs_protected,
+        "Critical OS, audio, network, anti-cheat, and Zapret services cannot be disabled",
+    );
+
+    // 4. Critical OS, shell, self, anti-cheat, and Zapret process & startup protection
+    let procs_opt = read_process_lists_from_root(root).ok();
+    let bl_procs = procs_opt
+        .as_ref()
+        .map(|p| p.blacklist_processes.as_slice())
+        .unwrap_or(&[]);
+    let prot_procs = procs_opt
+        .as_ref()
+        .map(|p| p.protected_startup_names.as_slice())
+        .unwrap_or(&[]);
+    let must_protect_procs = [
+        "lsass",
+        "csrss",
+        "dwm",
+        "explorer",
+        "UltraGamingMode",
+        "vgk",
+        "EasyAntiCheat",
+        "winws",
+        "winws2",
+        "zapret",
+    ];
+    let procs_protected = procs_opt.is_some()
+        && must_protect_procs.iter().all(|proc_name| {
+            is_protected_process_name(proc_name)
+                && !startup_quarantine::should_suppress_startup_entry(
+                    proc_name,
+                    &format!(r#""C:\Tools\{proc_name}.exe""#),
+                    bl_procs,
+                    prot_procs,
+                )
+        });
+    check(
+        procs_protected,
+        "Critical OS, self, anti-cheat, and Zapret processes are protected",
+    );
+
+    // 5. tuning.json schema & threshold bounds
+    let tuning_valid = std::fs::read_to_string(cfg_dir.join("tuning.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| {
+            let obj = v.as_object()?;
+            let lock_ok = obj.get("AutoLockTimerInGaming")?.is_boolean();
+            let purge_ok = obj.get("AutoPurgeRamInGaming")?.is_boolean();
+            let thr = obj.get("AutoPurgeRamThresholdMB")?.as_u64()?;
+            Some(
+                obj.len() == 3
+                    && lock_ok
+                    && purge_ok
+                    && (MIN_AUTO_PURGE_RAM_THRESHOLD_MB as u64
+                        ..=MAX_AUTO_PURGE_RAM_THRESHOLD_MB as u64)
+                        .contains(&thr),
+            )
+        })
+        .unwrap_or(false);
+    check(
+        tuning_valid,
+        "tuning.json contains valid AAA automation parameters",
+    );
+
+    // 6. Native Win11 Debloat & Extended Gaming Registry tables
+    let debloat_ok = debloat::DEBLOAT_TARGETS.len() == 30
+        && debloat::DEBLOAT_TARGETS.iter().all(|t| {
+            !t.id.is_empty()
+                && !t.subkey.is_empty()
+                && !t.value_name.is_empty()
+                && !t.subkey.contains("HKCU:")
+                && !t.subkey.contains("HKLM:")
+        });
+    let reg_ctx = registry_tweaks::ExtendedTargetsContext {
+        gpu_vendor: Some(registry_tweaks::GpuVendorKind::Nvidia),
+        low_ram_profile: false,
+        vbs_required_by_anticheat: true,
+        ..Default::default()
+    };
+    let ext_targets = registry_tweaks::build_extended_gaming_targets(&reg_ctx);
+    let ext_ok = ext_targets.len() >= 30
+        && !ext_targets
+            .iter()
+            .any(|t| t.name == "EnableVirtualizationBasedSecurity");
+    check(
+        debloat_ok && ext_ok,
+        "Declarative Win11 Debloat (30 targets) and Extended Registry tables (VBS-guarded) are valid",
+    );
+
+    lines.push(String::new());
+    lines.push(format!(
+        "TEST RESULTS: {} Tests Run | {} Failures",
+        tests_run, failures
+    ));
+    (lines.join("\n"), failures == 0)
+}
+
+pub fn run_verify_engine_sync_lang(
+    root: &Path,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
     if !is_dev_repo_root(root) {
         for asset in EMBEDDED_RUNTIME_ASSETS {
-            if asset.preserve_if_exists {
-                continue;
-            }
             let mut dest = root.to_path_buf();
             for seg in asset.rel_path.split('/') {
                 dest.push(seg);
             }
-            let needs_update = match std::fs::read(&dest) {
-                Ok(existing) => existing.as_slice() != asset.bytes,
-                Err(_) => true,
+            let needs_update = if !dest.exists() {
+                true
+            } else if asset.preserve_if_exists {
+                false
+            } else {
+                match std::fs::read(&dest) {
+                    Ok(existing) => existing.as_slice() != asset.bytes,
+                    Err(_) => true,
+                }
             };
             if needs_update {
                 if let Some(parent) = dest.parent() {
@@ -855,56 +1007,31 @@ pub fn run_verify_engine_sync(root: &Path) -> Result<ActionResult, String> {
         }
     }
 
-    let migration_changes = migrate_user_configs_in_place(root).map_err(|e| {
-        format!(
+    let migration_changes = migrate_user_configs_in_place(root).map_err(|e| match lang {
+        AppLanguage::En => format!("Failed to auto-heal configs before verification: {}", e),
+        AppLanguage::Ru => format!(
             "Не удалось автоматически обновить конфиги перед проверкой: {}",
             e
-        )
+        ),
     })?;
 
-    let script_to_run = root.join("Tests").join("Verify-UniversalEngine.ps1");
-    if !script_to_run.exists() {
-        return Err(format!(
-            "Скрипт проверки не найден по пути: {}",
-            script_to_run.display()
-        ));
-    }
-    let script_str = script_to_run
-        .to_str()
-        .ok_or_else(|| "Путь к скрипту проверки содержит недопустимые символы".to_string())?;
-
-    let mut cmd = Command::new(resolve_powershell_exe());
-    cmd.current_dir(root).args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        script_str,
-        "-UserInstall",
-    ]);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Не удалось запустить PowerShell для проверки конфигов: {}", e))?;
-
-    let stdout = decode_powershell_output(&output.stdout).trim().to_string();
-    let stderr = decode_powershell_output(&output.stderr).trim().to_string();
-    let exit_success = output.status.success();
-    let exit_code = output.status.code();
-
-    let saved_log = save_verify_full_log(root, &migration_changes, exit_code, &stdout, &stderr);
-    let verdict = evaluate_verify_output(exit_success, exit_code, &stdout, &stderr);
+    let (stdout, all_passed) = run_native_engine_verification_report(root);
+    let exit_code = Some(if all_passed { 0 } else { 1 });
+    let saved_log = save_verify_full_log(root, &migration_changes, exit_code, &stdout, "");
+    let verdict = evaluate_verify_output(all_passed, exit_code, &stdout, "");
     invalidate_active_state_cache();
 
-    Ok(build_verify_action_result(
+    Ok(build_verify_action_result_lang(
         verdict,
         &migration_changes,
         saved_log,
         root,
+        lang,
     ))
+}
+
+pub fn run_verify_engine_sync(root: &Path) -> Result<ActionResult, String> {
+    run_verify_engine_sync_lang(root, AppLanguage::Ru)
 }
 
 pub fn execute_emergency_repair_sync_lang(
@@ -934,7 +1061,7 @@ pub fn execute_emergency_repair_sync_lang(
         }
         "verify" => {
             let root = get_workspace_root();
-            return run_verify_engine_sync(&root);
+            return run_verify_engine_sync_lang(&root, lang);
         }
         "display" => {
             let res = repair_display_pipeline_native(lang);

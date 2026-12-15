@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const AUTOSTART_TASK_NAME: &str = "UltraGamingMode_AutoStart";
+pub const WATCHDOG_TASK_NAME: &str = "UltraGamingMode_Watchdog";
+pub const LEGACY_BOOT_TASK_NAME: &str = "UltraGamingMode_BootTrigger";
 
 pub fn escape_xml_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
@@ -450,5 +452,148 @@ pub fn set_autostart_sync(enabled: bool, start_in_tray: bool) -> Result<Autostar
         }
 
         get_autostart_status_sync()
+    }
+}
+
+pub fn build_watchdog_task_xml(user_sid: &str, exe_path: &str, arg_flag: &str) -> String {
+    let clean_exe = exe_path.trim().trim_matches('"');
+    let clean_exe = clean_exe.strip_prefix(r"\\?\").unwrap_or(clean_exe);
+    let work_dir = Path::new(clean_exe)
+        .parent()
+        .and_then(|p| p.to_str())
+        .unwrap_or("");
+    let sid_esc = escape_xml_text(user_sid.trim());
+    let exe_esc = escape_xml_text(clean_exe);
+    let arg_esc = escape_xml_text(arg_flag.trim());
+    let dir_esc = escape_xml_text(work_dir);
+    let dir_xml = if dir_esc.is_empty() {
+        String::new()
+    } else {
+        format!("\r\n      <WorkingDirectory>{}</WorkingDirectory>", dir_esc)
+    };
+
+    format!(
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n",
+            "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n",
+            "  <RegistrationInfo>\r\n",
+            "    <Author>UltraGamingMode</Author>\r\n",
+            "    <Description>Elevated boot session and rollback watchdog for Ultra Gaming Mode</Description>\r\n",
+            "  </RegistrationInfo>\r\n",
+            "  <Triggers>\r\n",
+            "    <LogonTrigger>\r\n",
+            "      <Enabled>true</Enabled>\r\n",
+            "      <UserId>{sid}</UserId>\r\n",
+            "    </LogonTrigger>\r\n",
+            "  </Triggers>\r\n",
+            "  <Principals>\r\n",
+            "    <Principal id=\"Author\">\r\n",
+            "      <UserId>{sid}</UserId>\r\n",
+            "      <LogonType>InteractiveToken</LogonType>\r\n",
+            "      <RunLevel>HighestAvailable</RunLevel>\r\n",
+            "    </Principal>\r\n",
+            "  </Principals>\r\n",
+            "  <Settings>\r\n",
+            "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n",
+            "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n",
+            "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n",
+            "    <AllowHardTerminate>true</AllowHardTerminate>\r\n",
+            "    <StartWhenAvailable>true</StartWhenAvailable>\r\n",
+            "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n",
+            "    <IdleSettings>\r\n",
+            "      <StopOnIdleEnd>false</StopOnIdleEnd>\r\n",
+            "      <RestartOnIdle>false</RestartOnIdle>\r\n",
+            "    </IdleSettings>\r\n",
+            "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n",
+            "    <Enabled>true</Enabled>\r\n",
+            "    <Hidden>true</Hidden>\r\n",
+            "    <RunOnlyIfIdle>false</RunOnlyIfIdle>\r\n",
+            "    <WakeToRun>false</WakeToRun>\r\n",
+            "    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>\r\n",
+            "    <Priority>4</Priority>\r\n",
+            "  </Settings>\r\n",
+            "  <Actions Context=\"Author\">\r\n",
+            "    <Exec>\r\n",
+            "      <Command>{exe}</Command>\r\n",
+            "      <Arguments>{arg}</Arguments>{dir}\r\n",
+            "    </Exec>\r\n",
+            "  </Actions>\r\n",
+            "</Task>\r\n"
+        ),
+        sid = sid_esc,
+        exe = exe_esc,
+        arg = arg_esc,
+        dir = dir_xml
+    )
+}
+
+pub fn register_watchdog_task_sync(arg_flag: &str) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = arg_flag;
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if !win_hw::is_current_process_elevated() {
+            return Err("Administrator privileges required to register UltraGamingMode_Watchdog.".to_string());
+        }
+        let user_sid = win_hw::get_current_user_sid_string()?;
+        let exe_path = normalized_current_exe_path();
+        if exe_path.is_empty() {
+            return Err("Failed to resolve UltraGamingMode.exe path.".to_string());
+        }
+        let xml_text = build_watchdog_task_xml(&user_sid, &exe_path, arg_flag);
+        let xml_bytes = encode_utf16le_with_bom(&xml_text);
+        let tasks_dir = prepare_secure_tasks_dir()?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let xml_path = tasks_dir.join(format!("watchdog_{}_{}.xml", std::process::id(), nanos));
+
+        std::fs::write(&xml_path, &xml_bytes)
+            .map_err(|e| format!("Failed to write watchdog task XML: {}", e))?;
+        if let Err(err) = check_not_reparse_or_symlink(&xml_path) {
+            let _ = std::fs::remove_file(&xml_path);
+            return Err(err);
+        }
+
+        let schtasks = resolve_system32_binary("schtasks.exe")
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\schtasks.exe"));
+        let xml_str = xml_path
+            .to_str()
+            .ok_or_else(|| "Invalid watchdog XML path".to_string())?;
+        let mut cmd = Command::new(&schtasks);
+        cmd.args(["/Create", "/TN", WATCHDOG_TASK_NAME, "/XML", xml_str, "/F"]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output();
+        let _ = std::fs::remove_file(&xml_path);
+
+        let out = out.map_err(|e| format!("Failed to execute schtasks.exe: {}", e))?;
+        if !out.status.success() {
+            let stderr = decode_powershell_output(&out.stderr).trim().to_string();
+            let stdout = decode_powershell_output(&out.stdout).trim().to_string();
+            return Err(format!(
+                "schtasks.exe /Create failed: {}",
+                if !stderr.is_empty() { stderr } else { stdout }
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn unregister_watchdog_tasks_sync() {
+    #[cfg(target_os = "windows")]
+    {
+        let schtasks = resolve_system32_binary("schtasks.exe")
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\schtasks.exe"));
+        for task_name in [WATCHDOG_TASK_NAME, LEGACY_BOOT_TASK_NAME] {
+            let mut cmd = Command::new(&schtasks);
+            cmd.args(["/Delete", "/TN", task_name, "/F"]);
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd.output();
+        }
     }
 }

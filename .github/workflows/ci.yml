@@ -26,12 +26,9 @@ jobs:
         run: |
           cargo check --all-targets --color never
 
-      - name: Run unit tests
+      - name: Run unit & engine safety tests (-D warnings)
         shell: pwsh
+        env:
+          RUSTFLAGS: -D warnings
         run: |
           cargo test --color never
-
-      - name: Run engine & config safety verification
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1

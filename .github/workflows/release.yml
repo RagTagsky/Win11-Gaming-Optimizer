@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release version tag (e.g. v4.3.1)"
+        description: "Release version tag (e.g. v5.0.3)"
         required: true
-        default: "v4.3.1"
+        default: "v5.0.3"
         type: string
 
 permissions:
@@ -53,11 +53,9 @@ jobs:
           $env:RUSTFLAGS = "-D warnings"
           cargo check --all-targets --color never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
           cargo test --color never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 
       - name: Build and publish release
         id: build_release

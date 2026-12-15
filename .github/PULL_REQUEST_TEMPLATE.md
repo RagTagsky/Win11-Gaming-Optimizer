@@ -5,8 +5,7 @@
 ## Verification / Проверка перед отправкой
 
 - [ ] `$env:RUSTFLAGS="-D warnings"; cargo check --all-targets --color never` passes with 0 warnings
-- [ ] `cargo test --color never` passes completely
-- [ ] `pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1` passes 100%
+- [ ] `$env:RUSTFLAGS="-D warnings"; cargo test --color never` (including native engine & config verification tests) passes completely
 - [ ] All modified files are valid **UTF-8 without BOM**
 - [ ] Zero glass / blur / Mica / Acrylic effects (`alpha == 255` across all 8 themes) and `0%` tray polling preserved
 - [ ] Zero telemetry or unprompted network requests added

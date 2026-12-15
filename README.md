@@ -41,7 +41,7 @@ if ($actual -eq $expected.ToLower()) { Start-Process "$env:TEMP\UltraGamingMode.
 ```
 
 Либо скачайте готовый пакет вручную на странице [**GitHub Releases**](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest):
-- **`UltraGamingMode.exe`** — портативная версия в одном файле (не требует установки, все скрипты и конфиги вшиты внутрь).
+- **`UltraGamingMode.exe`** — портативная версия в одном файле (не требует установки, все ресурсы и конфиги вшиты внутрь; 100% нативный движок без зависимости от PowerShell и WMI).
 - **`UltraGamingMode-Setup.exe`** / **`UltraGamingMode.msi`** — классические установщики NSIS и WiX с ярлыками в меню «Пуск».
 - **Безопасный демо-просмотр без прав администратора (`--demo-mode`):** `UltraGamingMode.exe --demo-mode` открывает интерфейс на тестовых данных без запроса UAC и без каких-либо изменений ОС (подходит для ознакомления и снятия скриншотов).
 - **Winget / Scoop (`TODO`):** локальные манифесты уже подготовлены в [`packaging/`](packaging/README.md) — установка через официальные репозитории `ScoopInstaller/Extras` и `microsoft/winget-pkgs` станет доступна после принятия PR в апстрим.
@@ -208,7 +208,7 @@ if ($actual -eq $expected.ToLower()) { Start-Process "$env:TEMP\UltraGamingMode.
 </details>
 
 <details>
-<summary><b>⌨️ Флаги запуска GUI, консольный режим (PowerShell CLI) и структура проекта</b></summary>
+<summary><b>⌨️ Флаги запуска UltraGamingMode.exe и структура проекта</b></summary>
 
 <br />
 
@@ -219,39 +219,20 @@ UltraGamingMode.exe --demo-mode --lang=en --hud   # Английский инт�
 UltraGamingMode.exe --demo-mode --mini-hud        # Запуск сразу в компактном Mini HUD (388×248)
 UltraGamingMode.exe --demo-mode --tab=5           # Открыть сразу вкладку предпросмотра (Dry-Run)
 UltraGamingMode.exe --tray                        # Скрытый запуск в системный трей (для автозапуска)
-```
-
-#### Консольный режим движка (от имени администратора)
-```powershell
-# Статус системы и активных оптимизаций
-powershell.exe -ExecutionPolicy Bypass -File .\UltraGamingMode.ps1 -Action Status
-
-# Подготовить игровой режим / вернуть штатную Windows
-powershell.exe -ExecutionPolicy Bypass -File .\UltraGamingMode.ps1 -Action Enable
-powershell.exe -ExecutionPolicy Bypass -File .\UltraGamingMode.ps1 -Action Restore
-
-# Очистить Standby-кэш ОЗУ / кэш шейдеров и старые пакеты видеодрайверов
-powershell.exe -ExecutionPolicy Bypass -File .\UltraGamingMode.ps1 -Action CleanMemory
-powershell.exe -ExecutionPolicy Bypass -File .\UltraGamingMode.ps1 -Action FlushShaderCache
-
-# Экстренный ремонт DisplayPort или микрофона / служб
-powershell.exe -ExecutionPolicy Bypass -File .\UltraGamingMode.ps1 -Action RepairDisplay
-powershell.exe -ExecutionPolicy Bypass -File .\UltraGamingMode.ps1 -Action RepairServices
+UltraGamingMode.exe --watchdog-boot               # Фоновый обработчик перехода сессии и автоотката
 ```
 
 #### Структура репозитория
 ```text
 Win11-Gaming-Optimizer/
-├── Cargo.toml                 # Манифест Rust (Slint 1.19, tray-icon, muda; LTO + strip)
-├── build.rs                   # Компиляция Slint, VERSIONINFO и иконка приложения
+├── Cargo.toml                 # Манифест Rust (Slint 1.19, tray-icon, muda; LTO + strip, 0 лишних крейтов)
+├── build.rs                   # Манифест UAC, VERSIONINFO и иконка приложения
 ├── Build-Release.ps1          # Сборка Portable EXE, NSIS Setup, WiX MSI и SHA256SUMS.txt
-├── src/                       # Нативный Rust-бэкенд (Win32/NTAPI, Dry-Run, трей, темы, апдейтер)
+├── src/                       # 100% нативный Rust-движок (SCM, реестр, сеть, ядро/GPU, трей, темы, апдейтер)
 ├── slint/                     # Декларативный UI Slint (окно 960×680, Mini HUD 388×248, 8 тем, RU/EN)
-├── Core/                      # Модули движка состояний, служб и аппаратных оптимизаций
 ├── Config/                    # Списки служб/процессов и двуязычные базы (509 описаний)
 ├── installer/                 # Конфигурации нативных установщиков NSIS и WiX
-├── packaging/                 # Готовые шаблоны манифестов Scoop и Winget (1.6)
-└── Tests/                     # Автоматические тесты универсального движка
+└── packaging/                 # Готовые шаблоны манифестов Scoop и Winget (1.6)
 ```
 
 </details>
@@ -261,21 +242,20 @@ Win11-Gaming-Optimizer/
 
 <br />
 
-Требуется установленный **Rust (`stable-x86_64-pc-windows-msvc`)** и **Visual Studio C++ Build Tools** (никаких Node.js или WebView2 SDK). Подробнее о правилах разработки — в [CONTRIBUTING.md](CONTRIBUTING.md).
+Требуется установленный **Rust (`stable-x86_64-pc-windows-msvc`)** и **Visual Studio C++ Build Tools** (никаких Node.js, WebView2 SDK или внешних скриптов). Подробнее о правилах разработки — в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```powershell
-# Проверка компиляции и запуск модульных тестов Rust + движка
+# Строгая проверка компиляции и запуск всех модульных тестов Rust + движка
 $env:RUSTFLAGS = "-D warnings"
 cargo check --all-targets
-Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 cargo test
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\Tests\Verify-UniversalEngine.ps1
+Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 
 # Релизная сборка портативного UltraGamingMode.exe
 cargo build --release
 
 # Полная упаковка релиза (.bin\UltraGamingMode.exe, Setup.exe, .msi и SHA256SUMS.txt)
-.\Build-Release.ps1 -Tag v4.3.1
+.\Build-Release.ps1 -Tag v5.0.3
 ```
 
 </details>
