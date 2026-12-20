@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.0.3.
+    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.0.4.
     Terminates running instances, compiles native Rust/Slint release via cargo build --release,
     populates .bin/UltraGamingMode.exe and root UltraGamingMode.exe, packages native
     UltraGamingMode-Setup.exe (NSIS) and UltraGamingMode.msi (WiX), and writes SHA256SUMS.txt.
@@ -9,7 +9,7 @@
 param(
     [switch]$SkipBuild,
     [switch]$CreateGhRelease,
-    [string]$Tag = "v5.0.3"
+    [string]$Tag = "v5.0.4"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,7 +29,7 @@ if (-not (Test-Path $binDir)) {
 
 $cleanVersion = ($Tag -replace '^[vV]', '')
 if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
-    $cleanVersion = "5.0.3"
+    $cleanVersion = "5.0.4"
 }
 
 Write-Host "=====================================================" -ForegroundColor Cyan
@@ -193,9 +193,10 @@ if ($hashLines.Count -gt 0) {
 # 7. Optional GitHub Release creation/update
 if ($CreateGhRelease) {
     $notesList = [System.Collections.Generic.List[string]]::new()
+    $notesList.Add(([regex]::Unescape('- \u0410\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0430\u044f \u0442\u043e\u0447\u043a\u0430 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f Windows (best-effort, \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u0430\u044f \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0430 srclient.dll \u0438 \u0444\u0438\u043d\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f BEGIN -> END) \u043f\u0435\u0440\u0435\u0434 \u043f\u0435\u0440\u0432\u044b\u043c \u0441\u043e\u0437\u0434\u0430\u043d\u0438\u0435\u043c \u0441\u043d\u0438\u043c\u043a\u0430 Active State')))
     $notesList.Add(([regex]::Unescape('- 100% \u043d\u0430\u0442\u0438\u0432\u043d\u044b\u0439 \u0434\u0432\u0438\u0436\u043e\u043a Rust + Win32 FFI \u0431\u0435\u0437 \u0437\u0430\u0432\u0438\u0441\u0438\u043c\u043e\u0441\u0442\u0438 \u043e\u0442 PowerShell \u0438 WMI: \u043c\u0433\u043d\u043e\u0432\u0435\u043d\u043d\u043e\u0435 \u0443\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u0435 \u0441\u043b\u0443\u0436\u0431\u0430\u043c\u0438 SCM, \u0430\u0432\u0442\u043e\u0437\u0430\u0433\u0440\u0443\u0437\u043a\u043e\u0439, \u0441\u0435\u0442\u0435\u0432\u044b\u043c \u0441\u0442\u0435\u043a\u043e\u043c, \u044f\u0434\u0440\u043e\u043c/GPU \u0438 \u0432\u0441\u0442\u0440\u043e\u0435\u043d\u043d\u0430\u044f \u0441\u0430\u043c\u043e\u0434\u0438\u0430\u0433\u043d\u043e\u0441\u0442\u0438\u043a\u0430')))
     $notesList.Add(([regex]::Unescape('- \u041d\u0430\u0434\u0451\u0436\u043d\u044b\u0439 \u0434\u0432\u0443\u0445\u0448\u0430\u0433\u043e\u0432\u044b\u0439 \u0446\u0438\u043a\u043b \u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0438 (Armed -> \u0418\u0433\u0440\u043e\u0432\u0430\u044f \u0441\u0435\u0441\u0441\u0438\u044f -> \u0410\u0432\u0442\u043e\u043e\u0442\u043a\u0430\u0442) \u0447\u0435\u0440\u0435\u0437 \u043f\u043e\u0432\u044b\u0448\u0435\u043d\u043d\u0443\u044e \u0437\u0430\u0434\u0430\u0447\u0443 \u041f\u043b\u0430\u043d\u0438\u0440\u043e\u0432\u0449\u0438\u043a\u0430 UltraGamingMode_Watchdog \u0431\u0435\u0437 \u043e\u043a\u043e\u043d UAC, \u0437\u0430\u0449\u0438\u0442\u0430 \u0431\u0430\u0437\u043e\u0432\u043e\u0433\u043e \u0441\u043d\u0438\u043c\u043a\u0430 \u0438 \u0438\u0441\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u0435 \u043b\u043e\u043a\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u0438 RU / EN')))
-    $notesList.Add("- 100% pure native Rust + Win32 FFI engine (zero PowerShell/WMI runtime), elevated Task Scheduler boot/rollback watchdog (--watchdog-boot), baseline snapshot protection, and native engine self-test")
+    $notesList.Add("- Best-effort Windows System Restore point (dynamic srclient.dll, BEGIN -> END) before the first fresh Enable snapshot, plus expanded pure-logic state_engine unit tests")
     $notesList.Add("")
     $notesList.Add(([regex]::Unescape('### \u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u043e SHA-256 \u043d\u0430 VirusTotal / VirusTotal SHA-256 Lookup')))
     foreach ($vt in $vtLines) {

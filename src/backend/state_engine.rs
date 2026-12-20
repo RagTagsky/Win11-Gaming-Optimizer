@@ -431,6 +431,21 @@ pub fn enable_gaming_mode_native(
         ));
         prev
     } else {
+        // Только при свежем снимке: точка восстановления Windows (best-effort).
+        let rp_ok = crate::backend::restore_point::create_restore_point_native("Ultra Gaming Mode");
+        log_entries.push((
+            if rp_ok { "info" } else { "warn" }.to_string(),
+            if rp_ok {
+                tr(lang, "Windows restore point created.", "Точка восстановления Windows создана.")
+            } else {
+                tr(
+                    lang,
+                    "Restore point skipped (System Restore off, 24h limit, or no rights).",
+                    "Точка восстановления пропущена (защита системы выключена, лимит 24 ч или нет прав).",
+                )
+            }
+            .to_string(),
+        ));
         let services = snapshot_blacklist_services_native(blacklist_svcs, whitelist_svcs);
         let (startup_items, startup_shortcuts, app_model_startup_tasks) =
             snapshot_startup_state_native(root, is_system);
@@ -1073,6 +1088,228 @@ mod tests {
         assert_eq!(loaded.last_boot_error.as_deref(), Some("none"));
         assert!(loaded.effective_kernel_power_gpu().is_none());
         assert!(loaded.services.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_compute_converged_restore_state_full_matrix() {
+        // All: всегда (true, true, "Restored") при любых предыдущих флагах.
+        for (ps, pu) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(
+                compute_converged_restore_state(ps, pu, RestoreScope::All),
+                (true, true, "Restored")
+            );
+        }
+        // System: системный контур всегда восстановлен, флаг пользователя наследуется.
+        assert_eq!(
+            compute_converged_restore_state(false, false, RestoreScope::System),
+            (true, false, "Restoring_SystemDone")
+        );
+        assert_eq!(
+            compute_converged_restore_state(true, false, RestoreScope::System),
+            (true, false, "Restoring_SystemDone")
+        );
+        assert_eq!(
+            compute_converged_restore_state(false, true, RestoreScope::System),
+            (true, true, "Restored")
+        );
+        assert_eq!(
+            compute_converged_restore_state(true, true, RestoreScope::System),
+            (true, true, "Restored")
+        );
+        // User: пользовательский контур всегда восстановлен, флаг системы наследуется.
+        assert_eq!(
+            compute_converged_restore_state(false, false, RestoreScope::User),
+            (false, true, "Restoring_UserDone")
+        );
+        assert_eq!(
+            compute_converged_restore_state(false, true, RestoreScope::User),
+            (false, true, "Restoring_UserDone")
+        );
+        assert_eq!(
+            compute_converged_restore_state(true, false, RestoreScope::User),
+            (true, true, "Restored")
+        );
+        assert_eq!(
+            compute_converged_restore_state(true, true, RestoreScope::User),
+            (true, true, "Restored")
+        );
+        // Последовательность System -> User сходится к "Restored".
+        let (sys1, usr1, state1) =
+            compute_converged_restore_state(false, false, RestoreScope::System);
+        assert_eq!((sys1, usr1, state1), (true, false, "Restoring_SystemDone"));
+        let (sys2, usr2, state2) =
+            compute_converged_restore_state(sys1, usr1, RestoreScope::User);
+        assert_eq!((sys2, usr2, state2), (true, true, "Restored"));
+    }
+
+    #[test]
+    fn test_should_preserve_existing_baseline_state_matrix() {
+        let services = || {
+            vec![ServiceSnapshotEntry {
+                name: "WSearch".to_string(),
+                display_name: String::new(),
+                original_startup_type: "Automatic".to_string(),
+                original_status: "Running".to_string(),
+            }]
+        };
+        // Активные/незавершённые состояния с снятыми данными -> базовый снимок сохраняем.
+        for state in [
+            "Armed",
+            "GameMode_Active",
+            "Gaming",
+            "Restoring_UserDone",
+            "Restoring_SystemDone",
+        ] {
+            assert!(should_preserve_existing_baseline(&ActiveStateSnapshot {
+                state: state.to_string(),
+                services: services(),
+                ..Default::default()
+            }));
+        }
+        // Restored, пустое состояние и активное состояние без снятых данных -> не сохраняем.
+        assert!(!should_preserve_existing_baseline(&ActiveStateSnapshot {
+            state: "Restored".to_string(),
+            services: services(),
+            ..Default::default()
+        }));
+        assert!(!should_preserve_existing_baseline(&ActiveStateSnapshot {
+            state: String::new(),
+            services: services(),
+            ..Default::default()
+        }));
+        assert!(!should_preserve_existing_baseline(&ActiveStateSnapshot {
+            state: "GameMode_Active".to_string(),
+            ..Default::default()
+        }));
+    }
+
+    #[test]
+    fn test_is_same_boot_session_boundaries() {
+        // None / пустая / пробельная строка -> false.
+        assert!(!is_same_boot_session(None, "boot:12:epoch:1000"));
+        assert!(!is_same_boot_session(Some(""), "boot:12:epoch:1000"));
+        assert!(!is_same_boot_session(Some("   "), "boot:12:epoch:1000"));
+        // Идентичные токены -> true.
+        assert!(is_same_boot_session(
+            Some("boot:12:epoch:1000"),
+            "boot:12:epoch:1000"
+        ));
+        // Тот же boot:N, разница эпох <= 60 -> true; 61 -> false.
+        assert!(is_same_boot_session(
+            Some("boot:12:epoch:1000"),
+            "boot:12:epoch:1060"
+        ));
+        assert!(!is_same_boot_session(
+            Some("boot:12:epoch:1000"),
+            "boot:12:epoch:1061"
+        ));
+        // Разные boot:N -> false независимо от эпохи.
+        assert!(!is_same_boot_session(
+            Some("boot:12:epoch:1000"),
+            "boot:13:epoch:1000"
+        ));
+        assert!(!is_same_boot_session(
+            Some("boot:12:epoch:1000"),
+            "boot:13:epoch:1005"
+        ));
+        // Только epoch: разница <= 30 -> true; 31 -> false.
+        assert!(is_same_boot_session(Some("epoch:1000"), "epoch:1030"));
+        assert!(!is_same_boot_session(Some("epoch:1000"), "epoch:1031"));
+    }
+
+    #[test]
+    fn test_save_load_roundtrip_with_service_entry() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_state_engine_roundtrip_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir must be created");
+
+        let snap = ActiveStateSnapshot {
+            state: "Armed".to_string(),
+            timestamp: Some("2026-12-18T10:00:00+04:00".to_string()),
+            gaming_boot_id: Some("boot:9:epoch:1766000000".to_string()),
+            boot_run_count: 3,
+            services: vec![ServiceSnapshotEntry {
+                name: "WSearch".to_string(),
+                display_name: "Windows Search".to_string(),
+                original_startup_type: "Automatic".to_string(),
+                original_status: "Running".to_string(),
+            }],
+            ..Default::default()
+        };
+
+        save_active_state(&dir, &snap).expect("save must succeed");
+
+        // Записанный файл обязан быть UTF-8 без BOM.
+        let path = dir.join("Backups").join("active_state.json");
+        let bytes = std::fs::read(&path).expect("file must exist");
+        assert!(
+            !bytes.starts_with(&[0xEF, 0xBB, 0xBF]),
+            "BOM must not be written"
+        );
+
+        let loaded = load_active_state(&dir).expect("load must succeed");
+        assert_eq!(loaded.state, snap.state);
+        assert_eq!(loaded.timestamp, snap.timestamp);
+        assert_eq!(loaded.gaming_boot_id, snap.gaming_boot_id);
+        assert_eq!(loaded.boot_run_count, snap.boot_run_count);
+        assert_eq!(loaded.services, snap.services);
+        assert!(loaded.extended_registry_config.is_empty());
+        assert!(loaded.tcp_stack_config.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_load_active_state_tolerates_leading_bom() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_state_engine_bom_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let backups = dir.join("Backups");
+        std::fs::create_dir_all(&backups).expect("temp dirs must be created");
+
+        // Файл с ведущим BOM (легаси-экспорт PowerShell) обязан читаться.
+        let json = "\u{feff}{\"State\": \"Gaming\", \"BootRunCount\": 2, \"Services\": []}";
+        std::fs::write(backups.join("active_state.json"), json).expect("write must succeed");
+
+        let loaded = load_active_state(&dir).expect("BOM-prefixed file must load");
+        assert_eq!(loaded.state, "Gaming");
+        assert_eq!(loaded.boot_run_count, 2);
+        assert!(loaded.services.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_load_active_state_missing_and_corrupt_returns_none() {
+        // Отсутствующий корень -> None.
+        let missing = std::env::temp_dir().join(format!(
+            "ugm_state_engine_missing_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&missing);
+        assert!(load_active_state(&missing).is_none());
+
+        // Повреждённый (не-JSON) файл -> None.
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_state_engine_corrupt_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let backups = dir.join("Backups");
+        std::fs::create_dir_all(&backups).expect("temp dirs must be created");
+        std::fs::write(backups.join("active_state.json"), "not json").expect("write must succeed");
+        assert!(load_active_state(&dir).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

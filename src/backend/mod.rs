@@ -8,6 +8,7 @@ pub mod preview;
 pub mod processes;
 pub mod registry_tweaks;
 pub mod repairs;
+pub mod restore_point;
 pub mod scm_manager;
 pub mod state_engine;
 pub mod startup_quarantine;
