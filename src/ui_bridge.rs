@@ -778,6 +778,39 @@ fn service_status_label_lang(st: &str, lang: AppLanguage) -> &'static str {
     }
 }
 
+/// Сохраняет живой список служб при офлайн-переключении (`include_live_status = false`),
+/// обновляя `membership` и `disable_in_gaming` из свежих `whitelist`/`blacklist`,
+/// чтобы список не обнулялся и `ThemedScrollView` не сбрасывал скролл в начало.
+fn merge_offline_services_lists(prev: &ServicesLists, mut offline: ServicesLists) -> ServicesLists {
+    if offline.all_installed_services.is_empty() && !prev.all_installed_services.is_empty() {
+        let mut items = prev.all_installed_services.clone();
+        for item in &mut items {
+            let wl_hit = offline
+                .whitelist
+                .iter()
+                .any(|w| backend::service_names_match(w, &item.name));
+            let bl_hit = offline
+                .blacklist
+                .iter()
+                .any(|b| backend::service_names_match(&b.name, &item.name));
+            item.membership = if item.is_core_locked {
+                "core"
+            } else if wl_hit {
+                "whitelist"
+            } else if bl_hit {
+                "blacklist"
+            } else {
+                "none"
+            }
+            .to_string();
+            item.disable_in_gaming = !item.is_core_locked && !wl_hit && bl_hit;
+        }
+        offline.all_installed_services = items;
+        offline.wifi_active = prev.wifi_active;
+    }
+    offline
+}
+
 fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
     let lang = state.lang();
     let Some(ref lists) = state.services_lists else {
@@ -2805,27 +2838,17 @@ pub fn run_native_app() {
                 };
                 match backend::apply_service_feature_pack_in_root(&root, pack_id.as_str(), keep, false) {
                     Ok(offline_lists) => {
-                        {
+                        let need_bg_refresh = {
                             let mut st = state.lock().unwrap();
                             let lang = st.lang();
-                            if let Some(ref prev) = st.services_lists {
-                                let status_map: std::collections::HashMap<String, String> = prev
-                                    .all_installed_services
-                                    .iter()
-                                    .map(|s| (s.name.to_lowercase(), s.status.clone()))
-                                    .collect();
-                                let mut merged = offline_lists;
-                                for item in &mut merged.all_installed_services {
-                                    if let Some(st_str) = status_map.get(&item.name.to_lowercase()) {
-                                        item.status = st_str.clone();
-                                    }
-                                }
-                                st.services_lists = Some(merged);
-                                refresh_services_model(&mut st, &w);
+                            let merged = if let Some(ref prev) = st.services_lists {
+                                merge_offline_services_lists(prev, offline_lists)
                             } else {
-                                st.services_lists = Some(offline_lists);
-                                refresh_services_model(&mut st, &w);
-                            }
+                                offline_lists
+                            };
+                            let empty = merged.all_installed_services.is_empty();
+                            st.services_lists = Some(merged);
+                            refresh_services_model(&mut st, &w);
                             let msg = match (keep, lang) {
                                 (true, AppLanguage::En) => {
                                     format!("Service preset '{}': Keep Running.", pack_id)
@@ -2841,8 +2864,9 @@ pub fn run_native_app() {
                                 }
                             };
                             st.push_log(&w, "success", msg);
-                        }
-                        if cfg!(target_os = "windows") {
+                            empty
+                        };
+                        if cfg!(target_os = "windows") && need_bg_refresh {
                             spawn_services_refresh();
                         }
                     }
@@ -2867,27 +2891,17 @@ pub fn run_native_app() {
                 };
                 match backend::set_service_gaming_mode_in_root(&root, name.as_str(), disable, false) {
                     Ok(offline_lists) => {
-                        {
+                        let need_bg_refresh = {
                             let mut st = state.lock().unwrap();
                             let lang = st.lang();
-                            if let Some(ref prev) = st.services_lists {
-                                let status_map: std::collections::HashMap<String, String> = prev
-                                    .all_installed_services
-                                    .iter()
-                                    .map(|s| (s.name.to_lowercase(), s.status.clone()))
-                                    .collect();
-                                let mut merged = offline_lists;
-                                for item in &mut merged.all_installed_services {
-                                    if let Some(st_str) = status_map.get(&item.name.to_lowercase()) {
-                                        item.status = st_str.clone();
-                                    }
-                                }
-                                st.services_lists = Some(merged);
-                                refresh_services_model(&mut st, &w);
+                            let merged = if let Some(ref prev) = st.services_lists {
+                                merge_offline_services_lists(prev, offline_lists)
                             } else {
-                                st.services_lists = Some(offline_lists);
-                                refresh_services_model(&mut st, &w);
-                            }
+                                offline_lists
+                            };
+                            let empty = merged.all_installed_services.is_empty();
+                            st.services_lists = Some(merged);
+                            refresh_services_model(&mut st, &w);
                             let msg = match (disable, lang) {
                                 (true, AppLanguage::En) => {
                                     format!("Service {}: Pause in Gaming Mode.", name)
@@ -2903,8 +2917,9 @@ pub fn run_native_app() {
                                 }
                             };
                             st.push_log(&w, "success", msg);
-                        }
-                        if cfg!(target_os = "windows") {
+                            empty
+                        };
+                        if cfg!(target_os = "windows") && need_bg_refresh {
                             spawn_services_refresh();
                         }
                     }
@@ -3985,5 +4000,72 @@ mod tests {
         assert_eq!(vm.row_count(), 2);
         assert_eq!(vm.row_data(0).unwrap().name.as_str(), "SvcA");
         assert_eq!(vm.row_data(1).unwrap().name.as_str(), "SvcC");
+    }
+
+    #[test]
+    fn test_merge_offline_services_lists_preserves_live_rows_and_updates_membership() {
+        let make_svc = |name: &str, display_name: &str, status: &str, membership: &str, is_core_locked: bool, disable_in_gaming: bool| InstalledServiceItem {
+            name: name.to_string(),
+            display_name: display_name.to_string(),
+            status: status.to_string(),
+            start_type: String::new(),
+            category: String::new(),
+            membership: membership.to_string(),
+            is_core_locked,
+            disable_in_gaming,
+            summary_ru: String::new(),
+            summary_en: String::new(),
+            can_disable_hint: String::new(),
+            can_disable_hint_en: String::new(),
+            safety_level: String::new(),
+        };
+        let prev = ServicesLists {
+            blacklist: Vec::new(),
+            whitelist: Vec::new(),
+            whitelist_descriptions: std::collections::HashMap::new(),
+            whitelist_items: Vec::new(),
+            all_installed_services: vec![
+                make_svc("WSearch", "Windows Search", "Running", "blacklist", false, true),
+                make_svc("Spooler", "Print Spooler", "Stopped", "blacklist", false, true),
+                make_svc("WinDefend", "Defender", "Running", "core", true, false),
+            ],
+            wifi_active: true,
+            feature_packs: Vec::new(),
+        };
+        let offline = ServicesLists {
+            blacklist: vec![backend::BlacklistServiceItem {
+                name: "Spooler".to_string(),
+                display_name: String::new(),
+                category: String::new(),
+                reason: String::new(),
+                status: String::new(),
+                start_type: String::new(),
+                summary_ru: String::new(),
+                summary_en: String::new(),
+                can_disable_hint: String::new(),
+                can_disable_hint_en: String::new(),
+                safety_level: String::new(),
+            }],
+            whitelist: vec!["WSearch".to_string()],
+            whitelist_descriptions: std::collections::HashMap::new(),
+            whitelist_items: Vec::new(),
+            all_installed_services: Vec::new(),
+            wifi_active: false,
+            feature_packs: Vec::new(),
+        };
+        let merged = merge_offline_services_lists(&prev, offline);
+        assert!(merged.wifi_active);
+        assert_eq!(merged.all_installed_services.len(), 3);
+        let ws = &merged.all_installed_services[0];
+        assert_eq!(ws.status, "Running");
+        assert_eq!(ws.membership, "whitelist");
+        assert!(!ws.disable_in_gaming);
+        let sp = &merged.all_installed_services[1];
+        assert_eq!(sp.status, "Stopped");
+        assert_eq!(sp.membership, "blacklist");
+        assert!(sp.disable_in_gaming);
+        let wd = &merged.all_installed_services[2];
+        assert_eq!(wd.membership, "core");
+        assert!(!wd.disable_in_gaming);
     }
 }
