@@ -2097,7 +2097,7 @@
     "MDCoreSvc": {
       "summaryRu": "Ядро службы Microsoft Defender Core.",
       "summaryEn": "Microsoft Defender Core Service.",
-      "canDisableRu": "Системный компонент безопасности Windows — оставьте «Без утилки».",
+      "canDisableRu": "Системный компонент безопасности Windows — оставьте «Оставить».",
       "canDisableEn": "Windows security component — Keep Running.",
       "safetyLevel": "protected"
     },
@@ -2118,14 +2118,14 @@
     "webthreatdefsvc": {
       "summaryRu": "Служба защиты от веб-угроз Windows Security.",
       "summaryEn": "Windows Security Web Threat Defense Service.",
-      "canDisableRu": "Компонент защиты браузера от фишинга — рекомендуется оставить «Без утилки».",
+      "canDisableRu": "Компонент защиты браузера от фишинга — рекомендуется оставить «Оставить».",
       "canDisableEn": "Browser phishing protection component — recommended to Keep Running.",
       "safetyLevel": "optional"
     },
     "webthreatdefusersvc": {
       "summaryRu": "Пользовательская служба защиты от веб-угроз Windows Security.",
       "summaryEn": "Windows Security Web Threat Defense User Service.",
-      "canDisableRu": "Отвечает за предупреждения о фишинге; можно оставить «Без утилки».",
+      "canDisableRu": "Отвечает за предупреждения о фишинге; можно оставить «Оставить».",
       "canDisableEn": "Phishing warning handler — Keep Running.",
       "safetyLevel": "optional"
     },
@@ -2181,7 +2181,7 @@
     "CorsairService": {
       "summaryRu": "Фоновая служба периферии и подсветки Corsair iCUE.",
       "summaryEn": "Corsair iCUE peripheral and lighting background service.",
-      "canDisableRu": "Если на периферии настроены аппаратные профили — можно выключить; для динамической подсветки и кривых вентиляторов оставьте «Без утилки».",
+      "canDisableRu": "Если на периферии настроены аппаратные профили — можно выключить; для динамической подсветки и кривых вентиляторов оставьте «Оставить».",
       "canDisableEn": "Safe to disable if hardware profiles are saved onboard; Keep Running for dynamic RGB/fan curves.",
       "safetyLevel": "optional"
     },
@@ -2237,14 +2237,14 @@
     "WireGuardManager": {
       "summaryRu": "Диспетчер VPN-туннелей WireGuard.",
       "summaryEn": "WireGuard VPN tunnel manager.",
-      "canDisableRu": "Оставьте «Без утилки», если играете через WireGuard VPN; иначе можно выключить.",
+      "canDisableRu": "Оставьте «Оставить», если играете через WireGuard VPN; иначе можно выключить.",
       "canDisableEn": "Keep Running if gaming over WireGuard VPN; otherwise safe to disable.",
       "safetyLevel": "optional"
     },
     "OpenVPNService": {
       "summaryRu": "Фоновая служба VPN-подключений OpenVPN.",
       "summaryEn": "OpenVPN background VPN connection service.",
-      "canDisableRu": "Оставьте «Без утилки», если используете OpenVPN во время игры.",
+      "canDisableRu": "Оставьте «Оставить», если используете OpenVPN во время игры.",
       "canDisableEn": "Keep Running if using OpenVPN while gaming.",
       "safetyLevel": "optional"
     },
@@ -2272,14 +2272,14 @@
     "Ndu": {
       "summaryRu": "Монитор использования сетевых данных Windows.",
       "summaryEn": "Windows Network Data Usage Monitoring Driver.",
-      "canDisableRu": "Системный компонент учёта сети — оставьте «Без утилки».",
+      "canDisableRu": "Системный компонент учёта сети — оставьте «Оставить».",
       "canDisableEn": "System network accounting driver — Keep Running.",
       "safetyLevel": "optional"
     },
     "zapret": {
       "summaryRu": "Служба обхода DPI (Zapret / winws) для стабильной работы Discord, YouTube и голосовых серверов.",
       "summaryEn": "DPI Bypass Service (Zapret / winws) keeping Discord, YouTube, and voice servers accessible.",
-      "canDisableRu": "Защищено по умолчанию — оставьте «Без утилки», чтобы Zapret продолжал работать в Gaming Mode.",
+      "canDisableRu": "Защищено по умолчанию — оставьте «Оставить», чтобы Zapret продолжал работать в Gaming Mode.",
       "canDisableEn": "Protected by default — Keep Running so Zapret stays active in Gaming Mode.",
       "safetyLevel": "protected"
     },
@@ -2293,7 +2293,7 @@
     "WinDivert14": {
       "summaryRu": "Сетевой драйвер WinDivert v1.4 (используется инструментами обхода DPI вроде Zapret).",
       "summaryEn": "WinDivert v1.4 network driver (used by DPI bypass tools like Zapret).",
-      "canDisableRu": "Защищено по умолчанию — оставьте «Без утилки», чтобы обход DPI работал в Gaming Mode.",
+      "canDisableRu": "Защищено по умолчанию — оставьте «Оставить», чтобы обход DPI работал в Gaming Mode.",
       "canDisableEn": "Protected by default — Keep Running so DPI bypass works in Gaming Mode.",
       "safetyLevel": "protected"
     }

@@ -6,7 +6,7 @@ use std::sync::{mpsc, Arc, Mutex};
 
 static REBOOT_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::backend::{
     self, AutostartStatus, InstalledServiceItem, LiveProcessesSnapshot, ServiceFeaturePack,
@@ -33,8 +33,7 @@ slint::slint! {
         ProcessRowItem,
         ServiceRowItem,
         FeaturePackItem,
-        LogRowItem,
-        DryRunRowItem
+        LogRowItem
     } from "../slint/main.slint";
 }
 
@@ -360,30 +359,6 @@ pub fn apply_ui_prefs_to_window(window: &MainWindow, prefs: &ThemePreferences) {
     apply_theme_to_window_lang(window, prefs.theme, prefs.language);
 }
 
-fn dry_run_entries_to_model(entries: &[backend::DryRunEntry]) -> ModelRc<DryRunRowItem> {
-    let rows: Vec<DryRunRowItem> = entries
-        .iter()
-        .map(|e| DryRunRowItem {
-            title: SharedString::from(&e.title),
-            detail: SharedString::from(&e.detail),
-            badge: SharedString::from(&e.badge),
-            tone: SharedString::from(&e.tone),
-        })
-        .collect();
-    ModelRc::new(VecModel::from(rows))
-}
-
-pub fn apply_dry_run_preview_to_window(window: &MainWindow, preview: &backend::DryRunPreview) {
-    window.set_dry_run_hardware_summary(SharedString::from(&preview.hardware_summary));
-    window.set_dry_run_services_summary(SharedString::from(&preview.services_summary));
-    window.set_dry_run_services_sample(SharedString::from(&preview.services_sample));
-    window.set_dry_run_processes_summary(SharedString::from(&preview.processes_summary));
-    window.set_dry_run_processes_sample(SharedString::from(&preview.processes_sample));
-    window.set_dry_run_tweak_items(dry_run_entries_to_model(&preview.tweak_items));
-    window.set_dry_run_protection_items(dry_run_entries_to_model(&preview.protection_items));
-    window.set_dry_run_rollback_items(dry_run_entries_to_model(&preview.rollback_items));
-}
-
 fn now_hms_string() -> String {
     backend::format_local_hms()
 }
@@ -398,7 +373,6 @@ struct UiAppState {
     latest_update_info: Option<backend::UpdateInfo>,
     processes_snap: Option<LiveProcessesSnapshot>,
     services_lists: Option<ServicesLists>,
-    dry_run_loaded: bool,
     session_started_at: Option<std::time::Instant>,
     last_session_duration_secs: Option<u64>,
     clean_rollback_done: bool,
@@ -496,6 +470,59 @@ fn pick_lang_str<'a>(lang: AppLanguage, en: &'a str, ru: &'a str, fallback: &'a 
     } else {
         fallback.to_string()
     }
+}
+
+/// Обновляет существующий `VecModel` по ключам без замены `ModelRc`,
+/// чтобы `Flickable` / `ThemedScrollView` не сбрасывал прокрутку в начало списка.
+fn sync_keyed_vec_model<T, F>(current: &ModelRc<T>, next: Vec<T>, key_of: F) -> bool
+where
+    T: Clone + PartialEq + 'static,
+    F: Fn(&T) -> &str,
+{
+    let Some(vec_model) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return false;
+    };
+    let mut idx = 0usize;
+    while idx < next.len() {
+        let target_key = key_of(&next[idx]);
+        if idx < vec_model.row_count() {
+            if let Some(existing) = vec_model.row_data(idx) {
+                if key_of(&existing) == target_key {
+                    if existing != next[idx] {
+                        vec_model.set_row_data(idx, next[idx].clone());
+                    }
+                    idx += 1;
+                    continue;
+                }
+            }
+            let mut found = None;
+            for j in (idx + 1)..vec_model.row_count() {
+                if let Some(cand) = vec_model.row_data(j) {
+                    if key_of(&cand) == target_key {
+                        found = Some(j);
+                        break;
+                    }
+                }
+            }
+            if let Some(j) = found {
+                for _ in idx..j {
+                    vec_model.remove(idx);
+                }
+                if vec_model.row_data(idx).as_ref() != Some(&next[idx]) {
+                    vec_model.set_row_data(idx, next[idx].clone());
+                }
+            } else {
+                vec_model.insert(idx, next[idx].clone());
+            }
+        } else {
+            vec_model.push(next[idx].clone());
+        }
+        idx += 1;
+    }
+    while vec_model.row_count() > next.len() {
+        vec_model.remove(vec_model.row_count() - 1);
+    }
+    true
 }
 
 fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
@@ -714,7 +741,10 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
     window.set_process_normal_count(normal_count as i32);
     window.set_process_running_count(running_count as i32);
     window.set_disabled_processes_count(disabled_count as i32);
-    window.set_process_items(ModelRc::new(VecModel::from(rows)));
+    let current = window.get_process_items();
+    if !sync_keyed_vec_model(&current, rows.clone(), |r| r.key.as_str()) {
+        window.set_process_items(ModelRc::new(VecModel::from(rows)));
+    }
 }
 
 fn short_pack_title_lang(id: &str, fallback: &str, lang: AppLanguage) -> String {
@@ -833,18 +863,10 @@ fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
     } else {
         lists.blacklist.len() as i32
     });
-    window.set_service_items(ModelRc::new(VecModel::from(rows)));
-}
-
-fn refresh_dry_run_model(state: &mut UiAppState, window: &MainWindow) {
-    let root_opt = if state.demo_mode {
-        state.demo_read_root.as_deref()
-    } else {
-        Some(state.runtime_root.as_path())
-    };
-    let preview = backend::build_dry_run_preview(root_opt, &state.tuning, state.lang(), state.demo_mode);
-    apply_dry_run_preview_to_window(window, &preview);
-    state.dry_run_loaded = true;
+    let current = window.get_service_items();
+    if !sync_keyed_vec_model(&current, rows.clone(), |r| r.name.as_str()) {
+        window.set_service_items(ModelRc::new(VecModel::from(rows)));
+    }
 }
 
 fn default_update_status_text(lang: AppLanguage) -> String {
@@ -994,9 +1016,6 @@ fn apply_language_change(
     refresh_update_status_text(state, window);
     refresh_processes_model(state, window);
     refresh_services_model(state, window);
-    if state.dry_run_loaded || window.get_active_tab() == 5 {
-        refresh_dry_run_model(state, window);
-    }
     if state.demo_mode {
         let demo_st = backend::build_demo_system_status(new_lang);
         apply_status_to_window_lang(window, &demo_st, new_lang);
@@ -1279,7 +1298,6 @@ pub fn run_native_app() {
         latest_update_info: None,
         processes_snap: init_procs_snap,
         services_lists: init_svcs_lists,
-        dry_run_loaded: false,
         session_started_at,
         last_session_duration_secs: None,
         clean_rollback_done: false,
@@ -1320,13 +1338,9 @@ pub fn run_native_app() {
         if demo_mode {
             refresh_processes_model(&mut st, &window);
             refresh_services_model(&mut st, &window);
-            refresh_dry_run_model(&mut st, &window);
         } else {
             for (lvl, msg) in backend::take_startup_migration_logs() {
                 st.push_log(&window, &lvl, msg);
-            }
-            if window.get_active_tab() == 5 {
-                refresh_dry_run_model(&mut st, &window);
             }
         }
     }
@@ -1873,11 +1887,6 @@ pub fn run_native_app() {
         window.on_tab_selected(move |tab_idx| {
             if let Some(w) = weak.upgrade() {
                 sync_ram_polling(&w);
-                if tab_idx == 5 {
-                    let mut st = state.lock().unwrap();
-                    refresh_dry_run_model(&mut st, &w);
-                    return;
-                }
             }
             if demo_mode {
                 return;
@@ -2516,22 +2525,6 @@ pub fn run_native_app() {
     {
         let weak = window.as_weak();
         let state = state.clone();
-        window.on_refresh_dry_run(move || {
-            if let Some(w) = weak.upgrade() {
-                let mut st = state.lock().unwrap();
-                refresh_dry_run_model(&mut st, &w);
-                let msg = backend::tr(
-                    st.lang(),
-                    "Dry-Run preview updated.",
-                    "Предпросмотр изменений обновлён.",
-                );
-                st.push_log(&w, "info", msg);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
         let show_toast = show_toast.clone();
         window.on_copy_benchmark_report(move || {
             let Some(w) = weak.upgrade() else { return };
@@ -2701,7 +2694,7 @@ pub fn run_native_app() {
                                     format!("Процесс {}: Выкл. в Gaming Mode.", name)
                                 }
                                 (false, AppLanguage::Ru) => {
-                                    format!("Процесс {}: Без утилки.", name)
+                                    format!("Процесс {}: Оставить.", name)
                                 }
                             };
                             st.push_log(&w, "success", msg);
@@ -2841,7 +2834,7 @@ pub fn run_native_app() {
                                     format!("Service preset '{}': Pause in Gaming Mode.", pack_id)
                                 }
                                 (true, AppLanguage::Ru) => {
-                                    format!("Пресет служб '{}': Без утилки.", pack_id)
+                                    format!("Пресет служб '{}': Оставить.", pack_id)
                                 }
                                 (false, AppLanguage::Ru) => {
                                     format!("Пресет служб '{}': Выкл. в Gaming Mode.", pack_id)
@@ -2906,7 +2899,7 @@ pub fn run_native_app() {
                                     format!("Служба {}: Выкл. в Gaming Mode.", name)
                                 }
                                 (false, AppLanguage::Ru) => {
-                                    format!("Служба {}: Без утилки.", name)
+                                    format!("Служба {}: Оставить.", name)
                                 }
                             };
                             st.push_log(&w, "success", msg);
@@ -3943,14 +3936,54 @@ mod tests {
             window.set_active_tab(0);
             let _ = render_software_frame(&window, &sw_window, 860, 600);
 
-            let preview = backend::build_dry_run_preview(None, &TuningConfig::default(), lang, true);
-            apply_dry_run_preview_to_window(&window, &preview);
-            window.set_active_tab(5);
-            let _ = render_software_frame(&window, &sw_window, 960, 680);
-
             window.set_about_visible(true);
             let _ = render_software_frame(&window, &sw_window, 960, 680);
             window.set_about_visible(false);
         }
+    }
+
+    #[test]
+    fn test_sync_keyed_vec_model_preserves_instance_on_filter_removal() {
+        let model_rc = ModelRc::new(VecModel::from(vec![
+            ServiceRowItem {
+                name: SharedString::from("SvcA"),
+                display_name: SharedString::from("A"),
+                disable_in_gaming: true,
+                ..Default::default()
+            },
+            ServiceRowItem {
+                name: SharedString::from("SvcB"),
+                display_name: SharedString::from("B"),
+                disable_in_gaming: true,
+                ..Default::default()
+            },
+            ServiceRowItem {
+                name: SharedString::from("SvcC"),
+                display_name: SharedString::from("C"),
+                disable_in_gaming: true,
+                ..Default::default()
+            },
+        ]));
+        let ptr_before = model_rc.as_any().downcast_ref::<VecModel<ServiceRowItem>>().unwrap() as *const _;
+        let next = vec![
+            ServiceRowItem {
+                name: SharedString::from("SvcA"),
+                display_name: SharedString::from("A"),
+                disable_in_gaming: true,
+                ..Default::default()
+            },
+            ServiceRowItem {
+                name: SharedString::from("SvcC"),
+                display_name: SharedString::from("C"),
+                disable_in_gaming: true,
+                ..Default::default()
+            },
+        ];
+        assert!(sync_keyed_vec_model(&model_rc, next, |r| r.name.as_str()));
+        let vm = model_rc.as_any().downcast_ref::<VecModel<ServiceRowItem>>().unwrap();
+        assert_eq!(vm as *const _, ptr_before);
+        assert_eq!(vm.row_count(), 2);
+        assert_eq!(vm.row_data(0).unwrap().name.as_str(), "SvcA");
+        assert_eq!(vm.row_data(1).unwrap().name.as_str(), "SvcC");
     }
 }

@@ -6,10 +6,10 @@ import { ProcessesView, ProcessRowItem } from "processes.slint";
 import { ServicesView, ServiceRowItem, FeaturePackItem } from "services.slint";
 import { SettingsView } from "settings.slint";
 import { MaintenanceView } from "maintenance.slint";
-import { DryRunPreviewView, DryRunRowItem, AboutOverlay } from "preview_about.slint";
+import { AboutOverlay } from "preview_about.slint";
 import { LogConsole, LogRowItem, TooltipOverlay, ConfirmDialogOverlay, ToastOverlay } from "dialogs.slint";
 
-export { ThemeTokens, ThemeCardItem, ProcessRowItem, ServiceRowItem, FeaturePackItem, LogRowItem, DryRunRowItem }
+export { ThemeTokens, ThemeCardItem, ProcessRowItem, ServiceRowItem, FeaturePackItem, LogRowItem }
 
 component NavTabItem inherits Rectangle {
     in property <string> label;
@@ -150,16 +150,6 @@ export component MainWindow inherits Window {
     in-out property <int> disabled-services-count: 205;
     in-out property <int> disabled-processes-count: 40;
 
-    // Dry-Run Preview State
-    in-out property <string> dry-run-hardware-summary: "";
-    in-out property <string> dry-run-services-summary: "";
-    in-out property <string> dry-run-services-sample: "";
-    in-out property <string> dry-run-processes-summary: "";
-    in-out property <string> dry-run-processes-sample: "";
-    in-out property <[DryRunRowItem]> dry-run-tweak-items: [];
-    in-out property <[DryRunRowItem]> dry-run-protection-items: [];
-    in-out property <[DryRunRowItem]> dry-run-rollback-items: [];
-
     // Processes State
     in-out property <[ProcessRowItem]> process-items: [];
     in-out property <bool> loading-processes: false;
@@ -269,7 +259,6 @@ export component MainWindow inherits Window {
     callback open-about();
     callback star-banner-open-github();
     callback star-banner-dismiss();
-    callback refresh-dry-run();
 
     // Processes Callbacks
     callback process-filter-changed(string);
@@ -344,10 +333,6 @@ export component MainWindow inherits Window {
                 }
                 if (root.active-tab == 2) {
                     root.refresh-services();
-                    return accept;
-                }
-                if (root.active-tab == 5) {
-                    root.refresh-dry-run();
                     return accept;
                 }
             }
@@ -515,18 +500,6 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-
-                VerticalLayout {
-                    alignment: center;
-                    NavTabItem {
-                        label: ThemeTokens.is-en ? "Preview" : "Предпросмотр";
-                        active: root.active-tab == 5;
-                        clicked => {
-                            root.active-tab = 5;
-                            root.tab-selected(5);
-                        }
-                    }
-                }
             }
         }
 
@@ -585,11 +558,6 @@ export component MainWindow inherits Window {
                 check-updates => { root.check-updates(); }
                 install-update => { root.install-update(); }
                 open-releases-page => { root.open-releases-page(); }
-                copy-benchmark-report => { root.copy-benchmark-report(); }
-                open-preview-tab => {
-                    root.active-tab = 5;
-                    root.tab-selected(5);
-                }
                 star-banner-open-github => { root.star-banner-open-github(); }
                 star-banner-dismiss => { root.star-banner-dismiss(); }
             }
@@ -723,24 +691,6 @@ export component MainWindow inherits Window {
                     root.pending-confirm-action = kind;
                     root.confirm-visible = true;
                 }
-            }
-
-            if root.active-tab == 5 : DryRunPreviewView {
-                width: 100%;
-                height: 100%;
-                demo-mode: root.demo-mode;
-                hardware-summary: root.dry-run-hardware-summary;
-                services-summary: root.dry-run-services-summary;
-                services-sample: root.dry-run-services-sample;
-                processes-summary: root.dry-run-processes-summary;
-                processes-sample: root.dry-run-processes-sample;
-                tweak-items: root.dry-run-tweak-items;
-                protection-items: root.dry-run-protection-items;
-                rollback-items: root.dry-run-rollback-items;
-
-                refresh-dry-run => { root.refresh-dry-run(); }
-                copy-benchmark-report => { root.copy-benchmark-report(); }
-                open-about => { root.open-about(); }
             }
         }
 

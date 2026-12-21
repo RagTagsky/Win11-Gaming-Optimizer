@@ -67,7 +67,7 @@ export component ServicesView inherits Rectangle {
                         }
 
                         Text {
-                            text: ThemeTokens.is-en ? "Choose a mode per service: \"Keep Running\" or temporarily \"Pause in Gaming Mode\". Click (i) for details." : "Выберите режим для каждой службы: работает «Без утилки» или временно «Выкл. в Gaming Mode». Нажмите (i) для описания.";
+                            text: ThemeTokens.is-en ? "Choose a mode per service: \"Keep Running\" or temporarily \"Pause in Gaming Mode\". Click (i) for details." : "Выберите режим для каждой службы: «Оставить» или временно «Выкл. в Gaming Mode». Нажмите (i) для описания.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -303,7 +303,7 @@ export component ServicesView inherits Rectangle {
                                 padding-left: 11px;
                                 padding-right: 11px;
                                 Text {
-                                    text: (ThemeTokens.is-en ? "Keep Running (" : "Без утилки (") + root.normal-count + ")";
+                                    text: (ThemeTokens.is-en ? "Keep Running (" : "Оставить (") + root.normal-count + ")";
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: root.filter-mode == "normal" ? ThemeTokens.text-on-solid : ThemeTokens.text-secondary;
@@ -608,7 +608,7 @@ export component ServicesView inherits Rectangle {
                                         }
 
                                         Text {
-                                            text: ThemeTokens.is-en ? "Keep Running" : "Без утилки";
+                                            text: ThemeTokens.is-en ? "Keep Running" : "Оставить";
                                             font-size: 11px;
                                             font-weight: !svc.disable-in-gaming ? 600 : 500;
                                             color: !svc.disable-in-gaming ? ThemeTokens.text-primary : ThemeTokens.text-muted;

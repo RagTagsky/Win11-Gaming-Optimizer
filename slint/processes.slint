@@ -64,7 +64,7 @@ export component ProcessesView inherits Rectangle {
                         }
 
                         Text {
-                            text: ThemeTokens.is-en ? "Choose a mode per process: \"Keep Running\" or \"Kill in Gaming Mode\". Click (i) for details." : "Выберите режим для каждого процесса: «Без утилки» или «Выкл. в Gaming Mode». Нажмите (i) для подробного описания.";
+                            text: ThemeTokens.is-en ? "Choose a mode per process: \"Keep Running\" or \"Kill in Gaming Mode\". Click (i) for details." : "Выберите режим для каждого процесса: «Оставить» или «Выкл. в Gaming Mode». Нажмите (i) для подробного описания.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -235,7 +235,7 @@ export component ProcessesView inherits Rectangle {
                                 padding-left: 11px;
                                 padding-right: 11px;
                                 Text {
-                                    text: (ThemeTokens.is-en ? "Keep Running (" : "Без утилки (") + root.normal-count + ")";
+                                    text: (ThemeTokens.is-en ? "Keep Running (" : "Оставить (") + root.normal-count + ")";
                                     font-size: 12px;
                                     font-weight: 600;
                                     color: root.filter-mode == "normal" ? ThemeTokens.text-on-solid : ThemeTokens.text-secondary;
@@ -618,7 +618,7 @@ export component ProcessesView inherits Rectangle {
                                         }
 
                                         Text {
-                                            text: ThemeTokens.is-en ? "Keep Running" : "Без утилки";
+                                            text: ThemeTokens.is-en ? "Keep Running" : "Оставить";
                                             font-size: 11px;
                                             font-weight: !item.disable-in-gaming ? 600 : 500;
                                             color: !item.disable-in-gaming ? ThemeTokens.text-primary : ThemeTokens.text-muted;
