@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: RagTagsky.UltraGamingMode
-PackageVersion: 5.0.6
+PackageVersion: 5.0.7
 Platform:
   - Windows.Desktop
 MinimumOSVersion: 10.0.19042.0
@@ -15,20 +15,20 @@ ElevationRequirement: elevationRequired
 Installers:
   - Architecture: x64
     InstallerType: nullsoft
-    InstallerUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/v5.0.6/UltraGamingMode-Setup.exe
+    InstallerUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/v5.0.7/UltraGamingMode-Setup.exe
     InstallerSha256: TODO_REPLACE_WITH_64_CHAR_SHA256
     AppsAndFeaturesEntries:
       - DisplayName: Ultra Gaming Mode
         Publisher: Ultra Gaming Mode Team
-        DisplayVersion: 5.0.6
+        DisplayVersion: 5.0.7
   - Architecture: x64
     InstallerType: wix
-    InstallerUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/v5.0.6/UltraGamingMode.msi
+    InstallerUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/download/v5.0.7/UltraGamingMode.msi
     InstallerSha256: TODO_REPLACE_WITH_64_CHAR_SHA256
     AppsAndFeaturesEntries:
       - DisplayName: Ultra Gaming Mode
         Publisher: Ultra Gaming Mode Team
-        DisplayVersion: 5.0.6
+        DisplayVersion: 5.0.7
         UpgradeCode: "{7630B84C-95F6-58D0-8C30-969D061C38B0}"
 ManifestType: installer
 ManifestVersion: 1.6.0
