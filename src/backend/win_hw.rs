@@ -2192,25 +2192,6 @@ pub fn try_with_watchdog_boot_mutex<R, F: FnOnce() -> R>(f: F) -> Result<R, Stri
     }
 }
 
-/// Serializes cross-process boot/watchdog state transitions across logon triggers and GUI startup.
-pub fn with_watchdog_boot_mutex<R, F: FnOnce() -> R>(f: F) -> R {
-    let name: Vec<u16> = "Local\\UltraGamingMode_BootWatchdog\0".encode_utf16().collect();
-    unsafe {
-        let h_mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-        if h_mutex == 0 {
-            return f();
-        }
-        // WAIT_OBJECT_0 (0) or WAIT_ABANDONED (0x80) both acquire ownership.
-        let wait_rc = WaitForSingleObject(h_mutex, 15_000);
-        let result = f();
-        if wait_rc == 0 || wait_rc == 0x0000_0080 {
-            let _ = ReleaseMutex(h_mutex);
-        }
-        let _ = CloseHandle(h_mutex);
-        result
-    }
-}
-
 /// Terminates running processes matching `blacklist_procs` while unconditionally protecting
 /// PID <= 4, current PID, `is_protected_process_name` (OS core, shell, anti-cheats, Zapret),
 /// and user `protected_procs`.

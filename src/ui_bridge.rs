@@ -1300,6 +1300,7 @@ pub fn run_native_app() {
         let ram_poll_timer = ram_poll_timer.clone();
         let window_visible = window_visible.clone();
         let ram_poll_running = ram_poll_running.clone();
+        let was_iconic_hint = was_iconic_hint.clone();
         let lang_flag = current_lang.clone();
         move |w: &MainWindow| {
             let vis = window_visible.load(Ordering::SeqCst);
@@ -1328,6 +1329,7 @@ pub fn run_native_app() {
                     ram_poll_timer.stop();
                 }
                 ram_poll_running.store(false, Ordering::SeqCst);
+                was_iconic_hint.store(true, Ordering::SeqCst);
                 return;
             }
             if !ram_poll_timer.running() {
@@ -1338,6 +1340,7 @@ pub fn run_native_app() {
                 let timer_inner = ram_poll_timer.clone();
                 let vis_t = window_visible.clone();
                 let running_t = ram_poll_running.clone();
+                let iconic_t = was_iconic_hint.clone();
                 let lang_t = lang_flag.clone();
                 running_t.store(true, Ordering::SeqCst);
                 ram_poll_timer.start(
@@ -1371,6 +1374,9 @@ pub fn run_native_app() {
                         {
                             timer_inner.stop();
                             running_t.store(false, Ordering::SeqCst);
+                            if vis_now && (min_now || !hw_now) {
+                                iconic_t.store(true, Ordering::SeqCst);
+                            }
                             return;
                         }
                         if let Some(bd) = backend::query_ram_breakdown_sync() {

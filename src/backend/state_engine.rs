@@ -754,7 +754,7 @@ pub fn handle_watchdog_boot_native(
 
     #[cfg(target_os = "windows")]
     {
-        crate::backend::win_hw::with_watchdog_boot_mutex(run_inner)
+        crate::backend::win_hw::try_with_watchdog_boot_mutex(run_inner).and_then(|r| r)
     }
     #[cfg(not(target_os = "windows"))]
     {
