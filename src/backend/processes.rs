@@ -530,6 +530,92 @@ pub fn update_service_list_in_root(
     read_services_lists_from_root(root, include_live_status)
 }
 
+fn matches_token_prelowered(lower_haystack: &str, target_clean: &str) -> bool {
+    if lower_haystack == target_clean {
+        return true;
+    }
+    let bytes = lower_haystack.as_bytes();
+    let t_bytes = target_clean.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel) = lower_haystack[search_from..].find(target_clean) {
+        let pos = search_from + rel;
+        let end = pos + t_bytes.len();
+        let before_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        search_from = pos + lower_haystack[pos..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+fn extract_exe_stems_lower(lower_target: &str) -> Vec<String> {
+    let mut stems = Vec::new();
+    for quote in ['"', '\''] {
+        let mut rest = lower_target;
+        while let Some(open) = rest.find(quote) {
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find(quote) else {
+                break;
+            };
+            let quoted = after_open[..close].trim();
+            if let Some(stem_part) = quoted.strip_suffix(".exe") {
+                let stem_start = stem_part
+                    .rfind(|c: char| matches!(c, '\\' | '/'))
+                    .map(|i| i + 1)
+                    .unwrap_or(0);
+                let stem = stem_part[stem_start..].trim();
+                if !stem.is_empty() {
+                    stems.push(stem.to_string());
+                }
+            }
+            rest = &after_open[close + 1..];
+        }
+    }
+    let mut start = 0;
+    while let Some(pos) = lower_target[start..].find(".exe") {
+        let abs_end = start + pos;
+        let prefix = &lower_target[..abs_end];
+        let stem_start = prefix
+            .rfind(|c: char| matches!(c, '\\' | '/' | '"' | '\'' | ' ' | '\t'))
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let stem = &prefix[stem_start..];
+        if !stem.is_empty() {
+            stems.push(stem.to_string());
+        }
+        start = abs_end + 4;
+    }
+    stems
+}
+
+struct PreloweredStartupEntry {
+    name_stem_lower: String,
+    disp_stem_lower: String,
+    exe_stems_lower: Vec<String>,
+}
+
+impl PreloweredStartupEntry {
+    fn from_raw(name: &str, display: &str, target: &str) -> Self {
+        let lower_target = target.to_lowercase();
+        Self {
+            name_stem_lower: strip_exe_suffix(name.trim()).to_lowercase(),
+            disp_stem_lower: strip_exe_suffix(display.trim()).to_lowercase(),
+            exe_stems_lower: extract_exe_stems_lower(&lower_target),
+        }
+    }
+
+    fn matches(&self, target_clean_lower: &str) -> bool {
+        if target_clean_lower.is_empty() {
+            return false;
+        }
+        matches_token_prelowered(&self.name_stem_lower, target_clean_lower)
+            || matches_token_prelowered(&self.disp_stem_lower, target_clean_lower)
+            || self.exe_stems_lower.iter().any(|s| s == target_clean_lower)
+    }
+}
+
 pub fn startup_entry_matches_process(
     entry_name: &str,
     entry_display: &str,
@@ -540,27 +626,12 @@ pub fn startup_entry_matches_process(
     if target_clean.is_empty() {
         return false;
     }
-    let matches_token = |haystack: &str| -> bool {
-        let lower = strip_exe_suffix(haystack.trim()).to_lowercase();
-        if lower == target_clean {
-            return true;
-        }
-        let bytes = lower.as_bytes();
-        let t_bytes = target_clean.as_bytes();
-        let mut search_from = 0usize;
-        while let Some(rel) = lower[search_from..].find(&target_clean) {
-            let pos = search_from + rel;
-            let end = pos + t_bytes.len();
-            let before_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
-            let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
-            if before_ok && after_ok {
-                return true;
-            }
-            search_from = pos + 1;
-        }
-        false
-    };
-    if matches_token(entry_name) || matches_token(entry_display) {
+    let name_lower = strip_exe_suffix(entry_name.trim()).to_lowercase();
+    if matches_token_prelowered(&name_lower, &target_clean) {
+        return true;
+    }
+    let disp_lower = strip_exe_suffix(entry_display.trim()).to_lowercase();
+    if matches_token_prelowered(&disp_lower, &target_clean) {
         return true;
     }
     let lower_target = entry_target.to_lowercase();
@@ -779,19 +850,30 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
     let raw_procs: Vec<(u32, String, String, f64)> = Vec::new();
 
     #[cfg(target_os = "windows")]
-    let raw_startup: Vec<(String, String, String)> = win_hw::enumerate_windows_startup_raw()
+    let raw_startup: Vec<PreloweredStartupEntry> = win_hw::enumerate_windows_startup_raw()
         .into_iter()
         .filter(|(_, _, _, _, _, _, enabled)| *enabled)
-        .map(|(_, name, display, _, _, target, _)| (name, display, target))
+        .map(|(_, name, display, _, _, target, _)| {
+            PreloweredStartupEntry::from_raw(&name, &display, &target)
+        })
         .collect();
     #[cfg(not(target_os = "windows"))]
-    let raw_startup: Vec<(String, String, String)> = Vec::new();
+    let raw_startup: Vec<PreloweredStartupEntry> = Vec::new();
 
-    let is_in_startup = |proc_name: &str| -> bool {
-        raw_startup.iter().any(|(s_name, s_disp, s_target)| {
-            startup_entry_matches_process(s_name, s_disp, s_target, proc_name)
-        })
+    let is_in_startup = |proc_name_lower: &str| -> bool {
+        raw_startup.iter().any(|entry| entry.matches(proc_name_lower))
     };
+
+    let bl_set: std::collections::HashSet<String> = cfg
+        .blacklist_processes
+        .iter()
+        .map(|b| strip_exe_suffix(b).to_lowercase())
+        .collect();
+    let prot_set: std::collections::HashSet<String> = cfg
+        .protected_startup_names
+        .iter()
+        .map(|p| strip_exe_suffix(p).to_lowercase())
+        .collect();
 
     let self_pid = std::process::id();
     let mut startup_process_names_set: std::collections::HashSet<String> =
@@ -799,6 +881,7 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
     let mut processes: Vec<ProcessItem> = raw_procs
         .into_iter()
         .map(|(pid, name, executable_path, memory_mb)| {
+            let name_lower = name.to_lowercase();
             let protection_kind = if pid <= 4 {
                 Some("os_core".to_string())
             } else if pid == self_pid {
@@ -811,24 +894,18 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
             let exe_meta = win_hw::read_exe_metadata(&executable_path);
             #[cfg(not(target_os = "windows"))]
             let exe_meta = ExeMetadata::default();
-            let curated = lookup_process_description(&proc_desc_map, &name);
+            let curated = proc_desc_map.get(&name_lower);
             let meta = build_process_tooltip_meta_bilingual(
                 &name,
                 protection_kind.as_deref(),
                 curated,
                 &exe_meta,
             );
-            let is_blacklisted = cfg
-                .blacklist_processes
-                .iter()
-                .any(|b| strip_exe_suffix(b).eq_ignore_ascii_case(&name));
-            let is_startup_protected = cfg
-                .protected_startup_names
-                .iter()
-                .any(|p| strip_exe_suffix(p).eq_ignore_ascii_case(&name));
-            let in_startup = is_in_startup(&name);
+            let is_blacklisted = bl_set.contains(&name_lower);
+            let is_startup_protected = prot_set.contains(&name_lower);
+            let in_startup = is_in_startup(&name_lower);
             if in_startup {
-                startup_process_names_set.insert(name.to_lowercase());
+                startup_process_names_set.insert(name_lower);
             }
             ProcessItem {
                 pid,
@@ -861,15 +938,16 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
         if clean.is_empty() {
             continue;
         }
-        if is_in_startup(clean) {
-            startup_process_names_set.insert(clean.to_lowercase());
+        let clean_lower = clean.to_lowercase();
+        if is_in_startup(&clean_lower) {
+            startup_process_names_set.insert(clean_lower.clone());
         }
         let prot_kind = classify_process_protection(clean);
-        let curated = lookup_process_description(&proc_desc_map, clean);
+        let curated = proc_desc_map.get(&clean_lower);
         let meta =
             build_process_tooltip_meta_bilingual(clean, prot_kind, curated, &ExeMetadata::default());
         process_descriptions.insert(
-            clean.to_lowercase(),
+            clean_lower,
             ProcessDescriptionEntry {
                 display_name_ru: meta.display_name_ru,
                 display_name_en: meta.display_name_en,
@@ -883,11 +961,13 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
         );
     }
 
-    processes.sort_by(|a, b| {
-        b.memory_mb
-            .partial_cmp(&a.memory_mb)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    processes.sort_by_cached_key(|p| {
+        let mem_key = if p.memory_mb.is_finite() && p.memory_mb > 0.0 {
+            p.memory_mb.to_bits()
+        } else {
+            0
+        };
+        (std::cmp::Reverse(mem_key), p.name.to_lowercase())
     });
 
     let mut startup_process_names: Vec<String> = startup_process_names_set.into_iter().collect();
@@ -900,4 +980,17 @@ pub fn get_running_processes_sync() -> Result<LiveProcessesSnapshot, String> {
         process_descriptions,
         startup_process_names,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::startup_entry_matches_process;
+
+    #[test]
+    fn startup_entry_matches_process_handles_utf8_boundaries() {
+        assert!(!startup_entry_matches_process("aбвb", "", "", "бв"));
+        assert!(startup_entry_matches_process("My бв App", "", "", "бв"));
+        assert!(startup_entry_matches_process("", "Discord", r#""C:\Apps\Discord.EXE" --start"#, "discord"));
+        assert!(!startup_entry_matches_process("a😀b😀", "", "", "😀"));
+    }
 }

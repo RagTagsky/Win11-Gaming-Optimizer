@@ -1081,8 +1081,9 @@ pub(crate) const SERVICE_FEATURE_PACKS: &[ServiceFeaturePackDef] = &[
 
 pub fn strip_exe_suffix(name: &str) -> &str {
     let trimmed = name.trim();
-    if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".exe") {
-        &trimmed[..trimmed.len() - 4]
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe") {
+        &trimmed[..bytes.len() - 4]
     } else {
         trimmed
     }
@@ -1253,13 +1254,32 @@ pub(crate) fn write_json_no_bom(path: &Path, val: &impl Serialize) -> Result<(),
         .map_err(|e| format!("Ошибка сериализации {}: {}", path.display(), e))?;
     let seq = TMP_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp_path = path.with_extension(format!("tmp.{}.{}", std::process::id(), seq));
-    if std::fs::write(&tmp_path, serialized.as_bytes()).is_ok() {
-        if std::fs::rename(&tmp_path, path).is_ok() {
-            return Ok(());
+    match std::fs::write(&tmp_path, serialized.as_bytes()) {
+        Ok(()) => {
+            if std::fs::rename(&tmp_path, path).is_ok() {
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(&tmp_path);
         }
-        let _ = std::fs::remove_file(&tmp_path);
+        Err(_) => {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
     }
     std::fs::write(path, serialized.as_bytes())
         .map_err(|e| format_fs_write_error(path, &e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_exe_suffix;
+
+    #[test]
+    fn strip_exe_suffix_handles_utf8_boundaries() {
+        assert_eq!(strip_exe_suffix("—ab"), "—ab");
+        assert_eq!(strip_exe_suffix("😀a"), "😀a");
+        assert_eq!(strip_exe_suffix("игра.ExE"), "игра");
+        assert_eq!(strip_exe_suffix("  Steam.EXE  "), "Steam");
+        assert_eq!(strip_exe_suffix("x"), "x");
+    }
 }
 

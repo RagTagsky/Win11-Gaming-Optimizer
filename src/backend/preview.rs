@@ -56,17 +56,30 @@ pub fn build_dry_run_preview(
         })
         .unwrap_or_default();
 
+    let wl_exact: HashSet<String> = wl_list
+        .iter()
+        .map(|w| w.to_lowercase())
+        .collect();
+    let wl_canon: HashSet<String> = wl_list
+        .iter()
+        .map(|w| canonical_service_name(w).to_lowercase())
+        .collect();
+
     let mut svc_targets: Vec<String> = Vec::new();
+    let mut svc_target_exact: HashSet<String> = HashSet::new();
+    let mut svc_target_canon: HashSet<String> = HashSet::new();
     let mut svc_cats: HashSet<String> = HashSet::new();
     if let Some(arr) = bl_doc.get("TargetServices").and_then(|v| v.as_array()) {
         for item in arr {
             let Some(name) = item.get("Name").and_then(|v| v.as_str()).map(str::trim) else {
                 continue;
             };
-            if name.is_empty()
-                || is_immutable_core_service(name)
-                || wl_list.iter().any(|w| service_names_match(w, name))
-            {
+            if name.is_empty() || is_immutable_core_service(name) {
+                continue;
+            }
+            let exact = name.to_lowercase();
+            let canon = canonical_service_name(name).to_lowercase();
+            if wl_exact.contains(&exact) || wl_canon.contains(&canon) {
                 continue;
             }
             if let Some(cat) = item.get("Category").and_then(|v| v.as_str()) {
@@ -74,7 +87,9 @@ pub fn build_dry_run_preview(
                     svc_cats.insert(cat.trim().to_string());
                 }
             }
-            if !svc_targets.iter().any(|s| service_names_match(s, name)) {
+            if !svc_target_exact.contains(&exact) && !svc_target_canon.contains(&canon) {
+                svc_target_exact.insert(exact);
+                svc_target_canon.insert(canon);
                 svc_targets.push(name.to_string());
             }
         }
@@ -114,18 +129,21 @@ pub fn build_dry_run_preview(
         .iter()
         .filter(|p| {
             p.services.iter().all(|s| {
-                wl_list.iter().any(|w| service_names_match(w, s))
-                    && !svc_targets.iter().any(|b| service_names_match(b, s))
+                let exact = s.trim().to_lowercase();
+                let canon = canonical_service_name(s).to_lowercase();
+                (wl_exact.contains(&exact) || wl_canon.contains(&canon))
+                    && !svc_target_exact.contains(&exact)
+                    && !svc_target_canon.contains(&canon)
             })
         })
         .map(|p| p.title(lang))
         .collect();
 
-    let (cpu_threads, total_ram_gb, gpu_vendor, zapret_detected, zapret_items, vbs_ac_guard, ac_items) =
+    let (cpu_threads, ram_bytes, gpu_vendor, zapret_detected, zapret_items, vbs_ac_guard, ac_items) =
         if demo_mode {
             (
                 16usize,
-                32u64,
+                32u64 * 1024 * 1024 * 1024,
                 "NVIDIA",
                 true,
                 vec!["WinDivert14".to_string(), "winws2.exe".to_string()],
@@ -140,7 +158,6 @@ pub fn build_dry_run_preview(
             let ram_bytes = win_hw::total_ram_bytes().unwrap_or(16 * 1024 * 1024 * 1024);
             #[cfg(not(target_os = "windows"))]
             let ram_bytes = 16 * 1024 * 1024 * 1024u64;
-            let ram_gb = (ram_bytes / (1024 * 1024 * 1024)).max(1);
             let (_, gpu_name) = get_cached_hw_static_lang(lang);
             let vendor = infer_gpu_vendor(gpu_name);
             #[cfg(target_os = "windows")]
@@ -151,11 +168,12 @@ pub fn build_dry_run_preview(
             let (ac_vbs, ac_list) = win_hw::detect_anticheat_probe();
             #[cfg(not(target_os = "windows"))]
             let (ac_vbs, ac_list) = (false, Vec::new());
-            (threads, ram_gb, vendor, zap_found, zap_list, ac_vbs, ac_list)
+            (threads, ram_bytes, vendor, zap_found, zap_list, ac_vbs, ac_list)
         };
 
+    let total_ram_gb = (ram_bytes / (1024 * 1024 * 1024)).max(1);
     let low_core = cpu_threads <= 4;
-    let low_ram = total_ram_gb <= 8;
+    let low_ram = ram_bytes <= 9_126_805_504;
 
     let hardware_summary = match lang {
         AppLanguage::En => format!(
@@ -424,12 +442,12 @@ pub fn build_dry_run_preview(
             tone: "accent".to_string(),
         },
         DryRunEntry {
-            title: tr(lang, "2. Dual-Scope Crash & Reboot Watchdog", "2. Двухконтурный Watchdog после сбоя и перезагрузки").to_string(),
+            title: tr(lang, "2. Elevated Logon & Fallback Watchdog", "2. Сторож отката при входе и резервный RunOnce").to_string(),
             detail: match lang {
-                AppLanguage::En => "Registers Task Scheduler UltraGamingMode_Watchdog (SYSTEM AtStartup + AtLogOn) and HKLM\\...\\RunOnce\\*UltraGamingModeRestore for automatic restore even after a BSOD or power loss.".to_string(),
-                AppLanguage::Ru => "Регистрирует задачу Планировщика UltraGamingMode_Watchdog (SYSTEM AtStartup + AtLogOn) и HKLM\\...\\RunOnce\\*UltraGamingModeRestore для автоотката даже после BSOD или сбоя питания.".to_string(),
+                AppLanguage::En => "Registers Task Scheduler UltraGamingMode_Watchdog (LogonTrigger, InteractiveToken, HighestAvailable — user session, not SYSTEM). Falls back to HKLM\\...\\RunOnce\\*UltraGamingModeRestore only if Task Scheduler is unavailable.".to_string(),
+                AppLanguage::Ru => "Регистрирует задачу Планировщика UltraGamingMode_Watchdog (LogonTrigger, InteractiveToken, HighestAvailable — сеанс пользователя, без SYSTEM). Резервный HKLM\\...\\RunOnce\\*UltraGamingModeRestore используется только при недоступности Планировщика.".to_string(),
             },
-            badge: "RunOnce + SYSTEM".to_string(),
+            badge: "Task + RunOnce".to_string(),
             tone: "active".to_string(),
         },
         DryRunEntry {
@@ -544,8 +562,8 @@ pub fn build_live_session_report(
     let watchdog_status = if status.mode == "Gaming" || status.mode == "Armed" {
         tr(
             lang,
-            "Armed (HKLM\\RunOnce + SYSTEM Watchdog)",
-            "Взведён (HKLM\\RunOnce + задача SYSTEM)",
+            "Armed (Task Scheduler LogonTrigger; RunOnce fallback)",
+            "Взведён (Планировщик LogonTrigger; резерв RunOnce)",
         )
         .to_string()
     } else if clean_rollback_done {
@@ -607,7 +625,15 @@ pub fn build_demo_processes_snapshot(root: Option<&Path>) -> LiveProcessesSnapsh
         })
         .unwrap_or_default();
 
-    let desc_map = load_process_descriptions_map(root.unwrap_or_else(|| Path::new(".")));
+    let desc_map = load_process_descriptions_map_opt(root);
+    let bl_set: HashSet<String> = blacklist_processes
+        .iter()
+        .map(|b| strip_exe_suffix(b).to_lowercase())
+        .collect();
+    let prot_set: HashSet<String> = protected_startup_names
+        .iter()
+        .map(|p| strip_exe_suffix(p).to_lowercase())
+        .collect();
     let samples = [
         (4100u32, "cs2", 4280.5, false, false),
         (5120u32, "winws2", 14.2, true, false),
@@ -631,12 +657,9 @@ pub fn build_demo_processes_snapshot(root: Option<&Path>) -> LiveProcessesSnapsh
             curated,
             &ExeMetadata::default(),
         );
-        let is_blacklisted = blacklist_processes
-            .iter()
-            .any(|b| strip_exe_suffix(b).eq_ignore_ascii_case(name));
-        let is_startup_protected = protected_startup_names
-            .iter()
-            .any(|p| strip_exe_suffix(p).eq_ignore_ascii_case(name));
+        let name_lower = name.to_lowercase();
+        let is_blacklisted = bl_set.contains(&name_lower);
+        let is_startup_protected = prot_set.contains(&name_lower);
         processes.push(ProcessItem {
             pid,
             name: name.to_string(),
@@ -711,65 +734,60 @@ pub fn build_demo_processes_snapshot(root: Option<&Path>) -> LiveProcessesSnapsh
 }
 
 pub fn build_demo_services_lists(root: Option<&Path>) -> ServicesLists {
-    let bl_doc = read_config_json_readonly(
-        root,
+    let read_raw = |filename: &str, embedded: &[u8]| -> String {
+        root.and_then(|r| std::fs::read_to_string(r.join("Config").join(filename)).ok())
+            .unwrap_or_else(|| String::from_utf8_lossy(embedded).into_owned())
+    };
+    let raw_bl = read_raw(
         "services_blacklist.json",
         include_bytes!("../../Config/services_blacklist.json"),
     );
-    let wl_doc = read_config_json_readonly(
-        root,
+    let raw_wl = read_raw(
         "services_whitelist.json",
         include_bytes!("../../Config/services_whitelist.json"),
     );
-    let desc_map = load_service_descriptions_map(root.unwrap_or_else(|| Path::new(".")));
+    let desc_map = load_service_descriptions_map_opt(root);
 
-    let whitelist: Vec<String> = wl_doc
-        .get("ProtectedServices")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect()
-        })
+    let whitelist: Vec<String> = serde_json::from_str::<config::WhitelistDoc>(raw_wl.trim_start_matches('\u{feff}'))
+        .map(|d| d.protected_services)
         .unwrap_or_default();
 
     let mut blacklist: Vec<BlacklistServiceItem> = Vec::new();
-    if let Some(arr) = bl_doc.get("TargetServices").and_then(|v| v.as_array()) {
-        for item in arr {
-            if let Ok(mut parsed) = serde_json::from_value::<BlacklistServiceItem>(item.clone()) {
-                if parsed.display_name.trim().is_empty() {
-                    parsed.display_name = parsed.reason.clone();
-                }
-                if parsed.category.trim().is_empty() {
-                    parsed.category = infer_service_category(&parsed.name, &parsed.reason);
-                }
-                let is_core = is_immutable_core_service(&parsed.name);
-                if let Some(desc) = lookup_service_description(&desc_map, &parsed.name) {
-                    if parsed.summary_ru.trim().is_empty() {
-                        parsed.summary_ru = desc.summary_ru.clone();
-                    }
-                    if parsed.summary_en.trim().is_empty() {
-                        parsed.summary_en = if !desc.summary_en.trim().is_empty() {
-                            desc.summary_en.clone()
-                        } else {
-                            parsed.reason.clone()
-                        };
-                    }
-                    if parsed.can_disable_hint.trim().is_empty() {
-                        parsed.can_disable_hint = desc.can_disable_ru.clone();
-                    }
-                    if parsed.can_disable_hint_en.trim().is_empty() {
-                        parsed.can_disable_hint_en = desc.can_disable_en.clone();
-                    }
-                    parsed.safety_level = normalize_safety_level(&desc.safety_level, is_core);
-                } else {
-                    if parsed.summary_en.trim().is_empty() {
-                        parsed.summary_en = parsed.reason.clone();
-                    }
-                    parsed.safety_level = normalize_safety_level(&parsed.safety_level, is_core);
-                }
-                blacklist.push(parsed);
+    if let Ok(doc_bl) = serde_json::from_str::<config::BlacklistDoc>(raw_bl.trim_start_matches('\u{feff}')) {
+        blacklist.reserve(doc_bl.target_services.len());
+        for mut parsed in doc_bl.target_services {
+            if parsed.display_name.trim().is_empty() {
+                parsed.display_name = parsed.reason.clone();
             }
+            if parsed.category.trim().is_empty() {
+                parsed.category = infer_service_category(&parsed.name, &parsed.reason);
+            }
+            let is_core = is_immutable_core_service(&parsed.name);
+            if let Some(desc) = lookup_service_description(&desc_map, &parsed.name) {
+                if parsed.summary_ru.trim().is_empty() {
+                    parsed.summary_ru = desc.summary_ru.clone();
+                }
+                if parsed.summary_en.trim().is_empty() {
+                    parsed.summary_en = if !desc.summary_en.trim().is_empty() {
+                        desc.summary_en.clone()
+                    } else {
+                        parsed.reason.clone()
+                    };
+                }
+                if parsed.can_disable_hint.trim().is_empty() {
+                    parsed.can_disable_hint = desc.can_disable_ru.clone();
+                }
+                if parsed.can_disable_hint_en.trim().is_empty() {
+                    parsed.can_disable_hint_en = desc.can_disable_en.clone();
+                }
+                parsed.safety_level = normalize_safety_level(&desc.safety_level, is_core);
+            } else {
+                if parsed.summary_en.trim().is_empty() {
+                    parsed.summary_en = parsed.reason.clone();
+                }
+                parsed.safety_level = normalize_safety_level(&parsed.safety_level, is_core);
+            }
+            blacklist.push(parsed);
         }
     }
 
@@ -846,8 +864,26 @@ pub fn build_demo_services_lists(root: Option<&Path>) -> ServicesLists {
         });
     }
 
-    let in_wl = |svc: &str| whitelist.iter().any(|w| service_names_match(w, svc));
-    let in_bl = |svc: &str| blacklist.iter().any(|b| service_names_match(&b.name, svc));
+    let wl_exact: HashSet<String> = whitelist
+        .iter()
+        .map(|w| w.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let wl_canon: HashSet<String> = whitelist
+        .iter()
+        .map(|w| canonical_service_name(w).to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let bl_exact: HashSet<String> = blacklist
+        .iter()
+        .map(|b| b.name.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let bl_canon: HashSet<String> = blacklist
+        .iter()
+        .map(|b| canonical_service_name(&b.name).to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
     let feature_packs = SERVICE_FEATURE_PACKS
         .iter()
         .map(|p| ServiceFeaturePack {
@@ -856,7 +892,14 @@ pub fn build_demo_services_lists(root: Option<&Path>) -> ServicesLists {
             title_en: p.title_en.to_string(),
             description: p.description_ru.to_string(),
             description_en: p.description_en.to_string(),
-            keep_enabled_in_game: p.services.iter().all(|s| in_wl(s) && !in_bl(s)),
+            keep_enabled_in_game: p.services.iter().all(|s| {
+                let exact = s.trim().to_lowercase();
+                let canon = canonical_service_name(s).to_lowercase();
+                !exact.is_empty()
+                    && (wl_exact.contains(&exact) || wl_canon.contains(&canon))
+                    && !bl_exact.contains(&exact)
+                    && !bl_canon.contains(&canon)
+            }),
             services: p.services.iter().map(|s| (*s).to_string()).collect(),
         })
         .collect();
