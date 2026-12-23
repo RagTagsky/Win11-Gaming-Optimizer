@@ -4,7 +4,9 @@ use crate::themes::AppLanguage;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use serde::Deserialize;
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 pub fn resolve_demo_read_only_root() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
@@ -42,33 +44,33 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 
 pub fn parse_iso8601_unix_secs(raw: &str) -> Option<i64> {
     let s = raw.trim();
-    if s.len() < 19 {
+    if s.len() < 19 || !s.as_bytes()[..19].is_ascii() {
         return None;
     }
     let bytes = s.as_bytes();
     if bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b' ') || bytes[13] != b':' || bytes[16] != b':' {
         return None;
     }
-    let y: i64 = s[0..4].parse().ok()?;
-    let m: u32 = s[5..7].parse().ok()?;
-    let d: u32 = s[8..10].parse().ok()?;
-    let hh: i64 = s[11..13].parse().ok()?;
-    let mm: i64 = s[14..16].parse().ok()?;
-    let ss: i64 = s[17..19].parse().ok()?;
+    let y: i64 = s.get(0..4)?.parse().ok()?;
+    let m: u32 = s.get(5..7)?.parse().ok()?;
+    let d: u32 = s.get(8..10)?.parse().ok()?;
+    let hh: i64 = s.get(11..13)?.parse().ok()?;
+    let mm: i64 = s.get(14..16)?.parse().ok()?;
+    let ss: i64 = s.get(17..19)?.parse().ok()?;
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
         return None;
     }
-    let mut rest = &s[19..];
+    let mut rest = s.get(19..)?;
     if let Some(after_dot) = rest.strip_prefix('.') {
         let digits = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
-        rest = &after_dot[digits..];
+        rest = after_dot.get(digits..)?;
     }
     let tz_offset_secs: i64 = if rest.is_empty() || rest.starts_with('Z') || rest.starts_with('z') {
         0
     } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 6 {
         let sign: i64 = if rest.starts_with('+') { 1 } else { -1 };
-        let tzh: i64 = rest[1..3].parse().ok()?;
-        let tzm: i64 = rest[4..6].parse().ok()?;
+        let tzh: i64 = rest.get(1..3)?.parse().ok()?;
+        let tzm: i64 = rest.get(4..6)?.parse().ok()?;
         sign * (tzh * 3600 + tzm * 60)
     } else {
         0
@@ -523,10 +525,7 @@ pub fn migrate_user_configs_in_place(root: &Path) -> Result<Vec<String>, String>
                 .and_then(|v| v.as_array_mut())
             {
                 bl_arr.retain(|item| {
-                    let raw_name = item.as_str().unwrap_or("").trim();
-                    let clean = raw_name
-                        .trim_end_matches(".exe")
-                        .trim_end_matches(".EXE");
+                    let clean = strip_exe_suffix(item.as_str().unwrap_or(""));
                     let forbidden = FORBIDDEN_BLACKLIST_PROCS
                         .iter()
                         .any(|forb| forb.eq_ignore_ascii_case(clean));
@@ -543,12 +542,7 @@ pub fn migrate_user_configs_in_place(root: &Path) -> Result<Vec<String>, String>
                 for req in MANDATORY_PROTECTED_PROCS {
                     let exists = prot_arr.iter().any(|item| {
                         item.as_str()
-                            .map(|s| {
-                                s.trim()
-                                    .trim_end_matches(".exe")
-                                    .trim_end_matches(".EXE")
-                                    .eq_ignore_ascii_case(req)
-                            })
+                            .map(|s| strip_exe_suffix(s).eq_ignore_ascii_case(req))
                             .unwrap_or(false)
                     });
                     if !exists {
@@ -1093,24 +1087,124 @@ pub fn read_current_mode_fast(root: &Path) -> String {
         .unwrap_or_else(|| "Normal".to_string())
 }
 
-pub fn load_service_descriptions_map(
-    root: &Path,
-) -> std::collections::HashMap<String, ServiceDescriptionEntry> {
-    let disk_path = root.join("Config").join("service_descriptions.json");
-    let raw = std::fs::read_to_string(&disk_path).unwrap_or_else(|_| {
-        String::from_utf8_lossy(include_bytes!("../../Config/service_descriptions.json")).into_owned()
-    });
-    let mut out = std::collections::HashMap::new();
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) {
-        if let Some(obj) = val.get("Descriptions").and_then(|v| v.as_object()) {
-            for (k, v) in obj {
-                if let Ok(entry) = serde_json::from_value::<ServiceDescriptionEntry>(v.clone()) {
-                    out.insert(k.to_lowercase(), entry);
-                }
+#[derive(Deserialize)]
+struct DescriptionsDoc<T> {
+    #[serde(rename = "Descriptions", default)]
+    descriptions: std::collections::HashMap<String, T>,
+}
+
+struct CachedDescriptions<T> {
+    path: Option<PathBuf>,
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    use_embedded: bool,
+    map: std::collections::HashMap<String, T>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BlacklistDoc {
+    #[serde(rename = "TargetServices")]
+    pub(crate) target_services: Vec<BlacklistServiceItem>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct WhitelistDoc {
+    #[serde(rename = "ProtectedServices")]
+    pub(crate) protected_services: Vec<String>,
+}
+
+static SERVICE_DESC_CACHE: Mutex<Option<CachedDescriptions<ServiceDescriptionEntry>>> =
+    Mutex::new(None);
+static PROCESS_DESC_CACHE: Mutex<Option<CachedDescriptions<ProcessDescriptionEntry>>> =
+    Mutex::new(None);
+
+fn load_descriptions_cached<T, F>(
+    cache: &Mutex<Option<CachedDescriptions<T>>>,
+    root: Option<&Path>,
+    filename: &str,
+    embedded: &[u8],
+    normalize_key: F,
+) -> std::collections::HashMap<String, T>
+where
+    T: Clone + Default + serde::de::DeserializeOwned,
+    F: Fn(&str) -> String,
+{
+    let disk_path = root.map(|r| r.join("Config").join(filename));
+    let (modified, len, use_embedded) = match disk_path.as_ref().and_then(|p| std::fs::metadata(p).ok()) {
+        Some(meta) => (meta.modified().ok(), meta.len(), false),
+        None => (None, 0, true),
+    };
+
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.path == disk_path
+                && cached.modified == modified
+                && cached.len == len
+                && cached.use_embedded == use_embedded
+            {
+                return cached.map.clone();
             }
         }
     }
+
+    let (parsed_map, actual_embedded) = if !use_embedded {
+        if let Some(ref p) = disk_path {
+            if let Ok(raw) = std::fs::read_to_string(p) {
+                let doc = serde_json::from_str::<DescriptionsDoc<T>>(raw.trim_start_matches('\u{feff}'))
+                    .map(|d| d.descriptions)
+                    .unwrap_or_default();
+                (doc, false)
+            } else {
+                let raw = String::from_utf8_lossy(embedded);
+                let doc = serde_json::from_str::<DescriptionsDoc<T>>(raw.trim_start_matches('\u{feff}'))
+                    .map(|d| d.descriptions)
+                    .unwrap_or_default();
+                (doc, true)
+            }
+        } else {
+            (std::collections::HashMap::new(), true)
+        }
+    } else {
+        let raw = String::from_utf8_lossy(embedded);
+        let doc = serde_json::from_str::<DescriptionsDoc<T>>(raw.trim_start_matches('\u{feff}'))
+            .map(|d| d.descriptions)
+            .unwrap_or_default();
+        (doc, true)
+    };
+
+    let mut out = std::collections::HashMap::with_capacity(parsed_map.len());
+    for (k, v) in parsed_map {
+        out.insert(normalize_key(&k), v);
+    }
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(CachedDescriptions {
+            path: disk_path,
+            modified: if actual_embedded { None } else { modified },
+            len: if actual_embedded { 0 } else { len },
+            use_embedded: actual_embedded,
+            map: out.clone(),
+        });
+    }
     out
+}
+
+pub(crate) fn load_service_descriptions_map_opt(
+    root: Option<&Path>,
+) -> std::collections::HashMap<String, ServiceDescriptionEntry> {
+    load_descriptions_cached(
+        &SERVICE_DESC_CACHE,
+        root,
+        "service_descriptions.json",
+        include_bytes!("../../Config/service_descriptions.json"),
+        |k| k.to_lowercase(),
+    )
+}
+
+pub fn load_service_descriptions_map(
+    root: &Path,
+) -> std::collections::HashMap<String, ServiceDescriptionEntry> {
+    load_service_descriptions_map_opt(Some(root))
 }
 
 pub fn lookup_service_description<'a>(
@@ -1126,24 +1220,22 @@ pub fn lookup_service_description<'a>(
     map.get(&canon)
 }
 
+pub(crate) fn load_process_descriptions_map_opt(
+    root: Option<&Path>,
+) -> std::collections::HashMap<String, ProcessDescriptionEntry> {
+    load_descriptions_cached(
+        &PROCESS_DESC_CACHE,
+        root,
+        "process_descriptions.json",
+        include_bytes!("../../Config/process_descriptions.json"),
+        |k| strip_exe_suffix(k).to_lowercase(),
+    )
+}
+
 pub fn load_process_descriptions_map(
     root: &Path,
 ) -> std::collections::HashMap<String, ProcessDescriptionEntry> {
-    let disk_path = root.join("Config").join("process_descriptions.json");
-    let raw = std::fs::read_to_string(&disk_path).unwrap_or_else(|_| {
-        String::from_utf8_lossy(include_bytes!("../../Config/process_descriptions.json")).into_owned()
-    });
-    let mut out = std::collections::HashMap::new();
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) {
-        if let Some(obj) = val.get("Descriptions").and_then(|v| v.as_object()) {
-            for (k, v) in obj {
-                if let Ok(entry) = serde_json::from_value::<ProcessDescriptionEntry>(v.clone()) {
-                    out.insert(strip_exe_suffix(k).to_lowercase(), entry);
-                }
-            }
-        }
-    }
-    out
+    load_process_descriptions_map_opt(Some(root))
 }
 
 pub fn lookup_process_description<'a>(
@@ -1329,7 +1421,7 @@ pub fn read_services_lists_from_root(
             e
         )
     })?;
-    let val_bl: serde_json::Value =
+    let doc_bl: BlacklistDoc =
         serde_json::from_str(raw_bl.trim_start_matches('\u{feff}')).map_err(|e| {
             format!(
                 "Ошибка разбора списка служб ({}): {}",
@@ -1337,10 +1429,20 @@ pub fn read_services_lists_from_root(
                 e
             )
         })?;
-    let arr_bl = val_bl
-        .get("TargetServices")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| format!("В файле {} отсутствует поле TargetServices", bl_path.display()))?;
+
+    let live_by_canon: std::collections::HashMap<String, &(String, String, String)> = live_map
+        .values()
+        .map(|v| (canonical_service_name(&v.0).to_lowercase(), v))
+        .collect();
+    #[cfg(target_os = "windows")]
+    let live_start_types: std::collections::HashMap<String, String> = if include_live_status {
+        live_map
+            .iter()
+            .map(|(k, (orig_name, _, _))| (k.clone(), win_hw::read_service_start_type(orig_name)))
+            .collect()
+    } else {
+        std::collections::HashMap::new()
+    };
 
     let find_live_entry = |svc_name: &str| -> Option<&(String, String, String)> {
         let trimmed = svc_name.trim();
@@ -1348,85 +1450,82 @@ pub fn read_services_lists_from_root(
         if let Some(exact) = live_map.get(&lower) {
             return Some(exact);
         }
-        let target_canon = canonical_service_name(trimmed);
-        for v in live_map.values() {
-            if canonical_service_name(&v.0).eq_ignore_ascii_case(target_canon) {
-                return Some(v);
-            }
-        }
-        None
+        let target_canon = canonical_service_name(trimmed).to_lowercase();
+        live_by_canon.get(&target_canon).copied()
     };
 
-    let mut blacklist: Vec<BlacklistServiceItem> = Vec::with_capacity(arr_bl.len());
+    let mut blacklist: Vec<BlacklistServiceItem> = Vec::with_capacity(doc_bl.target_services.len());
     let mut bl_category_map: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    for item in arr_bl {
-        if let Ok(mut parsed) = serde_json::from_value::<BlacklistServiceItem>(item.clone()) {
-            #[cfg(target_os = "windows")]
-            if include_live_status {
-                let mut matched_live_name: Option<String> = None;
-                if let Some((orig_name, status, scm_disp)) = find_live_entry(&parsed.name) {
-                    matched_live_name = Some(orig_name.clone());
-                    if parsed.status.trim().is_empty() {
-                        parsed.status = status.clone();
-                    }
-                    if parsed.display_name.trim().is_empty() && !scm_disp.trim().is_empty() {
-                        parsed.display_name = scm_disp.trim().to_string();
-                    }
-                } else if parsed.status.trim().is_empty() {
-                    parsed.status = "NotInstalled".to_string();
+        std::collections::HashMap::with_capacity(doc_bl.target_services.len());
+    for mut parsed in doc_bl.target_services {
+        let name_lower = parsed.name.trim().to_lowercase();
+        let canon_lower = canonical_service_name(&parsed.name).to_lowercase();
+        #[cfg(target_os = "windows")]
+        if include_live_status {
+            let mut matched_live_key: Option<String> = None;
+            if let Some((orig_name, status, scm_disp)) = find_live_entry(&parsed.name) {
+                matched_live_key = Some(orig_name.to_lowercase());
+                if parsed.status.trim().is_empty() {
+                    parsed.status = status.clone();
                 }
-                if parsed.start_type.trim().is_empty() {
-                    if let Some(ref live_name) = matched_live_name {
-                        parsed.start_type = win_hw::read_service_start_type(live_name);
-                    }
-                    if parsed.start_type.trim().is_empty() {
-                        parsed.start_type = win_hw::read_service_start_type(&parsed.name);
-                    }
+                if parsed.display_name.trim().is_empty() && !scm_disp.trim().is_empty() {
+                    parsed.display_name = scm_disp.trim().to_string();
                 }
+            } else if parsed.status.trim().is_empty() {
+                parsed.status = "NotInstalled".to_string();
             }
-
-            if parsed.display_name.trim().is_empty() {
-                if let Some(loc) = localized_names.get(&parsed.name.to_lowercase()) {
-                    parsed.display_name = loc.clone();
+            if parsed.start_type.trim().is_empty() {
+                if let Some(ref live_key) = matched_live_key {
+                    parsed.start_type = live_start_types
+                        .get(live_key)
+                        .cloned()
+                        .unwrap_or_default();
                 } else {
-                    parsed.display_name = parsed.reason.clone();
+                    parsed.start_type = win_hw::read_service_start_type(&parsed.name);
                 }
             }
-            if parsed.category.trim().is_empty() {
-                parsed.category = infer_service_category(&parsed.name, &parsed.reason);
-            }
-            let is_core = is_immutable_core_service(&parsed.name);
-            if let Some(desc) = lookup_service_description(&desc_map, &parsed.name) {
-                if parsed.summary_ru.trim().is_empty() {
-                    parsed.summary_ru = desc.summary_ru.clone();
-                }
-                if parsed.summary_en.trim().is_empty() {
-                    parsed.summary_en = if !desc.summary_en.trim().is_empty() {
-                        desc.summary_en.clone()
-                    } else {
-                        parsed.reason.clone()
-                    };
-                }
-                if parsed.can_disable_hint.trim().is_empty() {
-                    parsed.can_disable_hint = desc.can_disable_ru.clone();
-                }
-                if parsed.can_disable_hint_en.trim().is_empty() {
-                    parsed.can_disable_hint_en = desc.can_disable_en.clone();
-                }
-                parsed.safety_level = normalize_safety_level(&desc.safety_level, is_core);
-            } else {
-                if parsed.summary_en.trim().is_empty() {
-                    parsed.summary_en = parsed.reason.clone();
-                }
-                parsed.safety_level = normalize_safety_level(&parsed.safety_level, is_core);
-            }
-            bl_category_map.insert(
-                canonical_service_name(&parsed.name).to_lowercase(),
-                parsed.category.clone(),
-            );
-            blacklist.push(parsed);
         }
+
+        if parsed.display_name.trim().is_empty() {
+            if let Some(loc) = localized_names.get(&name_lower) {
+                parsed.display_name = loc.clone();
+            } else {
+                parsed.display_name = parsed.reason.clone();
+            }
+        }
+        if parsed.category.trim().is_empty() {
+            parsed.category = infer_service_category(&parsed.name, &parsed.reason);
+        }
+        let is_core = is_immutable_core_service(&parsed.name);
+        if let Some(desc) = desc_map
+            .get(&name_lower)
+            .or_else(|| desc_map.get(&canon_lower))
+        {
+            if parsed.summary_ru.trim().is_empty() {
+                parsed.summary_ru = desc.summary_ru.clone();
+            }
+            if parsed.summary_en.trim().is_empty() {
+                parsed.summary_en = if !desc.summary_en.trim().is_empty() {
+                    desc.summary_en.clone()
+                } else {
+                    parsed.reason.clone()
+                };
+            }
+            if parsed.can_disable_hint.trim().is_empty() {
+                parsed.can_disable_hint = desc.can_disable_ru.clone();
+            }
+            if parsed.can_disable_hint_en.trim().is_empty() {
+                parsed.can_disable_hint_en = desc.can_disable_en.clone();
+            }
+            parsed.safety_level = normalize_safety_level(&desc.safety_level, is_core);
+        } else {
+            if parsed.summary_en.trim().is_empty() {
+                parsed.summary_en = parsed.reason.clone();
+            }
+            parsed.safety_level = normalize_safety_level(&parsed.safety_level, is_core);
+        }
+        bl_category_map.insert(canon_lower, parsed.category.clone());
+        blacklist.push(parsed);
     }
 
     let raw_wl = std::fs::read_to_string(&wl_path).map_err(|e| {
@@ -1436,7 +1535,7 @@ pub fn read_services_lists_from_root(
             e
         )
     })?;
-    let val_wl: serde_json::Value =
+    let doc_wl: WhitelistDoc =
         serde_json::from_str(raw_wl.trim_start_matches('\u{feff}')).map_err(|e| {
             format!(
                 "Ошибка разбора белого списка ({}): {}",
@@ -1444,92 +1543,116 @@ pub fn read_services_lists_from_root(
                 e
             )
         })?;
-    let arr_wl = val_wl
-        .get("ProtectedServices")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| {
-            format!(
-                "В файле {} отсутствует поле ProtectedServices",
-                wl_path.display()
-            )
-        })?;
 
-    let mut whitelist: Vec<String> = Vec::with_capacity(arr_wl.len());
+    let mut whitelist: Vec<String> = Vec::with_capacity(doc_wl.protected_services.len());
     let mut whitelist_descriptions = std::collections::HashMap::new();
-    let mut whitelist_items: Vec<WhitelistServiceItem> = Vec::with_capacity(arr_wl.len());
+    let mut whitelist_items: Vec<WhitelistServiceItem> =
+        Vec::with_capacity(doc_wl.protected_services.len());
 
-    for item in arr_wl {
-        if let Some(s) = item.as_str() {
-            let desc = lookup_service_description(&desc_map, s);
-            if let Some(d) = desc {
-                whitelist_descriptions.insert(s.to_string(), d.clone());
-            }
-            let (status, scm_disp) = if include_live_status {
-                if let Some((_orig, st, disp)) = find_live_entry(s) {
-                    (st.clone(), disp.trim().to_string())
-                } else {
-                    ("NotInstalled".to_string(), String::new())
-                }
-            } else {
-                (String::new(), String::new())
-            };
-            let display_name = if !scm_disp.is_empty() {
-                scm_disp
-            } else if let Some(loc) = localized_names.get(&s.to_lowercase()) {
-                loc.clone()
-            } else {
-                s.to_string()
-            };
-            let is_core = is_immutable_core_service(s);
-            let summary_ru = desc.map(|d| d.summary_ru.clone()).unwrap_or_default();
-            let summary_en = desc.map(|d| d.summary_en.clone()).unwrap_or_default();
-            let can_disable_hint = desc.map(|d| d.can_disable_ru.clone()).unwrap_or_default();
-            let can_disable_hint_en = desc.map(|d| d.can_disable_en.clone()).unwrap_or_default();
-            let safety_level = normalize_safety_level(
-                desc.map(|d| d.safety_level.as_str()).unwrap_or("protected"),
-                is_core,
-            );
-            whitelist_items.push(WhitelistServiceItem {
-                name: s.to_string(),
-                display_name,
-                status,
-                is_core_locked: is_core,
-                summary_ru,
-                summary_en,
-                can_disable_hint,
-                can_disable_hint_en,
-                safety_level,
-            });
-            whitelist.push(s.to_string());
+    for s in doc_wl.protected_services {
+        let s_lower = s.trim().to_lowercase();
+        let s_canon = canonical_service_name(&s).to_lowercase();
+        let desc = desc_map.get(&s_lower).or_else(|| desc_map.get(&s_canon));
+        if let Some(d) = desc {
+            whitelist_descriptions.insert(s.clone(), d.clone());
         }
+        let (status, scm_disp) = if include_live_status {
+            if let Some((_orig, st, disp)) = find_live_entry(&s) {
+                (st.clone(), disp.trim().to_string())
+            } else {
+                ("NotInstalled".to_string(), String::new())
+            }
+        } else {
+            (String::new(), String::new())
+        };
+        let display_name = if !scm_disp.is_empty() {
+            scm_disp
+        } else if let Some(loc) = localized_names.get(&s_lower) {
+            loc.clone()
+        } else {
+            s.clone()
+        };
+        let is_core = is_immutable_core_service(&s);
+        let summary_ru = desc.map(|d| d.summary_ru.clone()).unwrap_or_default();
+        let summary_en = desc.map(|d| d.summary_en.clone()).unwrap_or_default();
+        let can_disable_hint = desc.map(|d| d.can_disable_ru.clone()).unwrap_or_default();
+        let can_disable_hint_en = desc.map(|d| d.can_disable_en.clone()).unwrap_or_default();
+        let safety_level = normalize_safety_level(
+            desc.map(|d| d.safety_level.as_str()).unwrap_or("protected"),
+            is_core,
+        );
+        whitelist_items.push(WhitelistServiceItem {
+            name: s.clone(),
+            display_name,
+            status,
+            is_core_locked: is_core,
+            summary_ru,
+            summary_en,
+            can_disable_hint,
+            can_disable_hint_en,
+            safety_level,
+        });
+        whitelist.push(s);
     }
 
-    let in_whitelist = |svc: &str| -> bool {
-        whitelist.iter().any(|w| service_names_match(w, svc))
+    let wl_exact: std::collections::HashSet<String> = whitelist
+        .iter()
+        .map(|w| w.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let wl_canon: std::collections::HashSet<String> = whitelist
+        .iter()
+        .map(|w| canonical_service_name(w).to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let bl_exact: std::collections::HashSet<String> = blacklist
+        .iter()
+        .map(|b| b.name.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let bl_canon: std::collections::HashSet<String> = blacklist
+        .iter()
+        .map(|b| canonical_service_name(&b.name).to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let in_whitelist_keys = |exact: &str, canon: &str| -> bool {
+        !exact.is_empty() && (wl_exact.contains(exact) || wl_canon.contains(canon))
     };
-    let in_blacklist = |svc: &str| -> bool {
-        blacklist.iter().any(|b| service_names_match(&b.name, svc))
+    let in_blacklist_keys = |exact: &str, canon: &str| -> bool {
+        !exact.is_empty() && (bl_exact.contains(exact) || bl_canon.contains(canon))
     };
 
     let mut all_installed_services: Vec<InstalledServiceItem> = Vec::new();
     if include_live_status {
+        let mut live_keys: Vec<(String, String, String)> = Vec::with_capacity(live_map.len());
         #[cfg(target_os = "windows")]
-        let scm_desc_fallback = {
-            let missing_names: Vec<String> = live_map
-                .values()
-                .filter(|(orig_name, _, _)| lookup_service_description(&desc_map, orig_name).is_none())
-                .map(|(orig_name, _, _)| orig_name.clone())
-                .collect();
-            win_hw::read_service_scm_descriptions(&missing_names)
-        };
+        let mut missing_names: Vec<String> = Vec::new();
+
+        for (map_key, (orig_name, _, _)) in &live_map {
+            let orig_lower = orig_name.trim().to_lowercase();
+            let canon_lower = canonical_service_name(orig_name).to_lowercase();
+            #[cfg(target_os = "windows")]
+            if !desc_map.contains_key(&orig_lower) && !desc_map.contains_key(&canon_lower) {
+                missing_names.push(orig_name.clone());
+            }
+            live_keys.push((map_key.clone(), orig_lower, canon_lower));
+        }
+
+        #[cfg(target_os = "windows")]
+        let scm_desc_fallback = win_hw::read_service_scm_descriptions(&missing_names);
         #[cfg(not(target_os = "windows"))]
         let scm_desc_fallback: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
 
-        for (orig_name, status, scm_disp) in live_map.values() {
+        all_installed_services.reserve(live_keys.len());
+        for (map_key, orig_lower, canon_lower) in live_keys {
+            let Some((orig_name, status, scm_disp)) = live_map.get(&map_key) else {
+                continue;
+            };
             let is_core = is_immutable_core_service(orig_name);
-            let wl_hit = in_whitelist(orig_name);
-            let bl_hit = in_blacklist(orig_name);
+            let wl_hit = in_whitelist_keys(&orig_lower, &canon_lower);
+            let bl_hit = in_blacklist_keys(&orig_lower, &canon_lower);
             let membership = if is_core {
                 "core"
             } else if wl_hit {
@@ -1547,23 +1670,24 @@ pub fn read_services_lists_from_root(
             } else {
                 scm_disp.trim().to_string()
             };
-            let canon = canonical_service_name(orig_name);
             let cat = bl_category_map
-                .get(&orig_name.to_lowercase())
-                .or_else(|| bl_category_map.get(&canon.to_lowercase()))
+                .get(&orig_lower)
+                .or_else(|| bl_category_map.get(&canon_lower))
                 .cloned()
                 .unwrap_or_else(|| infer_service_category(orig_name, &disp));
-            let desc = lookup_service_description(&desc_map, orig_name);
+            let desc = desc_map
+                .get(&orig_lower)
+                .or_else(|| desc_map.get(&canon_lower));
             let summary_ru = if let Some(d) = desc.filter(|d| !d.summary_ru.trim().is_empty()) {
                 d.summary_ru.clone()
-            } else if let Some(scm_d) = scm_desc_fallback.get(&orig_name.to_lowercase()) {
+            } else if let Some(scm_d) = scm_desc_fallback.get(&orig_lower) {
                 scm_d.clone()
             } else {
                 format!("Служба Windows или стороннего ПО («{}»).", disp)
             };
             let summary_en = if let Some(d) = desc.filter(|d| !d.summary_en.trim().is_empty()) {
                 d.summary_en.clone()
-            } else if let Some(scm_d) = scm_desc_fallback.get(&orig_name.to_lowercase()) {
+            } else if let Some(scm_d) = scm_desc_fallback.get(&orig_lower) {
                 scm_d.clone()
             } else {
                 format!("Windows or third-party service (\"{}\").", disp)
@@ -1591,7 +1715,7 @@ pub fn read_services_lists_from_root(
                 is_core,
             );
             #[cfg(target_os = "windows")]
-            let start_type = win_hw::read_service_start_type(orig_name);
+            let start_type = live_start_types.get(&map_key).cloned().unwrap_or_default();
             #[cfg(not(target_os = "windows"))]
             let start_type = String::new();
 
@@ -1611,13 +1735,12 @@ pub fn read_services_lists_from_root(
                 safety_level,
             });
         }
-        all_installed_services.sort_by(|a, b| {
-            let a_run = if a.status == "Running" { 0u8 } else { 1u8 };
-            let b_run = if b.status == "Running" { 0u8 } else { 1u8 };
-            a_run
-                .cmp(&b_run)
-                .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        all_installed_services.sort_by_cached_key(|a| {
+            (
+                if a.status == "Running" { 0u8 } else { 1u8 },
+                a.display_name.to_lowercase(),
+                a.name.to_lowercase(),
+            )
         });
     }
 
@@ -1638,10 +1761,11 @@ pub fn read_services_lists_from_root(
     let feature_packs: Vec<ServiceFeaturePack> = SERVICE_FEATURE_PACKS
         .iter()
         .map(|p| {
-            let keep_enabled = p
-                .services
-                .iter()
-                .all(|s| in_whitelist(s) && !in_blacklist(s));
+            let keep_enabled = p.services.iter().all(|s| {
+                let exact = s.trim().to_lowercase();
+                let canon = canonical_service_name(s).to_lowercase();
+                in_whitelist_keys(&exact, &canon) && !in_blacklist_keys(&exact, &canon)
+            });
             ServiceFeaturePack {
                 id: p.id.to_string(),
                 title: p.title_ru.to_string(),
@@ -1766,21 +1890,42 @@ pub fn read_services_lists_sync() -> Result<ServicesLists, String> {
 }
 
 pub fn compute_initial_disabled_counts(root: &Path) -> (usize, usize) {
-    let disabled_services = read_services_lists_from_root(root, false)
-        .map(|lists| {
-            lists
-                .blacklist
+    let bl_path = root.join("Config").join("services_blacklist.json");
+    let wl_path = root.join("Config").join("services_whitelist.json");
+    let disabled_services = (|| -> Option<usize> {
+        let raw_bl = std::fs::read_to_string(&bl_path).ok()?;
+        let doc_bl: BlacklistDoc =
+            serde_json::from_str(raw_bl.trim_start_matches('\u{feff}')).ok()?;
+        let raw_wl = std::fs::read_to_string(&wl_path).ok()?;
+        let doc_wl: WhitelistDoc =
+            serde_json::from_str(raw_wl.trim_start_matches('\u{feff}')).ok()?;
+        let wl_exact: std::collections::HashSet<String> = doc_wl
+            .protected_services
+            .iter()
+            .map(|w| w.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let wl_canon: std::collections::HashSet<String> = doc_wl
+            .protected_services
+            .iter()
+            .map(|w| canonical_service_name(w).to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        Some(
+            doc_bl
+                .target_services
                 .iter()
                 .filter(|b| {
+                    let exact = b.name.trim().to_lowercase();
+                    let canon = canonical_service_name(&b.name).to_lowercase();
                     !is_immutable_core_service(&b.name)
-                        && !lists
-                            .whitelist
-                            .iter()
-                            .any(|w| service_names_match(w, &b.name))
+                        && (exact.is_empty()
+                            || (!wl_exact.contains(&exact) && !wl_canon.contains(&canon)))
                 })
-                .count()
-        })
-        .unwrap_or(205);
+                .count(),
+        )
+    })()
+    .unwrap_or(205);
 
     let disabled_processes = read_process_lists_from_root(root)
         .map(|cfg| {
@@ -1806,4 +1951,19 @@ pub fn compute_initial_disabled_counts(root: &Path) -> (usize, usize) {
         .unwrap_or(40);
 
     (disabled_services, disabled_processes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_iso8601_unix_secs;
+
+    #[test]
+    fn parse_iso8601_unix_secs_handles_utf8_safely() {
+        assert_eq!(parse_iso8601_unix_secs("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso8601_unix_secs("1970-01-01T03:00:00+03:00"), Some(0));
+        assert_eq!(parse_iso8601_unix_secs("1970-01-01T00:00:00+€0:00"), None);
+        assert_eq!(parse_iso8601_unix_secs("1970-01-01T00:00:00+0—00"), None);
+        assert_eq!(parse_iso8601_unix_secs("2026-é1-01T00:00:00Z"), None);
+        assert_eq!(parse_iso8601_unix_secs("2026-12-23T12:00:00.123456Z"), Some(parse_iso8601_unix_secs("2026-12-23T12:00:00Z").unwrap()));
+    }
 }

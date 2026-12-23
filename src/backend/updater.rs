@@ -291,32 +291,40 @@ pub fn is_safe_asset_filename(name: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
-pub fn sha256_hex(data: &[u8]) -> String {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
+const SHA256_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+    0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+    0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+    0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+    0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+    0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+    0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+    0xc67178f2,
+];
 
-    for chunk in msg.chunks_exact(64) {
+struct Sha256 {
+    h: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Sha256 {
+    fn new() -> Self {
+        Self {
+            h: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+                0x1f83d9ab, 0x5be0cd19,
+            ],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
+    }
+
+    fn compress_block(h: &mut [u32; 8], chunk: &[u8]) {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([
@@ -334,14 +342,14 @@ pub fn sha256_hex(data: &[u8]) -> String {
                 .wrapping_add(w[i - 7])
                 .wrapping_add(s1);
         }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
             let temp1 = hh
                 .wrapping_add(s1)
                 .wrapping_add(ch)
-                .wrapping_add(K[i])
+                .wrapping_add(SHA256_K[i])
                 .wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
@@ -362,19 +370,91 @@ pub fn sha256_hex(data: &[u8]) -> String {
         }
     }
 
-    let mut hex = String::with_capacity(64);
-    for word in h {
-        hex.push_str(&format!("{:08x}", word));
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let need = 64 - self.buf_len;
+            let take = need.min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                Self::compress_block(&mut self.h, &self.buf);
+                self.buf_len = 0;
+            }
+        }
+        for chunk in data.chunks_exact(64) {
+            Self::compress_block(&mut self.h, chunk);
+        }
+        let rem = data.chunks_exact(64).remainder();
+        if !rem.is_empty() {
+            self.buf[..rem.len()].copy_from_slice(rem);
+            self.buf_len = rem.len();
+        }
     }
-    hex
+
+    fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_len.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..].fill(0);
+            Self::compress_block(&mut self.h, &self.buf);
+            self.buf_len = 0;
+        }
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        Self::compress_block(&mut self.h, &self.buf);
+
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = [0u8; 64];
+        for (i, word) in self.h.iter().enumerate() {
+            let bytes = word.to_be_bytes();
+            for (j, b) in bytes.iter().enumerate() {
+                let idx = (i * 4 + j) * 2;
+                out[idx] = HEX[(b >> 4) as usize];
+                out[idx + 1] = HEX[(b & 0x0f) as usize];
+            }
+        }
+        String::from_utf8(out.to_vec()).unwrap_or_default()
+    }
 }
 
-pub fn verify_sha256_manifest_lang(
+pub(crate) fn sha256_file_hex_and_magic(path: &Path) -> std::io::Result<(String, u64, [u8; 8])> {
+    use std::io::{BufReader, Read};
+    let file = std::fs::File::open(path)?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut chunk = [0u8; 16 * 1024];
+    let mut total: u64 = 0;
+    let mut magic = [0u8; 8];
+    loop {
+        let n = reader.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        if total < 8 {
+            let start = total as usize;
+            let copy_len = (8 - start).min(n);
+            magic[start..start + copy_len].copy_from_slice(&chunk[..copy_len]);
+        }
+        total = total.saturating_add(n as u64);
+        hasher.update(&chunk[..n]);
+    }
+    Ok((hasher.finalize_hex(), total, magic))
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finalize_hex()
+}
+
+fn find_expected_sha256_in_manifest(
     manifest_text: &str,
     expected_filename: &str,
-    file_bytes: &[u8],
     lang: crate::themes::AppLanguage,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut expected_hash: Option<String> = None;
     for raw_line in manifest_text.trim_start_matches('\u{feff}').lines() {
         let line = raw_line.trim();
@@ -397,7 +477,7 @@ pub fn verify_sha256_manifest_lang(
             break;
         }
     }
-    let expected = expected_hash.ok_or_else(|| {
+    expected_hash.ok_or_else(|| {
         if lang.is_en() {
             format!(
                 "File '{}' was not found in SHA256SUMS.txt — installation aborted for security.",
@@ -409,8 +489,15 @@ pub fn verify_sha256_manifest_lang(
                 expected_filename
             )
         }
-    })?;
-    let actual = sha256_hex(file_bytes);
+    })
+}
+
+fn check_sha256_digest_match(
+    expected: &str,
+    actual: &str,
+    expected_filename: &str,
+    lang: crate::themes::AppLanguage,
+) -> Result<(), String> {
     if actual != expected {
         return Err(if lang.is_en() {
             format!(
@@ -425,6 +512,17 @@ pub fn verify_sha256_manifest_lang(
         });
     }
     Ok(())
+}
+
+pub fn verify_sha256_manifest_lang(
+    manifest_text: &str,
+    expected_filename: &str,
+    file_bytes: &[u8],
+    lang: crate::themes::AppLanguage,
+) -> Result<(), String> {
+    let expected = find_expected_sha256_in_manifest(manifest_text, expected_filename, lang)?;
+    let actual = sha256_hex(file_bytes);
+    check_sha256_digest_match(&expected, &actual, expected_filename, lang)
 }
 
 pub fn verify_sha256_manifest(
@@ -886,11 +984,17 @@ pub fn resolve_latest_release_via_redirect_lang(
         lang,
         |_, _| {},
     )
-    .map_err(|_| {
+    .map_err(|err| {
         if lang.is_en() {
-            "GitHub API and Releases page are temporarily unreachable.".to_string()
+            format!(
+                "GitHub API and Releases page are temporarily unreachable. {}",
+                err
+            )
         } else {
-            "GitHub API и страница релизов временно недоступны.".to_string()
+            format!(
+                "GitHub API и страница релизов временно недоступны. {}",
+                err
+            )
         }
     })?;
     let effective = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -1344,8 +1448,8 @@ where
     } else {
         "Проверка контрольной суммы SHA-256…"
     });
-    let file_bytes = match std::fs::read(&part_path) {
-        Ok(b) => b,
+    let part_meta = match std::fs::metadata(&part_path) {
+        Ok(m) => m,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&stage_dir);
             return Err(if is_en {
@@ -1355,8 +1459,8 @@ where
             });
         }
     };
-
-    if file_bytes.len() < 512 * 1024 {
+    let file_len = part_meta.len();
+    if file_len < 512 * 1024 {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(if is_en {
             "Downloaded update file is corrupt or incomplete (size too small).".to_string()
@@ -1365,28 +1469,54 @@ where
         });
     }
     if let Some(exp_sz) = expected_size {
-        if exp_sz > 0 && file_bytes.len() as u64 != exp_sz {
+        if exp_sz > 0 && file_len != exp_sz {
             let _ = std::fs::remove_dir_all(&stage_dir);
             return Err(if is_en {
                 format!(
                     "Downloaded file size ({} bytes) does not match expected size ({} bytes).",
-                    file_bytes.len(),
-                    exp_sz
+                    file_len, exp_sz
                 )
             } else {
                 format!(
                     "Размер скачанного файла ({} байт) не совпадает с ожидаемым ({} байт).",
-                    file_bytes.len(),
-                    exp_sz
+                    file_len, exp_sz
                 )
             });
         }
     }
 
+    let expected_hash = match find_expected_sha256_in_manifest(&manifest_text, &asset_name, lang) {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return Err(e);
+        }
+    };
+
+    let (actual_hash, hashed_len, magic) = match sha256_file_hex_and_magic(&part_path) {
+        Ok(res) => res,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return Err(if is_en {
+                format!("Failed to read downloaded update package: {}", e)
+            } else {
+                format!("Не удалось прочитать скачанный пакет обновления: {}", e)
+            });
+        }
+    };
+    if hashed_len < 512 * 1024 || (expected_size.unwrap_or(0) > 0 && hashed_len != expected_size.unwrap_or(0)) {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return Err(if is_en {
+            "Downloaded update file size changed during verification.".to_string()
+        } else {
+            "Размер скачанного файла изменился во время проверки.".to_string()
+        });
+    }
+
     let valid_magic = if asset_name.to_ascii_lowercase().ends_with(".msi") {
-        file_bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+        magic == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
     } else {
-        file_bytes.starts_with(b"MZ")
+        magic[..2] == *b"MZ"
     };
     if !valid_magic {
         let _ = std::fs::remove_dir_all(&stage_dir);
@@ -1397,7 +1527,7 @@ where
         });
     }
 
-    if let Err(e) = verify_sha256_manifest_lang(&manifest_text, &asset_name, &file_bytes, lang) {
+    if let Err(e) = check_sha256_digest_match(&expected_hash, &actual_hash, &asset_name, lang) {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(e);
     }
@@ -1497,7 +1627,8 @@ pub fn check_for_updates_sync_lang(lang: crate::themes::AppLanguage) -> Result<U
         .and_then(|body| parse_github_release_json_lang(&body, APP_VERSION, lang))
     {
         Ok(info) => Ok(info),
-        Err(_) => resolve_latest_release_via_redirect_lang(APP_VERSION, lang),
+        Err(api_err) => resolve_latest_release_via_redirect_lang(APP_VERSION, lang)
+            .map_err(|redir_err| format!("{redir_err} (API: {api_err})")),
     }
 }
 
@@ -1534,4 +1665,37 @@ pub fn open_release_url_sync_lang(url: &str, lang: crate::themes::AppLanguage) -
 
 pub fn open_release_url_sync(url: &str) -> Result<(), String> {
     open_release_url_sync_lang(url, crate::themes::AppLanguage::Ru)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sha256_file_hex_and_magic, sha256_hex};
+
+    #[test]
+    fn streaming_sha256_matches_in_memory_and_fips_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let mut payload = Vec::with_capacity(140 * 1024);
+        payload.extend_from_slice(b"MZtest12");
+        for i in 8..(140 * 1024) {
+            payload.push((i % 251) as u8);
+        }
+        let tmp = std::env::temp_dir().join(format!(
+            "ugm_sha256_stream_{}_{:?}.bin",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&tmp, &payload).expect("write temp payload");
+        let (digest, len, magic) = sha256_file_hex_and_magic(&tmp).expect("stream hash");
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(len, payload.len() as u64);
+        assert_eq!(&magic, b"MZtest12");
+        assert_eq!(digest, sha256_hex(&payload));
+    }
 }

@@ -277,7 +277,11 @@ extern "system" {
     ) -> i32;
     fn GetCurrentProcess() -> isize;
     fn GetModuleHandleA(lpModuleName: *const u8) -> *mut std::ffi::c_void;
-    fn LoadLibraryA(lpLibFileName: *const u8) -> *mut std::ffi::c_void;
+    fn LoadLibraryExW(
+        lpLibFileName: *const u16,
+        hFile: *mut std::ffi::c_void,
+        dwFlags: u32,
+    ) -> *mut std::ffi::c_void;
     fn FreeLibrary(hLibModule: *mut std::ffi::c_void) -> i32;
     fn GetProcAddress(
         hModule: *mut std::ffi::c_void,
@@ -772,44 +776,64 @@ pub fn enumerate_live_services() -> std::collections::HashMap<String, (String, S
             &mut resume_handle,
             std::ptr::null(),
         );
+        const ERROR_MORE_DATA: u32 = 234;
         if bytes_needed > 0 {
-            let u64_len = (bytes_needed as usize + 7) / 8 + 128;
-            let mut buf: Vec<u64> = vec![0u64; u64_len];
+            let mut buf_bytes = (bytes_needed as usize)
+                .saturating_add(1024)
+                .clamp(4096, 4 * 1024 * 1024);
+            let mut buf: Vec<u64> = vec![0u64; buf_bytes.div_ceil(8)];
             resume_handle = 0;
-            services_returned = 0;
-            let ok = EnumServicesStatusExW(
-                scm,
-                0,
-                0x30,
-                0x03,
-                buf.as_mut_ptr() as *mut u8,
-                (buf.len() * 8) as u32,
-                &mut bytes_needed,
-                &mut services_returned,
-                &mut resume_handle,
-                std::ptr::null(),
-            );
-            if ok != 0 && services_returned > 0 {
-                let entries = std::slice::from_raw_parts(
-                    buf.as_ptr() as *const ENUM_SERVICE_STATUS_PROCESSW,
-                    services_returned as usize,
+            for _ in 0..32 {
+                services_returned = 0;
+                bytes_needed = 0;
+                let ok = EnumServicesStatusExW(
+                    scm,
+                    0,
+                    0x30,
+                    0x03,
+                    buf.as_mut_ptr() as *mut u8,
+                    (buf.len() * 8) as u32,
+                    &mut bytes_needed,
+                    &mut services_returned,
+                    &mut resume_handle,
+                    std::ptr::null(),
                 );
-                for entry in entries {
-                    let name = wide_ptr_to_string(entry.lp_service_name);
-                    if name.is_empty() {
-                        continue;
+                let err = if ok == 0 { GetLastError() } else { 0 };
+                if (ok != 0 || err == ERROR_MORE_DATA) && services_returned > 0 {
+                    let entries = std::slice::from_raw_parts(
+                        buf.as_ptr() as *const ENUM_SERVICE_STATUS_PROCESSW,
+                        services_returned as usize,
+                    );
+                    for entry in entries {
+                        let name = wide_ptr_to_string(entry.lp_service_name);
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let disp = wide_ptr_to_string(entry.lp_display_name);
+                        let status = match entry.service_status_process.dw_current_state {
+                            4 => "Running",
+                            1 => "Stopped",
+                            2 => "StartPending",
+                            3 => "StopPending",
+                            7 => "Paused",
+                            _ => "Unknown",
+                        }
+                        .to_string();
+                        out.insert(name.to_lowercase(), (name, status, disp));
                     }
-                    let disp = wide_ptr_to_string(entry.lp_display_name);
-                    let status = match entry.service_status_process.dw_current_state {
-                        4 => "Running",
-                        1 => "Stopped",
-                        2 => "StartPending",
-                        3 => "StopPending",
-                        7 => "Paused",
-                        _ => "Unknown",
+                }
+                if ok != 0 || err != ERROR_MORE_DATA {
+                    break;
+                }
+                if services_returned == 0 && (bytes_needed as usize) > buf_bytes {
+                    let grown = (bytes_needed as usize)
+                        .saturating_add(1024)
+                        .min(4 * 1024 * 1024);
+                    if grown <= buf_bytes {
+                        break;
                     }
-                    .to_string();
-                    out.insert(name.to_lowercase(), (name, status, disp));
+                    buf_bytes = grown;
+                    buf.resize(buf_bytes.div_ceil(8), 0);
                 }
             }
         }
@@ -871,17 +895,19 @@ pub fn read_service_scm_descriptions(
                 if svc != 0 {
                     let mut needed: u32 = 0;
                     let _ = QueryServiceConfig2W(svc, 1, std::ptr::null_mut(), 0, &mut needed);
-                    if needed > 0 && needed <= 65536 {
-                        let mut buf = vec![0u8; needed as usize];
+                    if needed >= std::mem::size_of::<SERVICE_DESCRIPTIONW>() as u32 && needed <= 65536 {
+                        let u64_len = (needed as usize).div_ceil(8).max(1);
+                        let mut buf: Vec<u64> = vec![0u64; u64_len];
                         if QueryServiceConfig2W(
                             svc,
                             1,
-                            buf.as_mut_ptr(),
+                            buf.as_mut_ptr() as *mut u8,
                             needed,
                             &mut needed,
                         ) != 0
+                            && (needed as usize) >= std::mem::size_of::<SERVICE_DESCRIPTIONW>()
                         {
-                            let sd = &*(buf.as_ptr() as *const SERVICE_DESCRIPTIONW);
+                            let sd = std::ptr::read_unaligned(buf.as_ptr() as *const SERVICE_DESCRIPTIONW);
                             if !sd.lp_description.is_null() {
                                 let text = wide_ptr_to_string(sd.lp_description);
                                 if !text.is_empty() && !text.starts_with('@') {
@@ -951,11 +977,20 @@ pub fn is_hdd_present_probe() -> bool {
                     let friendly = read_reg_string(&dev_key, "FriendlyName")
                         .unwrap_or_default()
                         .to_ascii_lowercase();
+                    let is_seagate = friendly.contains("seagate")
+                        || friendly.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| {
+                            let b = tok.as_bytes();
+                            b.len() >= 4
+                                && b[0] == b's'
+                                && b[1] == b't'
+                                && b[2].is_ascii_digit()
+                                && b[3].is_ascii_digit()
+                        });
                     if !friendly.contains("nvme")
                         && !friendly.contains("ssd")
                         && !friendly.contains("solid state")
                         && (friendly.contains("hdd")
-                            || friendly.contains("st")
+                            || is_seagate
                             || friendly.contains("wdc")
                             || friendly.contains("toshiba")
                             || friendly.contains("hitachi"))
@@ -1005,7 +1040,8 @@ pub fn get_current_user_sid_string() -> Result<String, String> {
             let _ = CloseHandle(token);
             return Err("Не удалось определить размер TokenUser SID".to_string());
         }
-        let mut buf = vec![0u8; needed as usize];
+        let u64_len = (needed as usize).div_ceil(8).max(1);
+        let mut buf: Vec<u64> = vec![0u64; u64_len];
         if GetTokenInformation(
             token,
             1,
@@ -1019,7 +1055,10 @@ pub fn get_current_user_sid_string() -> Result<String, String> {
             return Err(format!("GetTokenInformation(TokenUser) ошибка Win32 {}", err));
         }
         let _ = CloseHandle(token);
-        let tu = &*(buf.as_ptr() as *const TOKEN_USER);
+        if (needed as usize) < std::mem::size_of::<TOKEN_USER>() {
+            return Err("Неполный буфер TokenUser SID".to_string());
+        }
+        let tu = std::ptr::read_unaligned(buf.as_ptr() as *const TOKEN_USER);
         if tu.sid.is_null() {
             return Err("Пустой SID текущего пользователя".to_string());
         }
@@ -1061,7 +1100,7 @@ pub fn read_exe_metadata(exe_path: &str) -> super::ExeMetadata {
         if size == 0 || size > 16 * 1024 * 1024 {
             super::ExeMetadata::default()
         } else {
-            let mut buf = vec![0u8; size as usize];
+            let mut buf: Vec<u64> = vec![0u64; (size as usize).div_ceil(8).max(1)];
             if GetFileVersionInfoW(
                 path_w.as_ptr(),
                 0,
@@ -1085,9 +1124,9 @@ pub fn read_exe_metadata(exe_path: &str) -> super::ExeMetadata {
                     && trans_len >= 4
                 {
                     let pair_count = (trans_len as usize / 4).min(8);
-                    let raw_pairs =
-                        std::slice::from_raw_parts(trans_ptr as *const [u16; 2], pair_count);
-                    for &[lang, cp] in raw_pairs {
+                    let base = trans_ptr as *const [u16; 2];
+                    for i in 0..pair_count {
+                        let [lang, cp] = std::ptr::read_unaligned(base.add(i));
                         langs.push((lang, cp));
                     }
                 }
@@ -1117,14 +1156,17 @@ pub fn read_exe_metadata(exe_path: &str) -> super::ExeMetadata {
                             && !val_ptr.is_null()
                             && val_len > 1
                         {
-                            let units = std::slice::from_raw_parts(
-                                val_ptr as *const u16,
-                                (val_len as usize).min(512),
-                            );
-                            let end =
-                                units.iter().position(|&c| c == 0).unwrap_or(units.len());
-                            let s =
-                                String::from_utf16_lossy(&units[..end]).trim().to_string();
+                            let count = (val_len as usize).min(512);
+                            let base = val_ptr as *const u16;
+                            let mut units = Vec::with_capacity(count);
+                            for i in 0..count {
+                                let ch = std::ptr::read_unaligned(base.add(i));
+                                if ch == 0 {
+                                    break;
+                                }
+                                units.push(ch);
+                            }
+                            let s = String::from_utf16_lossy(&units).trim().to_string();
                             if !s.is_empty() {
                                 return Some(s);
                             }
@@ -1169,7 +1211,9 @@ pub fn is_wifi_connected() -> bool {
     type WlanCloseHandleFn = unsafe extern "system" fn(isize, *mut std::ffi::c_void) -> u32;
 
     unsafe {
-        let lib = LoadLibraryA(b"wlanapi.dll\0".as_ptr());
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+        let dll_w = to_wide("wlanapi.dll");
+        let lib = LoadLibraryExW(dll_w.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if lib.is_null() {
             return false;
         }
@@ -1320,8 +1364,8 @@ pub fn enumerate_windows_startup_raw(
                 let mut name_buf = [0u16; 260];
                 let mut name_len: u32 = name_buf.len() as u32;
                 let mut reg_type: u32 = 0;
-                let mut data_buf = [0u8; 2048];
-                let mut data_len: u32 = data_buf.len() as u32;
+                let mut data_buf = [0u16; 1024];
+                let mut data_len: u32 = (data_buf.len() * 2) as u32;
                 let res = RegEnumValueW(
                     hkey,
                     index,
@@ -1329,7 +1373,7 @@ pub fn enumerate_windows_startup_raw(
                     &mut name_len,
                     std::ptr::null(),
                     &mut reg_type,
-                    data_buf.as_mut_ptr(),
+                    data_buf.as_mut_ptr() as *mut u8,
                     &mut data_len,
                 );
                 if res != 0 {
@@ -1345,11 +1389,8 @@ pub fn enumerate_windows_startup_raw(
                 if name.is_empty() {
                     continue;
                 }
-                let u16_count = (data_len as usize) / 2;
-                let wide_slice = std::slice::from_raw_parts(
-                    data_buf.as_ptr() as *const u16,
-                    u16_count,
-                );
+                let u16_count = ((data_len as usize) / 2).min(data_buf.len());
+                let wide_slice = &data_buf[..u16_count];
                 let end = wide_slice
                     .iter()
                     .position(|&c| c == 0)
@@ -1557,7 +1598,7 @@ pub fn enumerate_running_processes_raw() -> Vec<(u32, String, String, f64)> {
     let mut out = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(0x00000002, 0);
-        if snap == -1 {
+        if snap == -1 || snap == 0 {
             return out;
         }
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
@@ -1728,6 +1769,45 @@ pub fn is_service_registered(service_name: &str) -> bool {
     read_reg_dword(&subkey, "Start").is_some()
 }
 
+fn find_running_zapret_exes() -> Vec<String> {
+    let mut found = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(0x0000_0002, 0);
+        if snap == -1 || snap == 0 {
+            return found;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let end = entry
+                    .sz_exe_file
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.sz_exe_file.len());
+                let raw_name = String::from_utf16_lossy(&entry.sz_exe_file[..end]);
+                let name = super::strip_exe_suffix(&raw_name).trim();
+                if name.eq_ignore_ascii_case("winws")
+                    || name.eq_ignore_ascii_case("winws2")
+                    || name.eq_ignore_ascii_case("zapret")
+                {
+                    let tag = format!("{}.exe", name);
+                    if !found.iter().any(|x: &String| x.eq_ignore_ascii_case(&tag)) {
+                        found.push(tag);
+                    }
+                }
+                entry = std::mem::zeroed();
+                entry.dw_size = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    found
+}
+
 pub fn detect_zapret_windivert_probe() -> (bool, Vec<String>) {
     let mut found = Vec::new();
     for svc in ["zapret", "WinDivert", "WinDivert14"] {
@@ -1735,16 +1815,9 @@ pub fn detect_zapret_windivert_probe() -> (bool, Vec<String>) {
             found.push(svc.to_string());
         }
     }
-    let procs = enumerate_running_processes_raw();
-    for (_, name, _, _) in procs {
-        if name.eq_ignore_ascii_case("winws")
-            || name.eq_ignore_ascii_case("winws2")
-            || name.eq_ignore_ascii_case("zapret")
-        {
-            let tag = format!("{}.exe", name);
-            if !found.iter().any(|x| x.eq_ignore_ascii_case(&tag)) {
-                found.push(tag);
-            }
+    for tag in find_running_zapret_exes() {
+        if !found.iter().any(|x| x.eq_ignore_ascii_case(&tag)) {
+            found.push(tag);
         }
     }
     (!found.is_empty(), found)
@@ -1898,7 +1971,9 @@ pub fn query_installed_msi_product_code() -> Option<String> {
     type MsiEnumRelatedProductsWFn =
         unsafe extern "system" fn(*const u16, u32, u32, *mut u16) -> u32;
     unsafe {
-        let h_msi = LoadLibraryA(b"msi.dll\0".as_ptr());
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+        let dll_w = to_wide("msi.dll");
+        let h_msi = LoadLibraryExW(dll_w.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if h_msi.is_null() {
             return None;
         }
@@ -1935,7 +2010,12 @@ pub fn acquire_single_instance_or_wake_for_mode(
     unsafe {
         let mutex_name = to_wide(mutex_str);
         let h_mutex = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
-        if h_mutex != 0 && GetLastError() == ERROR_ALREADY_EXISTS {
+        if h_mutex == 0 {
+            let err = GetLastError();
+            eprintln!("CreateMutexW failed for single-instance guard (Win32 {err})");
+            return None;
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(h_mutex);
             if wake_existing && !demo_mode {
                 let wake_name = to_wide(r"Local\UltraGamingMode_WakeWindow_v3");
@@ -2053,6 +2133,62 @@ pub fn current_boot_token() -> String {
         format!("boot:{boot_id}:epoch:{boot_epoch}")
     } else {
         format!("epoch:{boot_epoch}")
+    }
+}
+
+/// Serializes cross-process boot/watchdog state transitions across logon triggers and GUI startup.
+/// Fails closed without running `f` if the mutex cannot be created or acquired.
+pub fn try_with_watchdog_boot_mutex<R, F: FnOnce() -> R>(f: F) -> Result<R, String> {
+    const WAIT_OBJECT_0: u32 = 0x0000_0000;
+    const WAIT_ABANDONED: u32 = 0x0000_0080;
+    const WAIT_TIMEOUT: u32 = 0x0000_0102;
+    const WAIT_FAILED: u32 = 0xFFFF_FFFF;
+
+    struct WatchdogMutexGuard {
+        handle: isize,
+        owned: bool,
+    }
+    impl Drop for WatchdogMutexGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if self.owned {
+                    let _ = ReleaseMutex(self.handle);
+                }
+                let _ = CloseHandle(self.handle);
+            }
+        }
+    }
+
+    let name: Vec<u16> = "Local\\UltraGamingMode_BootWatchdog\0".encode_utf16().collect();
+    unsafe {
+        let h_mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if h_mutex == 0 {
+            return Err(format!(
+                "CreateMutexW failed for watchdog boot mutex (Win32 {})",
+                GetLastError()
+            ));
+        }
+        let wait_rc = WaitForSingleObject(h_mutex, 15_000);
+        if wait_rc != WAIT_OBJECT_0 && wait_rc != WAIT_ABANDONED {
+            let err = if wait_rc == WAIT_FAILED {
+                Some(GetLastError())
+            } else {
+                None
+            };
+            let _ = CloseHandle(h_mutex);
+            return Err(match (wait_rc, err) {
+                (WAIT_TIMEOUT, _) => "Timed out waiting for watchdog boot mutex".to_string(),
+                (WAIT_FAILED, Some(code)) => {
+                    format!("WaitForSingleObject failed for watchdog boot mutex (Win32 {code})")
+                }
+                _ => format!("Unexpected wait status for watchdog boot mutex: {wait_rc}"),
+            });
+        }
+        let _guard = WatchdogMutexGuard {
+            handle: h_mutex,
+            owned: true,
+        };
+        Ok(f())
     }
 }
 
