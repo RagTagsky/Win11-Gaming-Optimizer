@@ -1,10 +1,21 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
 static REBOOT_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
+static ICON_APPLIED_HWND: AtomicIsize = AtomicIsize::new(0);
+
+struct UiTrayHooks {
+    drain: Rc<dyn Fn()>,
+    sync: Rc<dyn Fn() -> bool>,
+    sync_ram: Rc<dyn Fn()>,
+}
+
+thread_local! {
+    static UI_TRAY_HOOKS: RefCell<Option<UiTrayHooks>> = const { RefCell::new(None) };
+}
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -14,10 +25,7 @@ use crate::backend::{
     AUTO_PURGE_RAM_POLL_SECS, DEMO_MODE, MODE_ACTION_BUSY, PENDING_RESTORE_TRIGGERED,
     START_IN_TRAY, TIMER_LOCKED,
 };
-use crate::dwm::{
-    apply_dwm_dark_mode, apply_dwm_window_chrome_with_options,
-    apply_window_icon_from_exe_resource,
-};
+use crate::dwm::{apply_dwm_window_chrome_with_options, apply_window_icon_from_exe_resource};
 use crate::themes::{
     all_themes, detect_system_language, get_theme_by_id, AppLanguage, RgbaColor, ThemeDefinition,
     ThemeId, ThemePreferences,
@@ -82,10 +90,6 @@ pub fn build_theme_card_items_lang(active_id: ThemeId, lang: AppLanguage) -> [Th
     })
 }
 
-pub fn build_theme_card_items(active_id: ThemeId) -> [ThemeCardItem; 8] {
-    build_theme_card_items_lang(active_id, AppLanguage::Ru)
-}
-
 pub fn extract_window_hwnd(window: &MainWindow) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let win_handle = window.window().window_handle();
@@ -138,19 +142,15 @@ pub fn apply_fonts_to_window(window: &MainWindow) {
     tokens.set_font_mono(SharedString::from(mono));
 }
 
-pub fn sync_window_dwm_theme(window: &MainWindow, is_dark: bool) {
-    if let Some(hwnd) = extract_window_hwnd(window) {
-        let _ = apply_dwm_dark_mode(hwnd, is_dark);
-    }
-}
-
 pub fn sync_window_dwm_chrome_with_options(
     window: &MainWindow,
     theme: &ThemeDefinition,
     hud_mode: bool,
 ) {
     if let Some(hwnd) = extract_window_hwnd(window) {
-        let _ = apply_window_icon_from_exe_resource(hwnd);
+        if hwnd != 0 && ICON_APPLIED_HWND.swap(hwnd, Ordering::Relaxed) != hwnd {
+            let _ = apply_window_icon_from_exe_resource(hwnd);
+        }
         let (_, dwm_border_active) = apply_dwm_window_chrome_with_options(
             hwnd,
             theme_polarity_to_dwm_flag(theme),
@@ -385,6 +385,7 @@ struct UiAppState {
     process_show_os_core: bool,
     service_filter: String,
     service_search: String,
+    services_search_cache: Vec<String>,
     logs: Vec<LogRowItem>,
 }
 
@@ -394,17 +395,26 @@ impl UiAppState {
     }
 
     fn push_log(&mut self, window: &MainWindow, level: &str, message: impl Into<String>) {
-        self.logs.push(LogRowItem {
+        let entry = LogRowItem {
             timestamp: SharedString::from(now_hms_string()),
             level: SharedString::from(level),
             message: SharedString::from(message.into()),
-        });
-        if self.logs.len() > 200 {
-            let drain = self.logs.len() - 200;
+        };
+        if self.logs.len() >= 200 {
+            let drain = self.logs.len() - 199;
             self.logs.drain(0..drain);
         }
+        self.logs.push(entry.clone());
         window.set_log_count(self.logs.len() as i32);
-        window.set_logs(ModelRc::new(VecModel::from(self.logs.clone())));
+        let current = window.get_logs();
+        if let Some(vm) = current.as_any().downcast_ref::<VecModel<LogRowItem>>() {
+            vm.push(entry);
+            while vm.row_count() > 200 {
+                vm.remove(0);
+            }
+        } else {
+            window.set_logs(ModelRc::new(VecModel::from(self.logs.clone())));
+        }
     }
 }
 
@@ -474,55 +484,71 @@ fn pick_lang_str<'a>(lang: AppLanguage, en: &'a str, ru: &'a str, fallback: &'a 
 
 /// Обновляет существующий `VecModel` по ключам без замены `ModelRc`,
 /// чтобы `Flickable` / `ThemedScrollView` не сбрасывал прокрутку в начало списка.
-fn sync_keyed_vec_model<T, F>(current: &ModelRc<T>, next: Vec<T>, key_of: F) -> bool
+fn sync_keyed_vec_model<T, F>(current: &ModelRc<T>, next: Vec<T>, key_of: F) -> Result<(), Vec<T>>
 where
     T: Clone + PartialEq + 'static,
     F: Fn(&T) -> &str,
 {
     let Some(vec_model) = current.as_any().downcast_ref::<VecModel<T>>() else {
-        return false;
+        return Err(next);
     };
-    let mut idx = 0usize;
-    while idx < next.len() {
-        let target_key = key_of(&next[idx]);
-        if idx < vec_model.row_count() {
-            if let Some(existing) = vec_model.row_data(idx) {
-                if key_of(&existing) == target_key {
-                    if existing != next[idx] {
-                        vec_model.set_row_data(idx, next[idx].clone());
-                    }
-                    idx += 1;
-                    continue;
-                }
+    let next_len = next.len();
+    let mut cur_keys: Vec<String> = (0..vec_model.row_count())
+        .filter_map(|i| vec_model.row_data(i).map(|r| key_of(&r).to_string()))
+        .collect();
+    {
+        let next_keys: std::collections::HashSet<&str> = next.iter().map(|r| key_of(r)).collect();
+        for i in (0..cur_keys.len()).rev() {
+            if !next_keys.contains(cur_keys[i].as_str()) {
+                vec_model.remove(i);
+                cur_keys.remove(i);
             }
-            let mut found = None;
-            for j in (idx + 1)..vec_model.row_count() {
-                if let Some(cand) = vec_model.row_data(j) {
-                    if key_of(&cand) == target_key {
-                        found = Some(j);
-                        break;
-                    }
+        }
+    }
+    for (idx, item) in next.into_iter().enumerate() {
+        if idx < cur_keys.len() {
+            if cur_keys[idx] == key_of(&item) {
+                if vec_model.row_data(idx).as_ref() != Some(&item) {
+                    vec_model.set_row_data(idx, item);
                 }
+                continue;
             }
+            let found = {
+                let target = key_of(&item);
+                cur_keys[(idx + 1)..]
+                    .iter()
+                    .position(|k| k == target)
+                    .map(|off| idx + 1 + off)
+            };
             if let Some(j) = found {
-                for _ in idx..j {
-                    vec_model.remove(idx);
-                }
-                if vec_model.row_data(idx).as_ref() != Some(&next[idx]) {
-                    vec_model.set_row_data(idx, next[idx].clone());
-                }
+                let k = cur_keys.remove(j);
+                cur_keys.insert(idx, k);
+                vec_model.remove(j);
+                vec_model.insert(idx, item);
             } else {
-                vec_model.insert(idx, next[idx].clone());
+                cur_keys.insert(idx, key_of(&item).to_string());
+                vec_model.insert(idx, item);
             }
         } else {
-            vec_model.push(next[idx].clone());
+            vec_model.push(item);
         }
-        idx += 1;
     }
-    while vec_model.row_count() > next.len() {
+    while vec_model.row_count() > next_len {
         vec_model.remove(vec_model.row_count() - 1);
     }
-    true
+    Ok(())
+}
+
+fn fold_exe_key(s: &str) -> std::borrow::Cow<'_, str> {
+    let stripped = backend::strip_exe_suffix(s);
+    if stripped
+        .bytes()
+        .any(|b| b.is_ascii_uppercase() || !b.is_ascii())
+    {
+        std::borrow::Cow::Owned(stripped.to_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(stripped)
+    }
 }
 
 fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
@@ -531,24 +557,26 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
         return;
     };
 
-    let bl_set: std::collections::HashSet<String> = snap
+    let bl_set: std::collections::HashSet<std::borrow::Cow<'_, str>> = snap
         .blacklist_processes
         .iter()
-        .map(|s| backend::strip_exe_suffix(s).to_lowercase())
+        .map(|s| fold_exe_key(s))
         .filter(|s| !s.is_empty())
         .collect();
-    let prot_set: std::collections::HashSet<String> = snap
+    let prot_set: std::collections::HashSet<std::borrow::Cow<'_, str>> = snap
         .protected_startup_names
         .iter()
-        .map(|s| backend::strip_exe_suffix(s).to_lowercase())
+        .map(|s| fold_exe_key(s))
         .filter(|s| !s.is_empty())
         .collect();
-    let startup_set: std::collections::HashSet<String> = snap
+    let startup_set: std::collections::HashSet<&str> = snap
         .startup_process_names
         .iter()
-        .map(|s| backend::strip_exe_suffix(s).to_lowercase())
+        .map(|s| backend::strip_exe_suffix(s))
         .filter(|s| !s.is_empty())
         .collect();
+    let q = state.process_search.trim().to_lowercase();
+    let has_query = !q.is_empty();
 
     struct AggProc {
         key: String,
@@ -576,25 +604,30 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
             continue;
         }
         let is_prot = p.is_protected || p.protection_kind.is_some();
-        let disable = !is_prot && bl_set.contains(&key) && !prot_set.contains(&key);
-        let in_st = p.in_startup || startup_set.contains(&key);
 
         if let Some(existing) = map.get_mut(&key) {
             existing.total_mb += p.memory_mb;
             existing.count += 1;
             existing.is_protected = existing.is_protected || is_prot;
-            existing.in_startup = existing.in_startup || in_st;
-            existing.disable_in_gaming =
-                !existing.is_protected && bl_set.contains(&key) && !prot_set.contains(&key);
+            existing.in_startup =
+                existing.in_startup || p.in_startup || startup_set.contains(key.as_str());
+            existing.disable_in_gaming &= !is_prot;
         } else {
+            let disable =
+                !is_prot && bl_set.contains(key.as_str()) && !prot_set.contains(key.as_str());
+            let in_st = p.in_startup || startup_set.contains(key.as_str());
             let disp = pick_lang_str(lang, &p.display_name_en, &p.display_name, &clean);
             let sum = pick_lang_str(lang, &p.summary_en, &p.summary_ru, "");
             let hint = pick_lang_str(lang, &p.can_disable_hint_en, &p.can_disable_hint, "");
-            let search_blob = format!(
-                "{} {} {} {} {} {}",
-                clean, disp, p.display_name, p.display_name_en, p.summary_ru, p.summary_en
-            )
-            .to_lowercase();
+            let search_blob = if has_query {
+                format!(
+                    "{} {} {} {} {} {}",
+                    clean, disp, p.display_name, p.display_name_en, p.summary_ru, p.summary_en
+                )
+                .to_lowercase()
+            } else {
+                String::new()
+            };
             map.insert(
                 key.clone(),
                 AggProc {
@@ -630,8 +663,8 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
         let desc = snap.process_descriptions.get(&key);
         let prot_kind = desc.and_then(|d| d.protection_kind.clone());
         let is_prot = prot_kind.is_some();
-        let disable = !is_prot && bl_set.contains(&key) && !prot_set.contains(&key);
-        let in_st = startup_set.contains(&key);
+        let disable = !is_prot && bl_set.contains(key.as_str()) && !prot_set.contains(key.as_str());
+        let in_st = startup_set.contains(key.as_str());
         let disp = desc
             .map(|d| pick_lang_str(lang, &d.display_name_en, &d.display_name_ru, &clean))
             .unwrap_or_else(|| clean.clone());
@@ -641,13 +674,17 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
         let hint = desc
             .map(|d| pick_lang_str(lang, &d.can_disable_en, &d.can_disable_ru, ""))
             .unwrap_or_default();
-        let search_blob = match desc {
-            Some(d) => format!(
-                "{} {} {} {} {} {}",
-                clean, disp, d.display_name_ru, d.display_name_en, d.summary_ru, d.summary_en
-            )
-            .to_lowercase(),
-            None => format!("{} {}", clean, disp).to_lowercase(),
+        let search_blob = if has_query {
+            match desc {
+                Some(d) => format!(
+                    "{} {} {} {} {} {}",
+                    clean, disp, d.display_name_ru, d.display_name_en, d.summary_ru, d.summary_en
+                )
+                .to_lowercase(),
+                None => format!("{} {}", clean, disp).to_lowercase(),
+            }
+        } else {
+            String::new()
         };
         map.insert(
             key.clone(),
@@ -673,27 +710,28 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
     }
 
     let mut all_items: Vec<AggProc> = map.into_values().collect();
-    all_items.sort_by(|a, b| {
-        b.is_running
-            .cmp(&a.is_running)
-            .then_with(|| {
-                b.total_mb
-                    .partial_cmp(&a.total_mb)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+    all_items.sort_by_cached_key(|a| {
+        let mb_bits = if a.total_mb.is_finite() && a.total_mb > 0.0 {
+            a.total_mb.to_bits()
+        } else {
+            0
+        };
+        (
+            !a.is_running,
+            std::cmp::Reverse(mb_bits),
+            a.display_name.to_lowercase(),
+        )
     });
 
     let os_core_count = all_items
         .iter()
         .filter(|i| i.prot_kind.as_deref() == Some("os_core"))
         .count();
-    let q = state.process_search.trim().to_lowercase();
 
     let scope: Vec<&AggProc> = all_items
         .iter()
         .filter(|i| {
-            state.process_show_os_core || !q.is_empty() || i.prot_kind.as_deref() != Some("os_core")
+            state.process_show_os_core || has_query || i.prot_kind.as_deref() != Some("os_core")
         })
         .collect();
 
@@ -711,7 +749,7 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
             if state.process_filter == "normal" && i.disable_in_gaming {
                 return false;
             }
-            if q.is_empty() {
+            if !has_query {
                 return true;
             }
             i.search_blob.contains(&q)
@@ -742,7 +780,7 @@ fn refresh_processes_model(state: &mut UiAppState, window: &MainWindow) {
     window.set_process_running_count(running_count as i32);
     window.set_disabled_processes_count(disabled_count as i32);
     let current = window.get_process_items();
-    if !sync_keyed_vec_model(&current, rows.clone(), |r| r.key.as_str()) {
+    if let Err(rows) = sync_keyed_vec_model(&current, rows, |r| r.key.as_str()) {
         window.set_process_items(ModelRc::new(VecModel::from(rows)));
     }
 }
@@ -783,16 +821,27 @@ fn service_status_label_lang(st: &str, lang: AppLanguage) -> &'static str {
 /// чтобы список не обнулялся и `ThemedScrollView` не сбрасывал скролл в начало.
 fn merge_offline_services_lists(prev: &ServicesLists, mut offline: ServicesLists) -> ServicesLists {
     if offline.all_installed_services.is_empty() && !prev.all_installed_services.is_empty() {
+        let wl_canon: std::collections::HashSet<String> = offline
+            .whitelist
+            .iter()
+            .map(|w| backend::canonical_service_name(w.trim()).to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let bl_canon: std::collections::HashSet<String> = offline
+            .blacklist
+            .iter()
+            .map(|b| backend::canonical_service_name(b.name.trim()).to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
         let mut items = prev.all_installed_services.clone();
         for item in &mut items {
-            let wl_hit = offline
-                .whitelist
-                .iter()
-                .any(|w| backend::service_names_match(w, &item.name));
-            let bl_hit = offline
-                .blacklist
-                .iter()
-                .any(|b| backend::service_names_match(&b.name, &item.name));
+            let trimmed = item.name.trim();
+            let (wl_hit, bl_hit) = if trimmed.is_empty() {
+                (false, false)
+            } else {
+                let canon = backend::canonical_service_name(trimmed).to_ascii_lowercase();
+                (wl_canon.contains(&canon), bl_canon.contains(&canon))
+            };
             item.membership = if item.is_core_locked {
                 "core"
             } else if wl_hit {
@@ -849,12 +898,28 @@ fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
             }
         })
         .collect();
-    window.set_feature_packs(ModelRc::new(VecModel::from(packs)));
+    let current_packs = window.get_feature_packs();
+    if let Err(packs) = sync_keyed_vec_model(&current_packs, packs, |p| p.id.as_str()) {
+        window.set_feature_packs(ModelRc::new(VecModel::from(packs)));
+    }
 
     let q = state.service_search.trim().to_lowercase();
+    if !q.is_empty() && state.services_search_cache.len() != all.len() {
+        state.services_search_cache = all
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}\n{}\n{}\n{}",
+                    s.name, s.display_name, s.summary_ru, s.summary_en
+                )
+                .to_lowercase()
+            })
+            .collect();
+    }
     let rows: Vec<ServiceRowItem> = all
         .iter()
-        .filter(|s| {
+        .enumerate()
+        .filter(|(idx, s)| {
             let dis = !s.is_core_locked && s.disable_in_gaming;
             if state.service_filter == "disable" && !dis {
                 return false;
@@ -865,12 +930,9 @@ fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
             if q.is_empty() {
                 return true;
             }
-            s.name.to_lowercase().contains(&q)
-                || s.display_name.to_lowercase().contains(&q)
-                || s.summary_ru.to_lowercase().contains(&q)
-                || s.summary_en.to_lowercase().contains(&q)
+            state.services_search_cache[*idx].contains(&q)
         })
-        .map(|s| {
+        .map(|(_, s)| {
             let sum = pick_lang_str(lang, &s.summary_en, &s.summary_ru, "");
             let hint = pick_lang_str(lang, &s.can_disable_hint_en, &s.can_disable_hint, "");
             ServiceRowItem {
@@ -897,7 +959,7 @@ fn refresh_services_model(state: &mut UiAppState, window: &MainWindow) {
         lists.blacklist.len() as i32
     });
     let current = window.get_service_items();
-    if !sync_keyed_vec_model(&current, rows.clone(), |r| r.name.as_str()) {
+    if let Err(rows) = sync_keyed_vec_model(&current, rows, |r| r.name.as_str()) {
         window.set_service_items(ModelRc::new(VecModel::from(rows)));
     }
 }
@@ -1178,6 +1240,7 @@ pub fn run_native_app() {
     let current_lang = Arc::new(AtomicBool::new(active_lang.is_en()));
 
     let window = MainWindow::new().expect("Не удалось инициализировать нативное окно Slint");
+    window.set_logs(ModelRc::new(VecModel::from(Vec::<LogRowItem>::new())));
     window.set_demo_mode(demo_mode);
     window.set_show_star_banner(theme_prefs.should_show_star_banner(demo_mode));
     window.set_app_version(SharedString::from(APP_VERSION));
@@ -1222,11 +1285,6 @@ pub fn run_native_app() {
         if let Ok(st) = backend::read_system_status_sync_lang(active_lang) {
             apply_status_to_window_lang(&window, &st, active_lang);
         }
-        if !start_in_tray {
-            if let Some(bd) = backend::query_ram_breakdown_sync() {
-                apply_ram_breakdown_to_window_lang(&window, &bd, active_lang);
-            }
-        }
         (None, None)
     };
 
@@ -1235,10 +1293,13 @@ pub fn run_native_app() {
     }
 
     let window_visible = Arc::new(AtomicBool::new(!start_in_tray));
+    let ram_poll_running = Arc::new(AtomicBool::new(false));
+    let was_iconic_hint = Arc::new(AtomicBool::new(false));
     let ram_poll_timer = Rc::new(slint::Timer::default());
     let sync_ram_polling = {
         let ram_poll_timer = ram_poll_timer.clone();
         let window_visible = window_visible.clone();
+        let ram_poll_running = ram_poll_running.clone();
         let lang_flag = current_lang.clone();
         move |w: &MainWindow| {
             let vis = window_visible.load(Ordering::SeqCst);
@@ -1253,6 +1314,7 @@ pub fn run_native_app() {
                 if ram_poll_timer.running() {
                     ram_poll_timer.stop();
                 }
+                ram_poll_running.store(false, Ordering::SeqCst);
                 return;
             }
             #[cfg(target_os = "windows")]
@@ -1265,6 +1327,7 @@ pub fn run_native_app() {
                 if ram_poll_timer.running() {
                     ram_poll_timer.stop();
                 }
+                ram_poll_running.store(false, Ordering::SeqCst);
                 return;
             }
             if !ram_poll_timer.running() {
@@ -1274,15 +1337,22 @@ pub fn run_native_app() {
                 let weak_t = w.as_weak();
                 let timer_inner = ram_poll_timer.clone();
                 let vis_t = window_visible.clone();
+                let running_t = ram_poll_running.clone();
                 let lang_t = lang_flag.clone();
+                running_t.store(true, Ordering::SeqCst);
                 ram_poll_timer.start(
                     slint::TimerMode::Repeated,
                     std::time::Duration::from_millis(1500),
                     move || {
                         let Some(w_tick) = weak_t.upgrade() else {
                             timer_inner.stop();
+                            running_t.store(false, Ordering::SeqCst);
                             return;
                         };
+                        let os_max = w_tick.window().is_maximized();
+                        if os_max != w_tick.get_is_maximized() {
+                            w_tick.set_is_maximized(os_max);
+                        }
                         let vis_now = vis_t.load(Ordering::SeqCst);
                         let min_now = w_tick.window().is_minimized();
                         #[cfg(target_os = "windows")]
@@ -1300,6 +1370,7 @@ pub fn run_native_app() {
                         ) || !hw_now
                         {
                             timer_inner.stop();
+                            running_t.store(false, Ordering::SeqCst);
                             return;
                         }
                         if let Some(bd) = backend::query_ram_breakdown_sync() {
@@ -1343,6 +1414,7 @@ pub fn run_native_app() {
         process_show_os_core: false,
         service_filter: "all".to_string(),
         service_search: String::new(),
+        services_search_cache: Vec::new(),
         logs: Vec::new(),
     }));
 
@@ -1421,11 +1493,35 @@ pub fn run_native_app() {
         }
     };
 
-    // Initialize native system tray on UI thread (with lazy retry if Explorer taskbar is not ready at logon)
+    // Initialize event-driven native system tray on UI thread (with slow backoff only if Explorer taskbar is not ready at logon)
     let (tray_tx, tray_rx) = mpsc::channel::<TrayCommand>();
     let tray_rx = Arc::new(Mutex::new(tray_rx));
     let (tray_tip_tx, tray_tip_rx) = mpsc::channel::<(String, String)>();
     let tray_tip_rx = Arc::new(Mutex::new(tray_tip_rx));
+    let ui_mode_busy = Arc::new(AtomicBool::new(false));
+    let wake_pending = Arc::new(AtomicBool::new(false));
+    let wake_tray_ui: Arc<dyn Fn() + Send + Sync> = {
+        let wake_pending = wake_pending.clone();
+        Arc::new(move || {
+            if wake_pending
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let wp = wake_pending.clone();
+                let res = slint::invoke_from_event_loop(move || {
+                    wp.store(false, Ordering::SeqCst);
+                    let drain =
+                        UI_TRAY_HOOKS.with(|slot| slot.borrow().as_ref().map(|h| h.drain.clone()));
+                    if let Some(drain_fn) = drain {
+                        drain_fn();
+                    }
+                });
+                if res.is_err() {
+                    wake_pending.store(false, Ordering::SeqCst);
+                }
+            }
+        })
+    };
     let initial_tray_snap = TrayStateSnapshot {
         mode: initial_mode.clone(),
         timer_locked: if demo_mode {
@@ -1433,10 +1529,15 @@ pub fn run_native_app() {
         } else {
             TIMER_LOCKED.load(Ordering::SeqCst)
         },
-        mode_action_busy: MODE_ACTION_BUSY.load(Ordering::SeqCst),
+        mode_action_busy: ui_mode_busy.load(Ordering::SeqCst)
+            || MODE_ACTION_BUSY.load(Ordering::SeqCst),
         lang: active_lang,
     };
-    let initial_tray = match TrayController::new(&initial_tray_snap, tray_tx.clone(), None) {
+    let initial_tray = match TrayController::new(
+        &initial_tray_snap,
+        tray_tx.clone(),
+        Some(wake_tray_ui.clone()),
+    ) {
         Ok(ctrl) => Some(ctrl),
         Err(e) => {
             let warn_msg = match active_lang {
@@ -1455,12 +1556,14 @@ pub fn run_native_app() {
     };
     let tray_controller = Rc::new(RefCell::new(initial_tray));
 
-    let sync_tray = {
+    let sync_tray: Rc<dyn Fn() -> bool> = {
         let tray_controller = tray_controller.clone();
         let tray_tx = tray_tx.clone();
+        let wake_tray_ui = wake_tray_ui.clone();
         let runtime_root = runtime_root.clone();
         let lang_flag = current_lang.clone();
-        move || -> bool {
+        let ui_mode_busy = ui_mode_busy.clone();
+        Rc::new(move || -> bool {
             let mode = if demo_mode {
                 "Gaming".to_string()
             } else {
@@ -1473,21 +1576,56 @@ pub fn run_native_app() {
                 } else {
                     TIMER_LOCKED.load(Ordering::SeqCst)
                 },
-                mode_action_busy: MODE_ACTION_BUSY.load(Ordering::SeqCst),
+                mode_action_busy: ui_mode_busy.load(Ordering::SeqCst)
+                    || MODE_ACTION_BUSY.load(Ordering::SeqCst),
                 lang: lang_from_flag(&lang_flag),
             };
             let mut borrow = tray_controller.borrow_mut();
             if let Some(ref ctrl) = *borrow {
                 ctrl.sync_state(&snap);
                 true
-            } else if let Ok(ctrl) = TrayController::new(&snap, tray_tx.clone(), None) {
+            } else if let Ok(ctrl) =
+                TrayController::new(&snap, tray_tx.clone(), Some(wake_tray_ui.clone()))
+            {
                 *borrow = Some(ctrl);
                 true
             } else {
                 false
             }
+        })
+    };
+
+    let tray_tip_reset_timer = Rc::new(slint::Timer::default());
+    let schedule_tray_tip_reset = {
+        let tray_tip_reset_timer = tray_tip_reset_timer.clone();
+        let sync_tray = sync_tray.clone();
+        move || {
+            tray_tip_reset_timer.stop();
+            let sync_inner = sync_tray.clone();
+            tray_tip_reset_timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(6050),
+                move || {
+                    let _ = sync_inner();
+                },
+            );
         }
     };
+
+    let tray_retry_timer = Rc::new(slint::Timer::default());
+    if tray_controller.borrow().is_none() {
+        let retry_timer = tray_retry_timer.clone();
+        let sync_retry = sync_tray.clone();
+        tray_retry_timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(5),
+            move || {
+                if sync_retry() {
+                    retry_timer.stop();
+                }
+            },
+        );
+    }
 
     // Intercept window close button -> hide to tray ONLY if tray icon exists; otherwise exit cleanly
     {
@@ -1496,14 +1634,20 @@ pub fn run_native_app() {
         let window_visible = window_visible.clone();
         let sync_ram_polling = sync_ram_polling.clone();
         let ram_poll_timer = ram_poll_timer.clone();
+        let ram_poll_running = ram_poll_running.clone();
+        let was_iconic_hint = was_iconic_hint.clone();
         window.window().on_close_requested(move || {
             if ALLOW_APP_EXIT.load(Ordering::SeqCst) {
                 window_visible.store(false, Ordering::SeqCst);
                 ram_poll_timer.stop();
+                ram_poll_running.store(false, Ordering::SeqCst);
+                was_iconic_hint.store(false, Ordering::SeqCst);
                 slint::CloseRequestResponse::HideWindow
             } else if sync_tray() {
                 window_visible.store(false, Ordering::SeqCst);
                 ram_poll_timer.stop();
+                ram_poll_running.store(false, Ordering::SeqCst);
+                was_iconic_hint.store(false, Ordering::SeqCst);
                 if let Some(w) = weak.upgrade() {
                     let _ = w.hide();
                     sync_ram_polling(&w);
@@ -1512,6 +1656,8 @@ pub fn run_native_app() {
             } else {
                 window_visible.store(false, Ordering::SeqCst);
                 ram_poll_timer.stop();
+                ram_poll_running.store(false, Ordering::SeqCst);
+                was_iconic_hint.store(false, Ordering::SeqCst);
                 ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
                 let _ = slint::quit_event_loop();
                 slint::CloseRequestResponse::HideWindow
@@ -1532,10 +1678,14 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let sync_ram_polling = sync_ram_polling.clone();
         let ram_poll_timer = ram_poll_timer.clone();
+        let ram_poll_running = ram_poll_running.clone();
+        let was_iconic_hint = was_iconic_hint.clone();
         window.on_minimize_window(move || {
             if let Some(w) = weak.upgrade() {
                 w.window().set_minimized(true);
                 ram_poll_timer.stop();
+                ram_poll_running.store(false, Ordering::SeqCst);
+                was_iconic_hint.store(true, Ordering::SeqCst);
                 sync_ram_polling(&w);
             }
         });
@@ -1559,10 +1709,14 @@ pub fn run_native_app() {
         let window_visible = window_visible.clone();
         let sync_ram_polling = sync_ram_polling.clone();
         let ram_poll_timer = ram_poll_timer.clone();
+        let ram_poll_running = ram_poll_running.clone();
+        let was_iconic_hint = was_iconic_hint.clone();
         window.on_close_to_tray(move || {
             if sync_tray() {
                 window_visible.store(false, Ordering::SeqCst);
                 ram_poll_timer.stop();
+                ram_poll_running.store(false, Ordering::SeqCst);
+                was_iconic_hint.store(false, Ordering::SeqCst);
                 if let Some(w) = weak.upgrade() {
                     let _ = w.hide();
                     sync_ram_polling(&w);
@@ -1570,6 +1724,8 @@ pub fn run_native_app() {
             } else {
                 window_visible.store(false, Ordering::SeqCst);
                 ram_poll_timer.stop();
+                ram_poll_running.store(false, Ordering::SeqCst);
+                was_iconic_hint.store(false, Ordering::SeqCst);
                 ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
                 let _ = slint::quit_event_loop();
             }
@@ -1648,8 +1804,6 @@ pub fn run_native_app() {
                         &backend::build_demo_ram_breakdown(),
                         lang,
                     );
-                } else if let Some(bd) = backend::query_ram_breakdown_sync() {
-                    apply_ram_breakdown_to_window_lang(&w, &bd, lang);
                 }
                 sync_ram_polling(&w);
                 w.invoke_focus_root();
@@ -1736,6 +1890,9 @@ pub fn run_native_app() {
             if let Some(w) = weak.upgrade() {
                 if let Some(id) = ThemeId::parse(raw_id.as_str()) {
                     let mut st = state.lock().unwrap();
+                    if st.theme_prefs.theme == id {
+                        return;
+                    }
                     let lang = st.lang();
                     st.theme_prefs.select_theme(id);
                     let save_res = if st.demo_mode {
@@ -1873,6 +2030,7 @@ pub fn run_native_app() {
                     let mut st = state.lock().unwrap();
                     let ro = st.demo_read_root.clone();
                     st.services_lists = Some(backend::build_demo_services_lists(ro.as_deref()));
+                    st.services_search_cache.clear();
                     refresh_services_model(&mut st, &w);
                 }
                 return;
@@ -1899,6 +2057,7 @@ pub fn run_native_app() {
                         match res {
                             Ok(lists) => {
                                 st.services_lists = Some(lists);
+                                st.services_search_cache.clear();
                                 refresh_services_model(&mut st, &w);
                             }
                             Err(e) => st.push_log(&w, "error", e),
@@ -1909,7 +2068,7 @@ pub fn run_native_app() {
         }
     };
 
-    // Lazy load processes, services, autostart & Dry-Run preview when switching tabs + sync RAM bar polling
+    // Lazy load processes, services & autostart when switching tabs + sync RAM bar polling
     {
         let weak = window.as_weak();
         let state = state.clone();
@@ -1919,6 +2078,10 @@ pub fn run_native_app() {
         let lang_flag = current_lang.clone();
         window.on_tab_selected(move |tab_idx| {
             if let Some(w) = weak.upgrade() {
+                let os_max = w.window().is_maximized();
+                if os_max != w.get_is_maximized() {
+                    w.set_is_maximized(os_max);
+                }
                 sync_ram_polling(&w);
             }
             if demo_mode {
@@ -1956,6 +2119,7 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let sync_tray = sync_tray.clone();
+        let ui_mode_busy = ui_mode_busy.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
         let reject_if_demo = reject_if_demo.clone();
         window.on_toggle_mode(move || {
@@ -1974,6 +2138,8 @@ pub fn run_native_app() {
                 "Enable"
             };
             w.set_is_busy(true);
+            ui_mode_busy.store(true, Ordering::SeqCst);
+            let _ = sync_tray();
             let (lang, root) = {
                 let mut st = state.lock().unwrap();
                 let lang = st.lang();
@@ -1986,10 +2152,10 @@ pub fn run_native_app() {
                 st.push_log(&w, "info", msg);
                 (lang, st.runtime_root.clone())
             };
-            let _ = sync_tray();
 
             let weak_bg = weak.clone();
             let state_bg = state.clone();
+            let ui_mode_busy_bg = ui_mode_busy.clone();
             let refresh_svcs_done = spawn_services_refresh.clone();
             std::thread::spawn(move || {
                 let pre_restore_elapsed = if action == "Restore" {
@@ -2000,6 +2166,7 @@ pub fn run_native_app() {
                 let res = backend::run_execute_mode_action_sync_lang(action, lang);
                 let status = backend::read_system_status_sync_lang(lang).ok();
                 let _ = slint::invoke_from_event_loop(move || {
+                    ui_mode_busy_bg.store(false, Ordering::SeqCst);
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_is_busy(false);
                         let new_mode = status.as_ref().map(|s| s.mode.as_str()).unwrap_or("");
@@ -2047,6 +2214,11 @@ pub fn run_native_app() {
                             refresh_svcs_done();
                         }
                     }
+                    UI_TRAY_HOOKS.with(|slot| {
+                        if let Some(hooks) = slot.borrow().as_ref() {
+                            let _ = (hooks.sync)();
+                        }
+                    });
                 });
             });
         });
@@ -2057,6 +2229,7 @@ pub fn run_native_app() {
         let weak = window.as_weak();
         let state = state.clone();
         let sync_tray = sync_tray.clone();
+        let ui_mode_busy = ui_mode_busy.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
         let reject_if_demo = reject_if_demo.clone();
         window.on_finish_pending_restore(move || {
@@ -2065,6 +2238,7 @@ pub fn run_native_app() {
                 return;
             }
             w.set_is_busy(true);
+            ui_mode_busy.store(true, Ordering::SeqCst);
             let _ = sync_tray();
             let (lang, root) = {
                 let st = state.lock().unwrap();
@@ -2072,12 +2246,14 @@ pub fn run_native_app() {
             };
             let weak_bg = weak.clone();
             let state_bg = state.clone();
+            let ui_mode_busy_bg = ui_mode_busy.clone();
             let refresh_svcs_done = spawn_services_refresh.clone();
             std::thread::spawn(move || {
                 let pre_restore_elapsed = backend::read_active_session_elapsed_secs(&root);
                 let res = backend::run_finish_pending_restore_sync_lang(lang);
                 let status = backend::read_system_status_sync_lang(lang).ok();
                 let _ = slint::invoke_from_event_loop(move || {
+                    ui_mode_busy_bg.store(false, Ordering::SeqCst);
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_is_busy(false);
                         let new_mode = status.as_ref().map(|s| s.mode.as_str()).unwrap_or("");
@@ -2120,6 +2296,11 @@ pub fn run_native_app() {
                             refresh_svcs_done();
                         }
                     }
+                    UI_TRAY_HOOKS.with(|slot| {
+                        if let Some(hooks) = slot.borrow().as_ref() {
+                            let _ = (hooks.sync)();
+                        }
+                    });
                 });
             });
         });
@@ -2205,6 +2386,8 @@ pub fn run_native_app() {
         let state = state.clone();
         let tray_controller = tray_controller.clone();
         let tray_tip_tx = tray_tip_tx.clone();
+        let wake_tray_ui = wake_tray_ui.clone();
+        let schedule_tray_tip_reset = schedule_tray_tip_reset.clone();
         let runtime_root = runtime_root.clone();
         let window_visible = window_visible.clone();
         let reject_if_demo = reject_if_demo.clone();
@@ -2232,10 +2415,12 @@ pub fn run_native_app() {
                 let cur_mode = backend::read_current_mode_fast(&runtime_root);
                 let tip = backend::tr(lang, "Purging RAM cache…", "Очистка кэша ОЗУ…");
                 ctrl.set_action_tooltip_lang(&cur_mode, tip, lang);
+                schedule_tray_tip_reset();
             }
             let weak_bg = weak.clone();
             let state_bg = state.clone();
             let tip_tx_bg = tray_tip_tx.clone();
+            let wake_bg = wake_tray_ui.clone();
             let runtime_root_bg = runtime_root.clone();
             let vis_bg = window_visible.clone();
             std::thread::spawn(move || {
@@ -2249,6 +2434,7 @@ pub fn run_native_app() {
                         let _ = tip_tx_bg.send((mode_now, err_msg.clone()));
                     }
                 }
+                wake_bg();
                 let updated_bd = if vis_bg.load(Ordering::SeqCst) {
                     backend::query_ram_breakdown_sync()
                 } else {
@@ -2841,6 +3027,7 @@ pub fn run_native_app() {
                         let need_bg_refresh = {
                             let mut st = state.lock().unwrap();
                             let lang = st.lang();
+                            let offline_has_live = !offline_lists.all_installed_services.is_empty();
                             let merged = if let Some(ref prev) = st.services_lists {
                                 merge_offline_services_lists(prev, offline_lists)
                             } else {
@@ -2848,6 +3035,9 @@ pub fn run_native_app() {
                             };
                             let empty = merged.all_installed_services.is_empty();
                             st.services_lists = Some(merged);
+                            if offline_has_live {
+                                st.services_search_cache.clear();
+                            }
                             refresh_services_model(&mut st, &w);
                             let msg = match (keep, lang) {
                                 (true, AppLanguage::En) => {
@@ -2894,6 +3084,7 @@ pub fn run_native_app() {
                         let need_bg_refresh = {
                             let mut st = state.lock().unwrap();
                             let lang = st.lang();
+                            let offline_has_live = !offline_lists.all_installed_services.is_empty();
                             let merged = if let Some(ref prev) = st.services_lists {
                                 merge_offline_services_lists(prev, offline_lists)
                             } else {
@@ -2901,6 +3092,9 @@ pub fn run_native_app() {
                             };
                             let empty = merged.all_installed_services.is_empty();
                             st.services_lists = Some(merged);
+                            if offline_has_live {
+                                st.services_search_cache.clear();
+                            }
                             refresh_services_model(&mut st, &w);
                             let msg = match (disable, lang) {
                                 (true, AppLanguage::En) => {
@@ -3116,8 +3310,8 @@ pub fn run_native_app() {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak_bg.upgrade() {
                         w.set_running_repair(SharedString::default());
-                        if let Some(st_now) = status {
-                            apply_status_to_window_lang(&w, &st_now, lang);
+                        if let Some(ref st_now) = status {
+                            apply_status_to_window_lang(&w, st_now, lang);
                         }
                         let should_reload_svcs = {
                             let mut st = state_bg.lock().unwrap();
@@ -3152,6 +3346,13 @@ pub fn run_native_app() {
                         };
                         if should_reload_svcs {
                             refresh_svcs_done();
+                        }
+                        if status.is_some() {
+                            UI_TRAY_HOOKS.with(|slot| {
+                                if let Some(hooks) = slot.borrow().as_ref() {
+                                    let _ = (hooks.sync)();
+                                }
+                            });
                         }
                     }
                 });
@@ -3264,201 +3465,222 @@ pub fn run_native_app() {
                 let mut st = state.lock().unwrap();
                 st.logs.clear();
                 w.set_log_count(0);
-                w.set_logs(ModelRc::new(VecModel::from(Vec::<LogRowItem>::new())));
+                let current = w.get_logs();
+                if let Some(vm) = current.as_any().downcast_ref::<VecModel<LogRowItem>>() {
+                    vm.clear();
+                } else {
+                    w.set_logs(ModelRc::new(VecModel::from(Vec::<LogRowItem>::new())));
+                }
             }
         });
     }
 
-    // Periodic timer on UI thread to process tray commands and refresh status
-    let poll_timer = slint::Timer::default();
-    {
+    // Event-driven tray command and transient tooltip drain (zero polling when hidden/minimized)
+    let drain_tray_events: Rc<dyn Fn()> = {
         let weak = window.as_weak();
         let state = state.clone();
         let tray_controller = tray_controller.clone();
         let sync_tray = sync_tray.clone();
+        let schedule_tray_tip_reset = schedule_tray_tip_reset.clone();
         let tray_rx = tray_rx.clone();
         let tray_tip_rx = tray_tip_rx.clone();
         let trigger_clean_ram = trigger_clean_ram.clone();
         let window_visible = window_visible.clone();
         let ram_poll_timer = ram_poll_timer.clone();
+        let ram_poll_running = ram_poll_running.clone();
+        let was_iconic_hint = was_iconic_hint.clone();
         let sync_ram_polling = sync_ram_polling.clone();
         let lang_flag = current_lang.clone();
         let reject_if_demo = reject_if_demo.clone();
-        poll_timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(250),
-            move || {
-                let _ = sync_tray();
-                let lang_now = lang_from_flag(&lang_flag);
-                if let Ok(tip_rx) = tray_tip_rx.lock() {
-                    for (mode_str, detail) in tip_rx.try_iter() {
-                        if let Some(ref ctrl) = *tray_controller.borrow() {
-                            ctrl.set_action_tooltip_lang(&mode_str, &detail, lang_now);
-                        }
+        Rc::new(move || {
+            let lang_now = lang_from_flag(&lang_flag);
+            let tips: Vec<(String, String)> = tray_tip_rx
+                .lock()
+                .map(|rx| rx.try_iter().collect())
+                .unwrap_or_default();
+            if !tips.is_empty() {
+                let mut updated = false;
+                if let Some(ref ctrl) = *tray_controller.borrow() {
+                    for (mode_str, detail) in &tips {
+                        ctrl.set_action_tooltip_lang(mode_str, detail, lang_now);
+                        updated = true;
                     }
                 }
-                if let Some(w) = weak.upgrade() {
-                    let os_max = w.window().is_maximized();
-                    if os_max != w.get_is_maximized() {
-                        w.set_is_maximized(os_max);
-                    }
-                    if window_visible.load(Ordering::SeqCst)
-                        && !ram_poll_timer.running()
-                        && should_poll_live_ram_with_mode(
-                            true,
-                            w.window().is_minimized(),
-                            w.get_mini_hud(),
-                            w.get_active_tab(),
-                            demo_mode,
-                        )
-                    {
-                        sync_ram_polling(&w);
-                    }
+                if updated {
+                    schedule_tray_tip_reset();
                 }
-                let cmds: Vec<TrayCommand> = tray_rx
-                    .lock()
-                    .map(|rx| rx.try_iter().collect())
-                    .unwrap_or_default();
+            }
+            let cmds: Vec<TrayCommand> = tray_rx
+                .lock()
+                .map(|rx| rx.try_iter().collect())
+                .unwrap_or_default();
 
-                for cmd in cmds {
-                    match cmd {
-                        TrayCommand::OpenWindow => {
-                            if let Some(w) = weak.upgrade() {
-                                window_visible.store(true, Ordering::SeqCst);
-                                let _ = w.show();
-                                w.window().set_minimized(false);
-                                w.invoke_focus_root();
-                                let theme_id = w.global::<ThemeTokens>().get_active_theme_id();
-                                let theme = crate::themes::get_theme(theme_id.as_str());
-                                sync_window_dwm_chrome(&w, theme);
-                                sync_ram_polling(&w);
+            for cmd in cmds {
+                match cmd {
+                    TrayCommand::OpenWindow => {
+                        if let Some(w) = weak.upgrade() {
+                            window_visible.store(true, Ordering::SeqCst);
+                            was_iconic_hint.store(false, Ordering::SeqCst);
+                            let _ = w.show();
+                            w.window().set_minimized(false);
+                            let os_max = w.window().is_maximized();
+                            if os_max != w.get_is_maximized() {
+                                w.set_is_maximized(os_max);
                             }
-                        }
-                        TrayCommand::ToggleMode => {
-                            if let Some(w) = weak.upgrade() {
-                                if w.get_mode() == "RestoringPending" {
-                                    w.invoke_finish_pending_restore();
-                                } else {
-                                    w.invoke_toggle_mode();
-                                }
-                            }
-                        }
-                        TrayCommand::CleanRam => {
-                            trigger_clean_ram();
-                        }
-                        TrayCommand::ToggleTimer => {
-                            if let Some(w) = weak.upgrade() {
-                                if reject_if_demo(&w) {
-                                    continue;
-                                }
-                            } else if demo_mode {
-                                continue;
-                            }
-                            let timer_res = if TIMER_LOCKED.load(Ordering::SeqCst) {
-                                backend::timer::unlock_timer_resolution().map(|ms| (false, ms))
-                            } else {
-                                backend::timer::lock_timer_resolution_05ms()
-                                    .map(|(ms, _)| (true, ms))
-                            };
-                            if let Some(w) = weak.upgrade() {
-                                if let Ok(st) = backend::read_system_status_sync_lang(lang_now) {
-                                    apply_status_to_window_lang(&w, &st, lang_now);
-                                }
-                                let mut st = state.lock().unwrap();
-                                match timer_res {
-                                    Ok((true, ms)) => {
-                                        let msg = match lang_now {
-                                            AppLanguage::En => format!(
-                                                "Timer locked from tray: {:.3} ms.",
-                                                ms
-                                            ),
-                                            AppLanguage::Ru => format!(
-                                                "Таймер из трея зафиксирован: {:.3} мс.",
-                                                ms
-                                            ),
-                                        };
-                                        st.push_log(&w, "success", msg);
-                                    }
-                                    Ok((false, ms)) => {
-                                        let msg = match lang_now {
-                                            AppLanguage::En => format!(
-                                                "Timer lock released from tray ({:.3} ms).",
-                                                ms
-                                            ),
-                                            AppLanguage::Ru => format!(
-                                                "Фиксация таймера из трея снята ({:.3} мс).",
-                                                ms
-                                            ),
-                                        };
-                                        st.push_log(&w, "info", msg);
-                                    }
-                                    Err(e) => st.push_log(&w, "error", e),
-                                }
-                            }
-                            let _ = sync_tray();
-                        }
-                        TrayCommand::RebootPc => {
-                            if let Some(w) = weak.upgrade() {
-                                if reject_if_demo(&w) {
-                                    continue;
-                                }
-                            } else if demo_mode {
-                                continue;
-                            }
-                            if REBOOT_DIALOG_OPEN
-                                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                                .is_ok()
-                            {
-                                let weak_bg = weak.clone();
-                                let state_bg = state.clone();
-                                std::thread::spawn(move || {
-                                    struct ResetGuard;
-                                    impl Drop for ResetGuard {
-                                        fn drop(&mut self) {
-                                            REBOOT_DIALOG_OPEN.store(false, Ordering::SeqCst);
-                                        }
-                                    }
-                                    let _guard = ResetGuard;
-                                    #[cfg(target_os = "windows")]
-                                    if backend::win_hw::confirm_reboot_dialog_win32_lang(lang_now) {
-                                        let rb_res = backend::reboot_pc_sync_lang(lang_now);
-                                        let _ = slint::invoke_from_event_loop(move || {
-                                            if let Some(w) = weak_bg.upgrade() {
-                                                let mut st = state_bg.lock().unwrap();
-                                                match rb_res {
-                                                    Ok(r) => st.push_log(&w, "warn", r.message),
-                                                    Err(e) => st.push_log(&w, "error", e),
-                                                }
-                                            }
-                                        });
-                                    }
-                                    #[cfg(not(target_os = "windows"))]
-                                    {
-                                        let _ = (weak_bg, state_bg, lang_now);
-                                    }
-                                });
-                            }
-                        }
-                        TrayCommand::ExitApp => {
-                            window_visible.store(false, Ordering::SeqCst);
-                            ram_poll_timer.stop();
-                            ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
-                            let _ = slint::quit_event_loop();
-                            return;
+                            w.invoke_focus_root();
+                            let theme_id = w.global::<ThemeTokens>().get_active_theme_id();
+                            let theme = crate::themes::get_theme(theme_id.as_str());
+                            sync_window_dwm_chrome(&w, theme);
+                            sync_ram_polling(&w);
                         }
                     }
+                    TrayCommand::ToggleMode => {
+                        if let Some(w) = weak.upgrade() {
+                            if w.get_mode() == "RestoringPending" {
+                                w.invoke_finish_pending_restore();
+                            } else {
+                                w.invoke_toggle_mode();
+                            }
+                        }
+                    }
+                    TrayCommand::CleanRam => {
+                        trigger_clean_ram();
+                    }
+                    TrayCommand::ToggleTimer => {
+                        if let Some(w) = weak.upgrade() {
+                            if reject_if_demo(&w) {
+                                continue;
+                            }
+                        } else if demo_mode {
+                            continue;
+                        }
+                        let timer_res = if TIMER_LOCKED.load(Ordering::SeqCst) {
+                            backend::timer::unlock_timer_resolution().map(|ms| (false, ms))
+                        } else {
+                            backend::timer::lock_timer_resolution_05ms().map(|(ms, _)| (true, ms))
+                        };
+                        if let Some(w) = weak.upgrade() {
+                            if let Ok(st) = backend::read_system_status_sync_lang(lang_now) {
+                                apply_status_to_window_lang(&w, &st, lang_now);
+                            }
+                            let mut st = state.lock().unwrap();
+                            match timer_res {
+                                Ok((true, ms)) => {
+                                    let msg = match lang_now {
+                                        AppLanguage::En => {
+                                            format!("Timer locked from tray: {:.3} ms.", ms)
+                                        }
+                                        AppLanguage::Ru => {
+                                            format!("Таймер из трея зафиксирован: {:.3} мс.", ms)
+                                        }
+                                    };
+                                    st.push_log(&w, "success", msg);
+                                }
+                                Ok((false, ms)) => {
+                                    let msg = match lang_now {
+                                        AppLanguage::En => format!(
+                                            "Timer lock released from tray ({:.3} ms).",
+                                            ms
+                                        ),
+                                        AppLanguage::Ru => format!(
+                                            "Фиксация таймера из трея снята ({:.3} мс).",
+                                            ms
+                                        ),
+                                    };
+                                    st.push_log(&w, "info", msg);
+                                }
+                                Err(e) => st.push_log(&w, "error", e),
+                            }
+                        }
+                        let _ = sync_tray();
+                    }
+                    TrayCommand::RebootPc => {
+                        if let Some(w) = weak.upgrade() {
+                            if reject_if_demo(&w) {
+                                continue;
+                            }
+                        } else if demo_mode {
+                            continue;
+                        }
+                        if REBOOT_DIALOG_OPEN
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                        {
+                            let weak_bg = weak.clone();
+                            let state_bg = state.clone();
+                            std::thread::spawn(move || {
+                                struct ResetGuard;
+                                impl Drop for ResetGuard {
+                                    fn drop(&mut self) {
+                                        REBOOT_DIALOG_OPEN.store(false, Ordering::SeqCst);
+                                    }
+                                }
+                                let _guard = ResetGuard;
+                                #[cfg(target_os = "windows")]
+                                if backend::win_hw::confirm_reboot_dialog_win32_lang(lang_now) {
+                                    let rb_res = backend::reboot_pc_sync_lang(lang_now);
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(w) = weak_bg.upgrade() {
+                                            let mut st = state_bg.lock().unwrap();
+                                            match rb_res {
+                                                Ok(r) => st.push_log(&w, "warn", r.message),
+                                                Err(e) => st.push_log(&w, "error", e),
+                                            }
+                                        }
+                                    });
+                                }
+                                #[cfg(not(target_os = "windows"))]
+                                {
+                                    let _ = (weak_bg, state_bg, lang_now);
+                                }
+                            });
+                        }
+                    }
+                    TrayCommand::ExitApp => {
+                        window_visible.store(false, Ordering::SeqCst);
+                        ram_poll_timer.stop();
+                        ram_poll_running.store(false, Ordering::SeqCst);
+                        was_iconic_hint.store(false, Ordering::SeqCst);
+                        ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
                 }
-            },
-        );
-    }
+            }
+        })
+    };
+    let sync_ram_ui: Rc<dyn Fn()> = {
+        let sync_ram_polling = sync_ram_polling.clone();
+        let weak = window.as_weak();
+        Rc::new(move || {
+            if let Some(w) = weak.upgrade() {
+                let os_max = w.window().is_maximized();
+                if os_max != w.get_is_maximized() {
+                    w.set_is_maximized(os_max);
+                }
+                sync_ram_polling(&w);
+            }
+        })
+    };
+    UI_TRAY_HOOKS.with(|slot| {
+        *slot.borrow_mut() = Some(UiTrayHooks {
+            drain: drain_tray_events.clone(),
+            sync: sync_tray.clone(),
+            sync_ram: sync_ram_ui,
+        });
+    });
 
     // Background watcher thread (live mode only): Single-instance wake event, active_state.json changes, 60s Standby RAM auto-purge
     if !demo_mode {
         let weak_watcher = window.as_weak();
         let state_watcher = state.clone();
         let tray_tx_watcher = tray_tx.clone();
+        let wake_tray_watcher = wake_tray_ui.clone();
         let runtime_root_watcher = runtime_root.clone();
         let lang_flag_watcher = current_lang.clone();
+        let window_visible_watcher = window_visible.clone();
+        let ram_poll_running_watcher = ram_poll_running.clone();
+        let was_iconic_hint_watcher = was_iconic_hint.clone();
         std::thread::spawn(move || {
             #[cfg(target_os = "windows")]
             let wake_event = backend::win_hw::create_wake_event();
@@ -3472,6 +3694,8 @@ pub fn run_native_app() {
                     .map(|m| (m.modified().ok(), m.len()));
             let mut last_ram_check = std::time::Instant::now();
             let mut last_auto_ram_purge: Option<std::time::Instant> = None;
+            #[cfg(target_os = "windows")]
+            let mut was_hidden_or_iconic = false;
 
             if START_IN_TRAY.load(Ordering::SeqCst)
                 && backend::read_current_mode_fast(&runtime_root_watcher) == "RestoringPending"
@@ -3517,6 +3741,11 @@ pub fn run_native_app() {
                             Err(e) => st.push_log(&w, "error", e),
                         }
                     }
+                    UI_TRAY_HOOKS.with(|slot| {
+                        if let Some(hooks) = slot.borrow().as_ref() {
+                            let _ = (hooks.sync)();
+                        }
+                    });
                 });
             }
 
@@ -3536,7 +3765,37 @@ pub fn run_native_app() {
 
                 if woken {
                     let _ = tray_tx_watcher.send(TrayCommand::OpenWindow);
+                    wake_tray_watcher();
                 }
+
+                #[cfg(target_os = "windows")]
+                if window_visible_watcher.load(Ordering::SeqCst)
+                    && !ram_poll_running_watcher.load(Ordering::SeqCst)
+                {
+                    let hwnd = ICON_APPLIED_HWND.load(Ordering::Relaxed);
+                    if hwnd != 0 {
+                        if !backend::win_hw::is_window_visible_non_iconic(hwnd) {
+                            was_hidden_or_iconic = true;
+                        } else if was_hidden_or_iconic
+                            || was_iconic_hint_watcher.swap(false, Ordering::SeqCst)
+                        {
+                            was_hidden_or_iconic = false;
+                            let _ = slint::invoke_from_event_loop(|| {
+                                let sync_ram = UI_TRAY_HOOKS
+                                    .with(|slot| slot.borrow().as_ref().map(|h| h.sync_ram.clone()));
+                                if let Some(sync_fn) = sync_ram {
+                                    sync_fn();
+                                }
+                            });
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = (
+                    &window_visible_watcher,
+                    &ram_poll_running_watcher,
+                    &was_iconic_hint_watcher,
+                );
 
                 let sig = std::fs::metadata(&active_state_path)
                     .ok()
@@ -3553,12 +3812,18 @@ pub fn run_native_app() {
                     }
                     let weak_ui = weak_watcher.clone();
                     let lang_now = lang_from_flag(&lang_flag_watcher);
+                    let st_after = backend::read_system_status_sync_lang(lang_now).ok();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak_ui.upgrade() {
-                            if let Ok(st) = backend::read_system_status_sync_lang(lang_now) {
-                                apply_status_to_window_lang(&w, &st, lang_now);
+                            if let Some(ref st) = st_after {
+                                apply_status_to_window_lang(&w, st, lang_now);
                             }
                         }
+                        UI_TRAY_HOOKS.with(|slot| {
+                            if let Some(hooks) = slot.borrow().as_ref() {
+                                let _ = (hooks.sync)();
+                            }
+                        });
                     });
                 }
 
@@ -3662,6 +3927,9 @@ pub fn run_native_app() {
     }
 
     let _ = slint::run_event_loop_until_quit();
+    UI_TRAY_HOOKS.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
 }
 
 #[cfg(test)]
@@ -3994,12 +4262,78 @@ mod tests {
                 ..Default::default()
             },
         ];
-        assert!(sync_keyed_vec_model(&model_rc, next, |r| r.name.as_str()));
+        assert!(sync_keyed_vec_model(&model_rc, next, |r| r.name.as_str()).is_ok());
         let vm = model_rc.as_any().downcast_ref::<VecModel<ServiceRowItem>>().unwrap();
         assert_eq!(vm as *const _, ptr_before);
         assert_eq!(vm.row_count(), 2);
         assert_eq!(vm.row_data(0).unwrap().name.as_str(), "SvcA");
         assert_eq!(vm.row_data(1).unwrap().name.as_str(), "SvcC");
+    }
+
+    #[test]
+    fn test_sync_keyed_vec_model_handles_reorder_insert_update_and_fallback() {
+        let row = |name: &str, display: &str, dis: bool| ServiceRowItem {
+            name: SharedString::from(name),
+            display_name: SharedString::from(display),
+            disable_in_gaming: dis,
+            ..Default::default()
+        };
+        let model_rc = ModelRc::new(VecModel::from(vec![
+            row("A", "a", false),
+            row("B", "b", false),
+            row("C", "c", false),
+            row("D", "d", false),
+        ]));
+        let ptr_before =
+            model_rc.as_any().downcast_ref::<VecModel<ServiceRowItem>>().unwrap() as *const _;
+
+        // Move D to front, update B, preserve A/B/C without wiping intervening entries
+        let reordered = vec![
+            row("D", "d-updated", true),
+            row("A", "a", false),
+            row("B", "b-updated", true),
+            row("C", "c", false),
+        ];
+        assert!(sync_keyed_vec_model(&model_rc, reordered, |r| r.name.as_str()).is_ok());
+        let vm = model_rc.as_any().downcast_ref::<VecModel<ServiceRowItem>>().unwrap();
+        assert_eq!(vm as *const _, ptr_before);
+        let got: Vec<_> = (0..vm.row_count())
+            .map(|i| {
+                let r = vm.row_data(i).unwrap();
+                (r.name.to_string(), r.display_name.to_string(), r.disable_in_gaming)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("D".into(), "d-updated".into(), true),
+                ("A".into(), "a".into(), false),
+                ("B".into(), "b-updated".into(), true),
+                ("C".into(), "c".into(), false),
+            ]
+        );
+
+        // Mixed remove (A), insert (E at front, F at tail), keep order D -> C -> B
+        let mixed = vec![
+            row("E", "e", false),
+            row("D", "d-updated", true),
+            row("C", "c", false),
+            row("B", "b-updated", true),
+            row("F", "f", false),
+        ];
+        assert!(sync_keyed_vec_model(&model_rc, mixed, |r| r.name.as_str()).is_ok());
+        let names: Vec<String> = (0..vm.row_count())
+            .map(|i| vm.row_data(i).unwrap().name.to_string())
+            .collect();
+        assert_eq!(names, vec!["E", "D", "C", "B", "F"]);
+
+        // Non-VecModel fallback returns owned Vec untouched without cloning
+        let empty_default: ModelRc<ServiceRowItem> = ModelRc::default();
+        let fallback_rows = vec![row("X", "x", false)];
+        let returned = sync_keyed_vec_model(&empty_default, fallback_rows, |r| r.name.as_str())
+            .expect_err("default ModelRc should return Err(next)");
+        assert_eq!(returned.len(), 1);
+        assert_eq!(returned[0].name.as_str(), "X");
     }
 
     #[test]

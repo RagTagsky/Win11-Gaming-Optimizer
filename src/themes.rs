@@ -221,10 +221,21 @@ impl AppLanguage {
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "ru" | "ru-ru" | "ru-by" | "ru-kz" | "ru-md" => Some(Self::Ru),
-            "en" | "en-us" | "en-gb" => Some(Self::En),
-            _ => None,
+        let t = raw.trim();
+        if t.eq_ignore_ascii_case("ru")
+            || t.eq_ignore_ascii_case("ru-ru")
+            || t.eq_ignore_ascii_case("ru-by")
+            || t.eq_ignore_ascii_case("ru-kz")
+            || t.eq_ignore_ascii_case("ru-md")
+        {
+            Some(Self::Ru)
+        } else if t.eq_ignore_ascii_case("en")
+            || t.eq_ignore_ascii_case("en-us")
+            || t.eq_ignore_ascii_case("en-gb")
+        {
+            Some(Self::En)
+        } else {
+            None
         }
     }
 }
@@ -1479,17 +1490,17 @@ impl ThemePreferences {
     }
 
     pub fn save_to_paths(&self, primary: &Path, fallback: Option<&Path>) -> Result<PathBuf, String> {
-        if is_primary_writable(primary) {
-            if write_preferences_file(primary, self).is_ok() {
-                return Ok(primary.to_path_buf());
+        match write_preferences_file(primary, self) {
+            Ok(()) => Ok(primary.to_path_buf()),
+            Err(primary_err) => {
+                if let Some(fb) = fallback {
+                    write_preferences_file(fb, self)?;
+                    Ok(fb.to_path_buf())
+                } else {
+                    Err(primary_err)
+                }
             }
         }
-        if let Some(fb) = fallback {
-            write_preferences_file(fb, self)?;
-            return Ok(fb.to_path_buf());
-        }
-        write_preferences_file(primary, self)?;
-        Ok(primary.to_path_buf())
     }
 
     pub fn load_from_runtime(runtime_root: &Path) -> Self {
@@ -1685,5 +1696,18 @@ mod tests {
         assert_eq!(ro.language, AppLanguage::Ru);
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_app_language_parse_case_insensitive_and_trimmed() {
+        for raw in ["ru", "RU", " ru-RU ", "Ru-By", "ru-kz", "RU-MD"] {
+            assert_eq!(AppLanguage::parse(raw), Some(AppLanguage::Ru), "raw={raw:?}");
+        }
+        for raw in ["en", "EN", " en-US ", "En-Gb"] {
+            assert_eq!(AppLanguage::parse(raw), Some(AppLanguage::En), "raw={raw:?}");
+        }
+        for raw in ["", "   ", "de", "fr-FR", "ru_RU", "en-au", "english"] {
+            assert_eq!(AppLanguage::parse(raw), None, "raw={raw:?}");
+        }
     }
 }

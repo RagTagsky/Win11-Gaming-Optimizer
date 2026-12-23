@@ -246,7 +246,6 @@ export component MainWindow inherits Window {
     // Dashboard, Dry-Run, Links & Community Callbacks
     callback toggle-mode();
     callback finish-pending-restore();
-    callback request-reboot-pc();
     callback toggle-timer-lock();
     callback unlock-timer();
     callback clean-ram();
@@ -340,7 +339,7 @@ export component MainWindow inherits Window {
         }
 
         // Soft ambient radial glow for themes 3, 4, 5, 8 (disabled in HUD mode and Mini HUD for zero overhead)
-    if ThemeTokens.has-bg-app-glow && !ThemeTokens.hud-mode && !root.hud-mode && !root.mini-hud : Rectangle {
+    if ThemeTokens.has-bg-app-glow && !ThemeTokens.hud-mode && !root.mini-hud : Rectangle {
         x: 0px;
         y: 0px;
         width: 100%;
@@ -421,7 +420,7 @@ export component MainWindow inherits Window {
             background: ThemeTokens.surface-top-highlight;
         }
 
-        // 2. Navigation Bar with 6 Localized Tabs
+        // 2. Navigation Bar with 5 Localized Tabs
         Rectangle {
             height: 44px;
             background: ThemeTokens.bg-surface;
