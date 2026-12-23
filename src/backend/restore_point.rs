@@ -18,7 +18,11 @@ pub fn create_restore_point_native(description: &str) -> bool {
     }
     #[link(name = "kernel32")]
     extern "system" {
-        fn LoadLibraryA(lpLibFileName: *const u8) -> *mut std::ffi::c_void;
+        fn LoadLibraryExW(
+            lpLibFileName: *const u16,
+            hFile: *mut std::ffi::c_void,
+            dwFlags: u32,
+        ) -> *mut std::ffi::c_void;
         fn FreeLibrary(hLibModule: *mut std::ffi::c_void) -> i32;
         fn GetProcAddress(
             hModule: *mut std::ffi::c_void,
@@ -31,9 +35,13 @@ pub fn create_restore_point_native(description: &str) -> bool {
     const BEGIN_SYSTEM_CHANGE: u32 = 100;
     const END_SYSTEM_CHANGE: u32 = 101;
     const MODIFY_SETTINGS: u32 = 12;
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 
-    // Динамическая загрузка по рекомендации Microsoft: без жёсткой зависимости от srclient.dll при старте.
-    let lib = unsafe { LoadLibraryA(b"srclient.dll\0".as_ptr()) };
+    // Динамическая загрузка строго из System32 (без DLL search-order hijacking).
+    let dll: Vec<u16> = "srclient.dll\0".encode_utf16().collect();
+    let lib = unsafe {
+        LoadLibraryExW(dll.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)
+    };
     if lib.is_null() {
         return false;
     }

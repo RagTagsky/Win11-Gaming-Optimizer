@@ -59,8 +59,28 @@ pub fn is_safe_registry_value_name(name: &str) -> bool {
         && !t.contains("..")
 }
 
-/// Нормализация `RegistryPath` из legacy `active_state.json` в подветку HKCU.
+const UWP_APPMODEL_REL_ROOT: &str =
+    r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+
+const MAX_SHORTCUT_READ_BYTES: u64 = 1024 * 1024;
+
+fn strip_ascii_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let sb = s.as_bytes();
+    let pb = prefix.as_bytes();
+    if sb.len() >= pb.len() && sb[..pb.len()].eq_ignore_ascii_case(pb) {
+        Some(&s[pb.len()..])
+    } else {
+        None
+    }
+}
+
+/// Нормализация `RegistryPath` из legacy `active_state.json` в подветку HKCU `AppModel\SystemAppData`.
 pub fn normalize_hkcu_subkey(raw_ps_path: &str) -> Option<&str> {
+    let trimmed = raw_ps_path.trim();
+    if trimmed.is_empty() || trimmed.contains("..") || trimmed.contains(['/', '\r', '\n']) {
+        return None;
+    }
+    let mut rel = trimmed;
     for prefix in [
         "Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER\\",
         "Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER:",
@@ -69,21 +89,24 @@ pub fn normalize_hkcu_subkey(raw_ps_path: &str) -> Option<&str> {
         "HKCU:\\",
         "HKCU:",
     ] {
-        if let Some(rest) = raw_ps_path.strip_prefix(prefix) {
-            let rest = rest.trim_start_matches('\\');
-            return if rest.is_empty() || rest.contains("..") {
-                None
-            } else {
-                Some(rest)
-            };
+        if let Some(rest) = strip_ascii_prefix_ci(trimmed, prefix) {
+            rel = rest.trim_start_matches('\\');
+            break;
         }
     }
-    let t = raw_ps_path.trim();
-    if t.is_empty() || t.contains("..") {
-        None
-    } else {
-        Some(t)
+    let rel = rel.trim_start_matches('\\').trim_end_matches('\\');
+    if rel.is_empty() || rel.contains("..") {
+        return None;
     }
+    let root_bytes = UWP_APPMODEL_REL_ROOT.as_bytes();
+    let rel_bytes = rel.as_bytes();
+    if rel_bytes.len() <= root_bytes.len() + 1
+        || !rel_bytes[..root_bytes.len()].eq_ignore_ascii_case(root_bytes)
+        || rel_bytes[root_bytes.len()] != b'\\'
+    {
+        return None;
+    }
+    Some(rel)
 }
 
 fn exe_stems_in_command(cmd: &str) -> Vec<String> {
@@ -118,19 +141,21 @@ pub fn extract_lnk_exe_hint(bytes: &[u8]) -> String {
     if !run.is_empty() {
         keep(&run, &mut parts);
     }
-    let mut run16 = String::new();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i + 1] == 0 && (0x20..=0x7E).contains(&bytes[i]) {
-            run16.push(bytes[i] as char);
-        } else if !run16.is_empty() {
-            keep(&run16, &mut parts);
-            run16.clear();
+    for start in [0usize, 1usize] {
+        let mut run16 = String::new();
+        let mut i = start;
+        while i + 1 < bytes.len() {
+            if bytes[i + 1] == 0 && (0x20..=0x7E).contains(&bytes[i]) {
+                run16.push(bytes[i] as char);
+            } else if !run16.is_empty() {
+                keep(&run16, &mut parts);
+                run16.clear();
+            }
+            i += 2;
         }
-        i += 2;
-    }
-    if !run16.is_empty() {
-        keep(&run16, &mut parts);
+        if !run16.is_empty() {
+            keep(&run16, &mut parts);
+        }
     }
     parts.join(" ")
 }
@@ -190,15 +215,26 @@ fn is_target_shortcut_ext(lower_name: &str) -> bool {
     lower_name.ends_with(".lnk") || lower_name.ends_with(".url") || lower_name.ends_with(".ugm_backup")
 }
 
-/// Снимок (или карантинирование) ярлыков в папках автозагрузки.
-/// Тестируется на временных каталогах без обращения к реальным папкам Windows.
-pub fn quarantine_shortcuts_in_dirs(
+fn read_shortcut_hint_capped(path: &Path) -> String {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let mut buf = Vec::new();
+    if file.take(MAX_SHORTCUT_READ_BYTES).read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    extract_lnk_exe_hint(&buf)
+}
+
+fn quarantine_shortcuts_in_dirs_inner(
     sources: &[(&Path, &Path, &str)],
     blacklist: &[String],
     protected_names: &[String],
     dry_snapshot_only: bool,
-) -> Vec<StartupShortcutEntry> {
+) -> (Vec<StartupShortcutEntry>, usize) {
     let mut entries = Vec::new();
+    let mut moved = 0usize;
     for (startup_dir, quarantine_target, tag) in sources {
         let Ok(rd) = fs::read_dir(startup_dir) else {
             continue;
@@ -213,16 +249,21 @@ pub fn quarantine_shortcuts_in_dirs(
                 continue;
             }
             let clean_name = clean_shortcut_name(&file_name);
-            let hint = fs::read(&path)
-                .map(|b| extract_lnk_exe_hint(&b))
-                .unwrap_or_default();
-            if !dry_snapshot_only
-                && should_suppress_startup_entry(&shortcut_stem(&clean_name), &hint, blacklist, protected_names)
-            {
-                let _ = fs::create_dir_all(quarantine_target);
-                let _ = move_file(&path, &quarantine_target.join(&clean_name));
-            }
             let quarantine_path = quarantine_target.join(&clean_name);
+            if !dry_snapshot_only {
+                let hint = read_shortcut_hint_capped(&path);
+                if should_suppress_startup_entry(
+                    &shortcut_stem(&clean_name),
+                    &hint,
+                    blacklist,
+                    protected_names,
+                ) {
+                    let _ = fs::create_dir_all(quarantine_target);
+                    if move_file(&path, &quarantine_path).is_ok() {
+                        moved += 1;
+                    }
+                }
+            }
             entries.push(StartupShortcutEntry {
                 name: clean_name,
                 folder_tag: (*tag).to_string(),
@@ -232,7 +273,18 @@ pub fn quarantine_shortcuts_in_dirs(
             });
         }
     }
-    entries
+    (entries, moved)
+}
+
+/// Снимок (или карантинирование) ярлыков в папках автозагрузки.
+/// Тестируется на временных каталогах без обращения к реальным папкам Windows.
+pub fn quarantine_shortcuts_in_dirs(
+    sources: &[(&Path, &Path, &str)],
+    blacklist: &[String],
+    protected_names: &[String],
+    dry_snapshot_only: bool,
+) -> Vec<StartupShortcutEntry> {
+    quarantine_shortcuts_in_dirs_inner(sources, blacklist, protected_names, dry_snapshot_only).0
 }
 
 fn dir_is_empty(path: &Path) -> bool {
@@ -522,7 +574,7 @@ fn read_dword_value(hkey: usize, name: &str) -> Option<u32> {
         let mut data_len = 4u32;
         let mut rtype = 0u32;
         let rc = win32::RegQueryValueExW(hkey, wide.as_ptr(), std::ptr::null(), &mut rtype, data.as_mut_ptr(), &mut data_len);
-        if rc != 0 || rtype != win32::REG_DWORD {
+        if rc != 0 || rtype != win32::REG_DWORD || data_len < 4 {
             return None;
         }
         Some(u32::from_le_bytes(data))
@@ -562,10 +614,6 @@ fn run_hive_for_scope(scope: &str) -> Option<(usize, &'static str)> {
         _ => None,
     }
 }
-
-#[cfg(target_os = "windows")]
-const UWP_APPMODEL_REL_ROOT: &str =
-    r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
 
 /// Источники папок автозагрузки (User/ProgramData) + папки карантина под `root`.
 #[cfg(target_os = "windows")]
@@ -730,12 +778,16 @@ pub fn suppress_startup_for_gaming_native(
         }
         let mut owned = Vec::new();
         let sources = startup_folder_sources(root, is_system, &mut owned);
-        let snap = quarantine_shortcuts_in_dirs(&sources, blacklist, protected_names, false);
-        let quarantined = snap.iter().filter(|e| Path::new(&e.quarantine_path).is_file()).count();
+        let (_snap, quarantined) =
+            quarantine_shortcuts_in_dirs_inner(&sources, blacklist, protected_names, false);
         let mut disabled = 0usize;
         if !is_system {
             for_each_uwp_task(true, |pkg, task, htask| {
-                if uwp_names_match(protected_names, pkg, task) || !uwp_names_match(blacklist, pkg, task) {
+                if is_protected_process_name(pkg)
+                    || is_protected_process_name(task)
+                    || uwp_names_match(protected_names, pkg, task)
+                    || !uwp_names_match(blacklist, pkg, task)
+                {
                     return;
                 }
                 if read_dword_value(htask, "State") == Some(2) && set_dword_value(htask, "State", 1) {
@@ -879,15 +931,28 @@ mod tests {
     fn test_extract_lnk_exe_hint_and_hkcu_path_normalization() {
         let hint = extract_lnk_exe_hint(&lnk_bytes("C:\\App\\Discord.exe"));
         assert!(hint.to_lowercase().contains("discord.exe"), "hint: {hint}");
-        assert_eq!(
-            normalize_hkcu_subkey("Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER\\Software\\Classes\\Foo"),
-            Some("Software\\Classes\\Foo")
-        );
-        assert_eq!(normalize_hkcu_subkey("HKCU:\\Software\\Classes\\Foo"), Some("Software\\Classes\\Foo"));
-        assert_eq!(normalize_hkcu_subkey("Software\\Classes\\Foo"), Some("Software\\Classes\\Foo"));
+        // UTF-16LE string starting at an odd byte offset must still trigger the protection hint.
+        let mut odd_lnk = vec![0u8; 9];
+        for unit in "C:\\tools\\winws.exe".encode_utf16() {
+            odd_lnk.extend_from_slice(&unit.to_le_bytes());
+        }
+        let odd_hint = extract_lnk_exe_hint(&odd_lnk);
+        assert!(odd_hint.to_lowercase().contains("winws.exe"), "odd_hint: {odd_hint}");
+        assert!(!should_suppress_startup_entry("Custom", &odd_hint, &["Custom".to_string()], &[]));
+
+        let valid_rel = format!(r"{UWP_APPMODEL_REL_ROOT}\Pkg_123\TaskId");
+        let ps_full = format!(r"Microsoft.PowerShell.Core\Registry::HKEY_CURRENT_USER\{valid_rel}");
+        assert_eq!(normalize_hkcu_subkey(&ps_full), Some(valid_rel.as_str()));
+        let hkcu_lc = format!(r"hkcu:\{valid_rel}");
+        assert_eq!(normalize_hkcu_subkey(&hkcu_lc), Some(valid_rel.as_str()));
+        assert_eq!(normalize_hkcu_subkey(&valid_rel), Some(valid_rel.as_str()));
+        assert_eq!(normalize_hkcu_subkey("HKCU:\\Software\\Classes\\Foo"), None);
+        assert_eq!(normalize_hkcu_subkey("Software\\Classes\\Foo"), None);
+        assert_eq!(normalize_hkcu_subkey(UWP_APPMODEL_REL_ROOT), None);
+        assert_eq!(normalize_hkcu_subkey("€€€"), None);
         assert_eq!(normalize_hkcu_subkey(""), None);
         assert_eq!(normalize_hkcu_subkey("HKCU:\\.."), None);
-        assert_eq!(normalize_hkcu_subkey("HKCU:\\Software\\..\\SAM"), None);
+        assert_eq!(normalize_hkcu_subkey(&format!(r"HKCU:\{UWP_APPMODEL_REL_ROOT}\..\SAM")), None);
     }
 
     #[test]

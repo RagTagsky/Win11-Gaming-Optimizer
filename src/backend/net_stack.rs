@@ -310,9 +310,10 @@ pub(crate) fn validated_nic_msi_subkey(raw: &str) -> Option<&str> {
     if trimmed.contains("..") {
         return None;
     }
-    let rel = if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("HKLM:\\") {
+    let bytes = trimmed.as_bytes();
+    let rel = if bytes.len() >= 6 && bytes[..6].eq_ignore_ascii_case(b"HKLM:\\") {
         trimmed[6..].trim_start_matches('\\')
-    } else if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("HKLM:") {
+    } else if bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"HKLM:") {
         trimmed[5..].trim_start_matches('\\')
     } else {
         trimmed.trim_start_matches('\\')
@@ -676,9 +677,10 @@ unsafe fn discover_all_nics() -> Vec<DiscoveredNic> {
     ) else {
         return out;
     };
+    const ERROR_MORE_DATA: i32 = 234;
     let mut idx = 0u32;
+    let mut name = [0u16; 260];
     loop {
-        let mut name = [0u16; 32];
         let mut len = (name.len() - 1) as u32;
         let st = win::RegEnumKeyExW(
             hk_class,
@@ -690,11 +692,15 @@ unsafe fn discover_all_nics() -> Vec<DiscoveredNic> {
             std::ptr::null_mut(),
             std::ptr::null_mut(),
         );
+        if st == ERROR_MORE_DATA {
+            idx += 1;
+            continue;
+        }
         if st != 0 {
             break;
         }
         idx += 1;
-        let sub = wide_to_string(&name[..len as usize]);
+        let sub = wide_to_string(&name[..(len as usize).min(name.len())]);
         if !is_4digit_class_subkey(&sub) {
             continue;
         }
@@ -841,8 +847,9 @@ fn msi_props_path(device_instance_id: &str) -> String {
 #[cfg(target_os = "windows")]
 fn is_pci_instance(device_instance_id: &str) -> bool {
     let trimmed = device_instance_id.trim();
-    trimmed.len() > 4
-        && trimmed[..4].eq_ignore_ascii_case("PCI\\")
+    let bytes = trimmed.as_bytes();
+    bytes.len() > 4
+        && bytes[..4].eq_ignore_ascii_case(b"PCI\\")
         && !trimmed.contains("..")
 }
 
@@ -1075,11 +1082,15 @@ pub fn restore_network_gaming_state_native(
         }
 
         // 2) Global TCP settings restore (validated values with PowerShell safe fallbacks).
+        // Protect Zapret/WinDivert if installed after the snapshot was taken.
         if let Some(t) = tcp {
-            let ts_arg = format!(
-                "timestamps={}",
+            let (dpi_bypass, _) = detect_zapret_windivert_probe();
+            let ts_mode = if dpi_bypass {
+                "enabled"
+            } else {
                 sanitize_netsh_restore_mode(t.timestamps.as_deref(), "enabled")
-            );
+            };
+            let ts_arg = format!("timestamps={ts_mode}");
             let ecn_arg = format!(
                 "ecncapability={}",
                 sanitize_netsh_restore_mode(t.ecn.as_deref(), "disabled")
@@ -1121,14 +1132,30 @@ pub fn restore_network_gaming_state_native(
                 if is_protected_or_virtual_adapter(&entry.adapter_name, &entry.interface_desc) {
                     continue;
                 }
-                for nic in all_nics.iter().filter(|n| !n.protected) {
-                    let name_match = !entry.adapter_name.is_empty()
-                        && nic.conn_name.eq_ignore_ascii_case(&entry.adapter_name);
-                    let desc_match = !entry.interface_desc.is_empty()
-                        && nic.driver_desc.eq_ignore_ascii_case(&entry.interface_desc);
-                    if !name_match && !desc_match {
-                        continue;
-                    }
+                let name_matches: Vec<&DiscoveredNic> = if !entry.adapter_name.is_empty() {
+                    all_nics
+                        .iter()
+                        .filter(|n| {
+                            !n.protected && n.conn_name.eq_ignore_ascii_case(&entry.adapter_name)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let matched_nics: Vec<&DiscoveredNic> = if !name_matches.is_empty() {
+                    name_matches
+                } else if !entry.interface_desc.is_empty() {
+                    all_nics
+                        .iter()
+                        .filter(|n| {
+                            !n.protected
+                                && n.driver_desc.eq_ignore_ascii_case(&entry.interface_desc)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                for nic in matched_nics {
                     let sub_path = format!(r"{}\{}", class_root, nic.class_key);
                     let Some(hk) = reg_open(
                         win::HKEY_LOCAL_MACHINE,
@@ -1401,6 +1428,10 @@ RFC 1323 Timestamps                 : disabled \n";
             validated_nic_msi_subkey("HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\PCI\\VEN_10EC\\0000\\WrongSubkey"),
             None
         );
+        // Non-ASCII UTF-8 paths must never panic on prefix slicing.
+        assert_eq!(validated_nic_msi_subkey("€€€"), None);
+        assert_eq!(validated_nic_msi_subkey("абвгдеж"), None);
+        assert_eq!(validated_nic_msi_subkey("HKLMé\\SYSTEM"), None);
         let msi_round = serde_json::to_string(&msi).unwrap();
         assert_eq!(serde_json::from_str::<NetAdapterMsiEntry>(&msi_round).unwrap(), msi);
 

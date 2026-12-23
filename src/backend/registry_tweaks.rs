@@ -153,21 +153,22 @@ pub struct ExtendedTargetsContext {
 /// Разбор пути вида `"HKLM:\\subkey"` -> `Some((true, "subkey"))`, `"HKCU:\\subkey"` -> `Some((false, "subkey"))`.
 pub fn split_registry_hive_path(path: &str) -> Option<(bool, &str)> {
     let trimmed = path.trim();
-    if trimmed.len() < 7 || trimmed.contains("..") {
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 7 || trimmed.contains("..") {
         return None;
     }
-    let head = &trimmed[..6];
+    let is_hklm = if bytes[..6].eq_ignore_ascii_case(b"HKLM:\\") {
+        true
+    } else if bytes[..6].eq_ignore_ascii_case(b"HKCU:\\") {
+        false
+    } else {
+        return None;
+    };
     let rest = trimmed[6..].trim_start_matches('\\');
     if rest.is_empty() {
         return None;
     }
-    if head.eq_ignore_ascii_case("HKLM:\\") {
-        Some((true, rest))
-    } else if head.eq_ignore_ascii_case("HKCU:\\") {
-        Some((false, rest))
-    } else {
-        None
-    }
+    Some((is_hklm, rest))
 }
 
 /// Конвертация значения из `active_state.json` (включая знаковые Int32/Int64 из PowerShell) в `RegValueData`.
@@ -619,11 +620,12 @@ fn open_key(is_hklm: bool, subkey: &str, access: u32) -> Option<usize> {
 
 #[cfg(target_os = "windows")]
 fn enum_subkeys(hkey: usize) -> Vec<String> {
+    const MAX_CAP: u32 = 16384;
     let mut out = Vec::new();
     let mut idx = 0u32;
     let mut cap = 260u32;
+    let mut buf = vec![0u16; cap as usize];
     loop {
-        let mut buf = vec![0u16; cap as usize];
         let mut len = cap;
         let rc = unsafe {
             win32::RegEnumKeyExW(
@@ -638,13 +640,19 @@ fn enum_subkeys(hkey: usize) -> Vec<String> {
             )
         };
         if rc == win32::ERROR_MORE_DATA {
-            cap *= 2;
+            if cap >= MAX_CAP {
+                idx += 1;
+                continue;
+            }
+            cap = cap.saturating_mul(2).min(MAX_CAP);
+            buf.resize(cap as usize, 0);
             continue;
         }
         if rc != 0 {
             break;
         }
-        out.push(String::from_utf16_lossy(&buf[..len as usize]));
+        let slice_len = (len as usize).min(buf.len());
+        out.push(String::from_utf16_lossy(&buf[..slice_len]));
         idx += 1;
     }
     out
@@ -836,25 +844,76 @@ fn is_key_completely_empty(is_hklm: bool, subkey: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 fn read_hkey_str(hkey: usize, name: &str) -> Option<String> {
-    match read_typed_reg_value(hkey, name) {
-        Some((_, serde_json::Value::String(s))) => Some(s),
-        _ => None,
+    let w = win32::to_wide(name);
+    let mut rtype = 0u32;
+    let mut size = 0u32;
+    let rc = unsafe {
+        win32::RegQueryValueExW(
+            hkey,
+            w.as_ptr(),
+            std::ptr::null(),
+            &mut rtype,
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if rc != 0 || (rtype != win32::REG_SZ && rtype != win32::REG_EXPAND_SZ) || size < 2 {
+        return None;
     }
+    let word_len = (size as usize).div_ceil(2) + 1;
+    let mut buf = vec![0u16; word_len];
+    let mut actual = (word_len * 2) as u32;
+    let rc = unsafe {
+        win32::RegQueryValueExW(
+            hkey,
+            w.as_ptr(),
+            std::ptr::null(),
+            &mut rtype,
+            buf.as_mut_ptr().cast::<u8>(),
+            &mut actual,
+        )
+    };
+    if rc != 0 || (rtype != win32::REG_SZ && rtype != win32::REG_EXPAND_SZ) {
+        return None;
+    }
+    let read_words = ((actual as usize) / 2).min(buf.len());
+    let slice = &buf[..read_words];
+    let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+    Some(String::from_utf16_lossy(&slice[..end]))
 }
 
 #[cfg(target_os = "windows")]
 fn read_hkey_dword(hkey: usize, name: &str) -> Option<u32> {
-    match read_typed_reg_value(hkey, name) {
-        Some((_, serde_json::Value::Number(n))) => n.as_u64().and_then(|v| u32::try_from(v).ok()),
-        _ => None,
+    let w = win32::to_wide(name);
+    let mut rtype = 0u32;
+    let mut data = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let rc = unsafe {
+        win32::RegQueryValueExW(
+            hkey,
+            w.as_ptr(),
+            std::ptr::null(),
+            &mut rtype,
+            (&mut data as *mut u32).cast::<u8>(),
+            &mut size,
+        )
+    };
+    if rc == 0 && rtype == win32::REG_DWORD && size >= 4 {
+        Some(data)
+    } else {
+        None
     }
 }
 
 /// Проверка, требует ли защищённый ядерный античит (`vgk`, `vgc`, `FACEIT`) сохранения VBS/HVCI.
+/// Зарегистрированные `vgk`/`vgc` всегда требуют VBS/HVCI независимо от содержимого белого списка.
 #[cfg(target_os = "windows")]
 pub fn anti_cheat_requires_vbs_native(whitelist: &[String]) -> bool {
     for ac in VBS_ANTICHEAT_SERVICES {
-        if whitelist.iter().any(|w| service_names_match(w, ac)) && is_service_registered(ac) {
+        let always_required = matches!(*ac, "vgk" | "vgc");
+        if (always_required || whitelist.iter().any(|w| service_names_match(w, ac)))
+            && is_service_registered(ac)
+        {
             return true;
         }
     }
@@ -1275,5 +1334,9 @@ mod tests {
         assert_eq!(split_registry_hive_path(r"HKLM:\"), None);
         assert_eq!(split_registry_hive_path(r"HKLM:\SYSTEM\..\SAM"), None);
         assert_eq!(split_registry_hive_path(r"HKCR:\Classes"), None);
+        // Non-ASCII UTF-8 paths must never panic on prefix slicing.
+        assert_eq!(split_registry_hive_path("€€€"), None);
+        assert_eq!(split_registry_hive_path("абвг\\Key"), None);
+        assert_eq!(split_registry_hive_path("HKLMé\\SYSTEM"), None);
     }
 }
