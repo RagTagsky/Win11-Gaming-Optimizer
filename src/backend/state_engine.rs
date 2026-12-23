@@ -117,6 +117,12 @@ pub fn should_preserve_existing_baseline(existing: &ActiveStateSnapshot) -> bool
             | "Restoring_SystemDone"
     );
     let has_captured_data = !existing.services.is_empty()
+        || !existing.startup_items.is_empty()
+        || !existing.startup_shortcuts.is_empty()
+        || !existing.app_model_startup_tasks.is_empty()
+        || !existing.network_latency_config.is_empty()
+        || !existing.network_adapter_properties.is_empty()
+        || !existing.net_adapter_msi_config.is_empty()
         || !existing.extended_registry_config.is_empty()
         || existing.tcp_stack_config.is_some()
         || existing.effective_kernel_power_gpu().is_some();
@@ -311,15 +317,14 @@ fn write_runonce_restore_watchdog(command_line: &str) -> Result<(), String> {
         return Err(format!("RegCreateKeyExW failed (0x{status:08X})"));
     }
     let value = to_wide(command_line);
-    let bytes: Vec<u8> = value.iter().flat_map(|u| u.to_le_bytes()).collect();
     let rc = unsafe {
         RegSetValueExW(
             hkey,
             name.as_ptr(),
             0,
             REG_SZ,
-            bytes.as_ptr(),
-            bytes.len() as u32,
+            value.as_ptr().cast::<u8>(),
+            (value.len() * 2) as u32,
         )
     };
     unsafe { RegCloseKey(hkey) };
@@ -789,8 +794,11 @@ pub fn restore_gaming_mode_native(
         if system_scope {
             let (restored, failed) =
                 restore_services_from_snapshot_native(&snap.services, whitelist_svcs);
+            if failed > 0 {
+                success = false;
+            }
             log_entries.push((
-                "info".to_string(),
+                if failed > 0 { "warn" } else { "info" }.to_string(),
                 match lang {
                     AppLanguage::En => format!("Services restored: {restored}, failed: {failed}."),
                     AppLanguage::Ru => format!("Службы восстановлены: {restored}, ошибок: {failed}."),

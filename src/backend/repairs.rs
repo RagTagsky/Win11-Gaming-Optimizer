@@ -325,7 +325,7 @@ fn query_reg_dword(root: usize, subkey: &str, name: &str) -> Option<u32> {
         win32::RegCloseKey(handle);
     }
 
-    if rc == 0 && reg_type == win32::REG_DWORD {
+    if rc == 0 && reg_type == win32::REG_DWORD && size >= 4 {
         Some(data)
     } else {
         None
@@ -490,14 +490,16 @@ fn enum_subkeys(handle: usize) -> Vec<String> {
 /// Перечисление пар `(имя, значение)` для всех `REG_SZ` значений ключа.
 #[cfg(target_os = "windows")]
 fn enum_string_values(handle: usize) -> Vec<(String, String)> {
+    const MAX_NAME_CAP: u32 = 16384;
+    const MAX_DATA_CAP: u32 = 65536;
     let mut values = Vec::new();
     let mut index = 0u32;
     let mut name_cap = 512u32;
     let mut data_cap = 2048u32;
+    let mut name_buf = vec![0u16; name_cap as usize];
+    let mut data_buf = vec![0u8; data_cap as usize];
     loop {
-        let mut name_buf = vec![0u16; name_cap as usize];
         let mut name_size = name_cap;
-        let mut data_buf = vec![0u8; data_cap as usize];
         let mut data_size = data_cap;
         let mut reg_type = 0u32;
         let rc = unsafe {
@@ -514,24 +516,37 @@ fn enum_string_values(handle: usize) -> Vec<(String, String)> {
         };
         if rc == win32::ERROR_MORE_DATA {
             if data_size > data_cap {
-                data_cap = data_size * 2;
+                if data_cap >= MAX_DATA_CAP || data_size > MAX_DATA_CAP {
+                    index += 1;
+                    continue;
+                }
+                data_cap = data_size.saturating_add(1024).min(MAX_DATA_CAP);
+                data_buf.resize(data_cap as usize, 0);
                 continue;
             }
-            if name_size > name_cap {
-                name_cap = name_size * 2;
-                continue;
+            if name_cap < MAX_NAME_CAP {
+                let next = name_cap.saturating_mul(2).min(MAX_NAME_CAP);
+                if next > name_cap {
+                    name_cap = next;
+                    name_buf.resize(name_cap as usize, 0);
+                    continue;
+                }
             }
-            break;
+            index += 1;
+            continue;
         }
         if rc != 0 {
             break;
         }
         if reg_type == win32::REG_SZ && data_size >= 2 {
-            let name = String::from_utf16_lossy(&name_buf[..name_size as usize]);
-            let chars = (data_size / 2) as usize;
-            let raw = String::from_utf16_lossy(unsafe {
-                std::slice::from_raw_parts(data_buf.as_ptr().cast::<u16>(), chars)
-            });
+            let name_len = (name_size as usize).min(name_buf.len());
+            let name = String::from_utf16_lossy(&name_buf[..name_len]);
+            let byte_len = (data_size as usize).min(data_buf.len());
+            let units: Vec<u16> = data_buf[..byte_len]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            let raw = String::from_utf16_lossy(&units);
             let value = raw.trim_end_matches('\u{0}').to_string();
             values.push((name, value));
         }
@@ -567,7 +582,11 @@ fn clear_child_keys(root: usize, subkey: &str) -> bool {
 /// Удаление дочерней ветки вместе со всем деревом (best-effort).
 #[cfg(target_os = "windows")]
 fn delete_child_key_tree(root: usize, parent: &str, child: &str) {
-    let Some(handle) = open_reg_key(root, parent, win32::KEY_QUERY_VALUE | win32::DELETE) else {
+    let Some(handle) = open_reg_key(
+        root,
+        parent,
+        win32::KEY_QUERY_VALUE | win32::KEY_ENUMERATE_SUB_KEYS | win32::DELETE,
+    ) else {
         return;
     };
     let wide = win32::to_wide(child);
@@ -747,11 +766,13 @@ fn terminate_processes(names: &[&str]) -> usize {
             let process =
                 unsafe { win32::OpenProcess(win32::PROCESS_TERMINATE, 0, entry.th32_process_id) };
             if process != 0 {
+                let killed = unsafe { win32::TerminateProcess(process, 0) } != 0;
                 unsafe {
-                    win32::TerminateProcess(process, 0);
                     win32::CloseHandle(process);
                 }
-                terminated += 1;
+                if killed {
+                    terminated += 1;
+                }
             }
         }
         ok = unsafe { win32::Process32NextW(snapshot, &mut entry) } != 0;
@@ -953,7 +974,6 @@ pub fn repair_display_pipeline_native(lang: AppLanguage) -> Result<ActionResult,
 pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, String> {
     const EXPLORER_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\Explorer";
     const RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
-    const CTFMON_PATH: &str = r"C:\Windows\System32\ctfmon.exe";
 
     let is_system = is_running_as_system();
     let mut log_entries: Vec<(String, String)> = Vec::new();
@@ -1092,17 +1112,18 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
         );
     }
     // ctfmon: автозапуск и активный процесс для маршрутизации ввода Win-клавиши.
-    let _ = set_reg_sz(win32::HKEY_LOCAL_MACHINE, RUN_KEY, "ctfmon", CTFMON_PATH);
-    if !is_system {
-        let _ = set_reg_sz(
-            win32::HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Run",
-            "ctfmon",
-            CTFMON_PATH,
-        );
-        if !is_process_running("ctfmon.exe") {
-            if let Some(binary) = resolve_system32_binary("ctfmon.exe") {
-                let mut cmd = Command::new(binary);
+    if let Some(binary) = resolve_system32_binary("ctfmon.exe") {
+        let ctfmon_path = binary.to_string_lossy();
+        let _ = set_reg_sz(win32::HKEY_LOCAL_MACHINE, RUN_KEY, "ctfmon", &ctfmon_path);
+        if !is_system {
+            let _ = set_reg_sz(
+                win32::HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Run",
+                "ctfmon",
+                &ctfmon_path,
+            );
+            if !is_process_running("ctfmon.exe") {
+                let mut cmd = Command::new(&binary);
                 cmd.creation_flags(CREATE_NO_WINDOW);
                 if cmd.spawn().is_ok() {
                     log_entries.push((
@@ -1159,28 +1180,27 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
     }
     // Per-user службы: тип запуска в SCM + ветки `Start` в реестре
     // (базовая служба и все инстансы `<base>_<suffix>`).
+    let service_subkeys: Vec<String> = if let Some(handle) = open_reg_key(
+        win32::HKEY_LOCAL_MACHINE,
+        r"SYSTEM\CurrentControlSet\Services",
+        win32::KEY_ENUMERATE_SUB_KEYS,
+    ) {
+        let names = enum_subkeys(handle);
+        unsafe {
+            win32::RegCloseKey(handle);
+        }
+        names
+    } else {
+        Vec::new()
+    };
+    let service_subkey_refs: Vec<&str> = service_subkeys.iter().map(String::as_str).collect();
     for (base, start_val, start_now) in PER_USER_SERVICE_REPAIRS {
         let _ = set_service_start_type(base, *start_val);
 
         let base_reg = format!(r"SYSTEM\CurrentControlSet\Services\{base}");
         let _ = set_reg_dword_if_exists(win32::HKEY_LOCAL_MACHINE, &base_reg, "Start", *start_val);
 
-        let mut instances: Vec<String> = Vec::new();
-        if let Some(handle) = open_reg_key(
-            win32::HKEY_LOCAL_MACHINE,
-            r"SYSTEM\CurrentControlSet\Services",
-            win32::KEY_ENUMERATE_SUB_KEYS,
-        ) {
-            let names = enum_subkeys(handle);
-            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-            instances = match_per_user_service_instances(&refs, base)
-                .into_iter()
-                .map(String::from)
-                .collect();
-            unsafe {
-                win32::RegCloseKey(handle);
-            }
-        }
+        let instances = match_per_user_service_instances(&service_subkey_refs, base);
         for instance in &instances {
             let inst_reg = format!(r"SYSTEM\CurrentControlSet\Services\{instance}");
             let _ =

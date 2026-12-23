@@ -652,23 +652,27 @@ pub(crate) fn validated_interrupt_mgmt_path(raw: &str) -> Option<String> {
     if trimmed.contains("..") || trimmed.contains(['/', '\r', '\n']) {
         return None;
     }
-    let rel = if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("HKLM:\\") {
+    let bytes = trimmed.as_bytes();
+    let rel = if bytes.len() >= 6 && bytes[..6].eq_ignore_ascii_case(b"HKLM:\\") {
         trimmed[6..].trim_start_matches('\\')
-    } else if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("HKLM:") {
+    } else if bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"HKLM:") {
         trimmed[5..].trim_start_matches('\\')
     } else {
         trimmed.trim_start_matches('\\')
     };
     let rel = rel.trim_end_matches('\\');
     let prefix = r"SYSTEM\CurrentControlSet\Enum\PCI\";
-    if rel.len() <= prefix.len() || !rel[..prefix.len()].eq_ignore_ascii_case(prefix) {
+    let rel_bytes = rel.as_bytes();
+    if rel_bytes.len() <= prefix.len()
+        || !rel_bytes[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+    {
         return None;
     }
     let suffix = r"\Device Parameters\Interrupt Management";
-    let inst_rel = if rel.len() > suffix.len()
-        && rel[rel.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    let inst_rel = if rel_bytes.len() > suffix.len()
+        && rel_bytes[rel_bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
     {
-        &rel[..rel.len() - suffix.len()]
+        &rel[..rel_bytes.len() - suffix.len()]
     } else {
         rel
     };
@@ -687,20 +691,24 @@ pub(crate) fn validated_display_class_path(raw: &str) -> Option<String> {
     if trimmed.contains("..") || trimmed.contains(['/', '\r', '\n']) {
         return None;
     }
-    let rel = if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("HKLM:\\") {
+    let bytes = trimmed.as_bytes();
+    let rel = if bytes.len() >= 6 && bytes[..6].eq_ignore_ascii_case(b"HKLM:\\") {
         trimmed[6..].trim_start_matches('\\')
-    } else if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("HKLM:") {
+    } else if bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"HKLM:") {
         trimmed[5..].trim_start_matches('\\')
     } else {
         trimmed.trim_start_matches('\\')
     };
     let rel = rel.trim_end_matches('\\');
     let prefix = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\";
-    if rel.len() != prefix.len() + 4 || !rel[..prefix.len()].eq_ignore_ascii_case(prefix) {
+    let rel_bytes = rel.as_bytes();
+    if rel_bytes.len() != prefix.len() + 4
+        || !rel_bytes[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+    {
         return None;
     }
     let sub = &rel[prefix.len()..];
-    if !sub.chars().all(|c| c.is_ascii_digit()) {
+    if !sub.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
     Some(rel.to_string())
@@ -1062,6 +1070,9 @@ mod native {
     /// via `powercfg /duplicatescheme` if missing, or falls back to High Performance.
     fn activate_gaming_power_scheme() {
         let current = read_active_scheme_guid();
+        if is_already_high_perf_scheme(current.as_deref(), "") {
+            return;
+        }
         let active_desc = active_scheme_description(current.as_deref());
         if is_already_high_perf_scheme(current.as_deref(), &active_desc) {
             return;
@@ -1460,13 +1471,23 @@ mod native {
         let _ = run_hidden("bcdedit.exe", &["/deletevalue", "tscsyncpolicy"]);
 
         // 8. HAGS (AMD RDNA2/CS2 stutter guard inside compute_hags_target_dword).
+        // Fall back to the discovered primary GPU vendor when caller passes Unknown.
+        let primary_gpu = discover_primary_gpu();
+        let effective_gpu_vendor = if gpu_vendor == GpuVendorKind::Unknown {
+            primary_gpu
+                .as_ref()
+                .map(|(_, _, _, v)| *v)
+                .unwrap_or(GpuVendorKind::Unknown)
+        } else {
+            gpu_vendor
+        };
         let live_hags = read_dword(GRAPHICS_DRIVERS_ROOT, "HwSchMode");
-        if let Some(target) = compute_hags_target_dword(gpu_vendor, live_hags) {
+        if let Some(target) = compute_hags_target_dword(effective_gpu_vendor, live_hags) {
             let _ = write_dword(GRAPHICS_DRIVERS_ROOT, "HwSchMode", target);
         }
 
         // 9. GPU MSI (MessageSignaledInterruptProperties\MSISupported = 1, Affinity Policy\DevicePriority = 3) + AMD ULPS.
-        if let Some((_, inst_path, _, _)) = discover_primary_gpu() {
+        if let Some((_, inst_path, _, _)) = primary_gpu {
             let int_mgmt = format!(r"{}\{}", inst_path, INTERRUPT_MGMT_SUFFIX);
             let msi_key = format!(r"{}\{}", int_mgmt, MSI_PROPS_SUBKEY);
             let aff_key = format!(r"{}\{}", int_mgmt, AFFINITY_POLICY_SUBKEY);
@@ -1475,7 +1496,7 @@ mod native {
         }
         let ulps_targets = if !snap.amd_ulps.is_empty() {
             snap.amd_ulps.clone()
-        } else if gpu_vendor == GpuVendorKind::Amd {
+        } else if effective_gpu_vendor == GpuVendorKind::Amd {
             snapshot_amd_ulps()
         } else {
             Vec::new()
@@ -1654,7 +1675,14 @@ mod native {
         }
 
         // 7. HAGS (AMD guard: never restore a poisoned `2`).
-        match sanitize_hags_restore_dword(gpu_vendor, snap.hags.hw_sch_mode) {
+        let effective_gpu_vendor = if gpu_vendor == GpuVendorKind::Unknown {
+            discover_primary_gpu()
+                .map(|(_, _, _, v)| v)
+                .unwrap_or(GpuVendorKind::Unknown)
+        } else {
+            gpu_vendor
+        };
+        match sanitize_hags_restore_dword(effective_gpu_vendor, snap.hags.hw_sch_mode) {
             Some(v) => {
                 let _ = write_dword(GRAPHICS_DRIVERS_ROOT, "HwSchMode", v);
             }
@@ -2051,6 +2079,21 @@ mod tests {
         assert_eq!(
             validated_display_class_path(
                 r"HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\Properties"
+            ),
+            None
+        );
+        // Non-ASCII UTF-8 paths must never panic on prefix/suffix slicing.
+        assert_eq!(validated_interrupt_mgmt_path("€€€"), None);
+        assert_eq!(
+            validated_interrupt_mgmt_path(
+                "SYSTEM\\CurrentControlSet\\Enum\\PCI\\абвгдежзийклмнопрстуфхцчшщ"
+            ),
+            None
+        );
+        assert_eq!(validated_display_class_path("€€€"), None);
+        assert_eq!(
+            validated_display_class_path(
+                r"HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\яя"
             ),
             None
         );

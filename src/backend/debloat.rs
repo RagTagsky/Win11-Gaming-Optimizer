@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::backend::config::resolve_system32_binary;
-use crate::backend::types::{tr, write_json_no_bom, ActionResult};
+use crate::backend::types::{
+    is_immutable_core_service, service_names_match, tr, write_json_no_bom, ActionResult,
+};
 use crate::themes::AppLanguage;
 
 #[cfg(target_os = "windows")]
@@ -510,7 +512,7 @@ fn read_reg_dword(scope: RegScope, subkey: &str, name: &str) -> Option<u32> {
         win32::RegCloseKey(handle);
     }
 
-    if rc == 0 && reg_type == win32::REG_DWORD {
+    if rc == 0 && reg_type == win32::REG_DWORD && size >= 4 {
         Some(data)
     } else {
         None
@@ -594,30 +596,6 @@ fn delete_reg_value(scope: RegScope, subkey: &str, name: &str) -> Result<(), i32
     }
 }
 
-/// Проверка существования ветки реестра.
-#[cfg(target_os = "windows")]
-fn reg_key_exists(scope: RegScope, subkey: &str) -> bool {
-    let path = win32::to_wide(subkey);
-    let mut handle = 0usize;
-    let rc = unsafe {
-        win32::RegOpenKeyExW(
-            root_key(scope),
-            path.as_ptr(),
-            0,
-            win32::KEY_QUERY_VALUE | win32::KEY_WOW64_64KEY,
-            &mut handle,
-        )
-    };
-    if rc == 0 {
-        unsafe {
-            win32::RegCloseKey(handle);
-        }
-        true
-    } else {
-        false
-    }
-}
-
 /// Текущий процесс работает от `NT AUTHORITY\SYSTEM`.
 #[cfg(target_os = "windows")]
 fn is_running_as_system() -> bool {
@@ -644,7 +622,7 @@ fn set_service_start_type(service_name: &str, start_type: u32) -> Result<(), i32
     if scm == 0 {
         return Err(std::io::Error::last_os_error()
             .raw_os_error()
-            .unwrap_or(0));
+            .unwrap_or(1));
     }
 
     let access = win32::SERVICE_QUERY_STATUS | win32::SERVICE_STOP | win32::SERVICE_CHANGE_CONFIG;
@@ -657,7 +635,7 @@ fn set_service_start_type(service_name: &str, start_type: u32) -> Result<(), i32
         if err.raw_os_error() == Some(1060) {
             return Ok(());
         }
-        return Err(err.raw_os_error().unwrap_or(0));
+        return Err(err.raw_os_error().unwrap_or(1));
     }
 
     if start_type == win32::SERVICE_DISABLED {
@@ -876,10 +854,13 @@ fn read_json_string_array(path: &Path, key: &str) -> Vec<String> {
 /// Служба отключается только если её нет в `ProtectedServices` и при этом она
 /// явно перечислена в `TargetServices` (сравнение без учёта регистра).
 fn service_allowed_to_disable(root: &Path, service_name: &str) -> bool {
+    if is_immutable_core_service(service_name) {
+        return false;
+    }
     let protected = read_protected_services(root);
     if protected
         .iter()
-        .any(|name| name.eq_ignore_ascii_case(service_name))
+        .any(|name| service_names_match(name, service_name))
     {
         return false;
     }
@@ -887,7 +868,7 @@ fn service_allowed_to_disable(root: &Path, service_name: &str) -> bool {
     let blacklisted = read_blacklisted_services(root);
     blacklisted
         .iter()
-        .any(|name| name.eq_ignore_ascii_case(service_name))
+        .any(|name| service_names_match(name, service_name))
 }
 
 /// Запуск `auditpol.exe` с заданными аргументами (best-effort, без окна).
@@ -983,6 +964,7 @@ pub fn apply_windows11_debloat_native(
     // Реестр: все цели таблицы, HKCU пропускается под SYSTEM.
     let mut applied = 0usize;
     let mut skipped = 0usize;
+    let mut failed = 0usize;
     for target in DEBLOAT_TARGETS {
         if is_system && target.scope == RegScope::Hkcu {
             skipped += 1;
@@ -996,6 +978,7 @@ pub fn apply_windows11_debloat_native(
         ) {
             Ok(()) => applied += 1,
             Err(code) => {
+                failed += 1;
                 let detail = match lang {
                     AppLanguage::En => format!(
                         "Registry value '{}' not written (Win32 error {code}).",
@@ -1047,6 +1030,7 @@ pub fn apply_windows11_debloat_native(
                 log_entries.push(("info".into(), tr(lang, english, russian).to_string()));
             }
             Err(code) => {
+                failed += 1;
                 let detail = match lang {
                     AppLanguage::En => format!(
                         "Edge policy '{value_name}' not written (Win32 error {code})."
@@ -1073,6 +1057,7 @@ pub fn apply_windows11_debloat_native(
                 .to_string(),
             ),
             Err(code) => {
+                failed += 1;
                 let detail = match lang {
                     AppLanguage::En => {
                         format!("WSAIFabricSvc not changed (Win32 error {code}).")
@@ -1108,15 +1093,33 @@ pub fn apply_windows11_debloat_native(
         )
         .to_string(),
     ));
-    let message = tr(
-        lang,
-        "Windows 11 deep debloat applied successfully.",
-        "Глубокий деблоат Windows 11 применён успешно.",
-    )
-    .to_string();
-    log_entries.push(("success".into(), message.clone()));
+    let success = failed == 0;
+    let (level, message) = if success {
+        (
+            "success",
+            tr(
+                lang,
+                "Windows 11 deep debloat applied successfully.",
+                "Глубокий деблоат Windows 11 применён успешно.",
+            )
+            .to_string(),
+        )
+    } else {
+        (
+            "warn",
+            match lang {
+                AppLanguage::En => format!(
+                    "Windows 11 deep debloat finished with {failed} failure(s) (see event log)."
+                ),
+                AppLanguage::Ru => format!(
+                    "Глубокий деблоат Windows 11 завершён с ошибками: {failed} (см. журнал событий)."
+                ),
+            },
+        )
+    };
+    log_entries.push((level.into(), message.clone()));
     Ok(ActionResult {
-        success: true,
+        success,
         message,
         log_entries,
     })
@@ -1176,11 +1179,13 @@ pub fn restore_windows11_debloat_native(
     let plan = compute_restore_plan(snapshot.as_ref(), false, is_system);
     let mut restored = 0usize;
     let mut removed = 0usize;
+    let mut failed = 0usize;
     for (target, value) in plan {
         match value {
             Some(dword) => match write_reg_dword(target.scope, target.subkey, target.value_name, dword) {
                 Ok(()) => restored += 1,
                 Err(code) => {
+                    failed += 1;
                     let detail = match lang {
                         AppLanguage::En => format!(
                             "Registry value '{}' not restored (Win32 error {code}).",
@@ -1197,6 +1202,7 @@ pub fn restore_windows11_debloat_native(
             None => match delete_reg_value(target.scope, target.subkey, target.value_name) {
                 Ok(()) => removed += 1,
                 Err(code) => {
+                    failed += 1;
                     let detail = match lang {
                         AppLanguage::En => format!(
                             "Registry value '{}' not removed (Win32 error {code}).",
@@ -1227,6 +1233,7 @@ pub fn restore_windows11_debloat_native(
         if let Err(code) =
             delete_reg_value(RegScope::Hklm, EDGE_RECOMMENDED_SUBKEY, value_name)
         {
+            failed += 1;
             let detail = match lang {
                 AppLanguage::En => {
                     format!("Edge policy '{value_name}' not removed (Win32 error {code}).")
@@ -1248,63 +1255,39 @@ pub fn restore_windows11_debloat_native(
         .to_string(),
     ));
 
-    // Служба подсистемы: исходный тип запуска из снимка либо Manual.
+    // Служба подсистемы: исходный тип запуска из снимка либо Manual (через SCM).
     let wsai_start = snapshot
         .as_ref()
         .and_then(|map| map.get(WSAI_SNAPSHOT_KEY))
         .and_then(|value| *value);
-    if let Some(start) = wsai_start {
-        if reg_key_exists(RegScope::Hklm, WSAI_SERVICE_SUBKEY) {
-            match write_reg_dword(
-                RegScope::Hklm,
-                WSAI_SERVICE_SUBKEY,
-                WSAI_START_VALUE,
-                start,
-            ) {
-                Ok(()) => log_entries.push((
-                    "info".into(),
-                    tr(
-                        lang,
-                        "WSAIFabricSvc start type restored from snapshot.",
-                        "Тип запуска WSAIFabricSvc восстановлен из снимка.",
-                    )
-                    .to_string(),
-                )),
-                Err(code) => {
-                    let detail = match lang {
-                        AppLanguage::En => {
-                            format!("WSAIFabricSvc start type not restored (Win32 error {code}).")
-                        }
-                        AppLanguage::Ru => format!(
-                            "Тип запуска WSAIFabricSvc не восстановлен (ошибка Win32 {code})."
-                        ),
-                    };
-                    log_entries.push(("warn".into(), detail));
-                }
+    let (desired_start, ok_en, ok_ru) = match wsai_start {
+        Some(start) => (
+            start,
+            "WSAIFabricSvc start type restored from snapshot.",
+            "Тип запуска WSAIFabricSvc восстановлен из снимка.",
+        ),
+        None => (
+            win32::SERVICE_DEMAND_START,
+            "WSAIFabricSvc set to Manual.",
+            "WSAIFabricSvc переведена в Manual.",
+        ),
+    };
+    if wsai_start.is_some() || service_is_installed(WSAI_SERVICE_NAME) {
+        match set_service_start_type(WSAI_SERVICE_NAME, desired_start) {
+            Ok(()) => log_entries.push(("info".into(), tr(lang, ok_en, ok_ru).to_string())),
+            Err(code) => {
+                failed += 1;
+                let detail = match lang {
+                    AppLanguage::En => {
+                        format!("WSAIFabricSvc start type not restored (Win32 error {code}).")
+                    }
+                    AppLanguage::Ru => format!(
+                        "Тип запуска WSAIFabricSvc не восстановлен (ошибка Win32 {code})."
+                    ),
+                };
+                log_entries.push(("warn".into(), detail));
             }
-        } else if service_is_installed(WSAI_SERVICE_NAME) {
-            let _ = set_service_start_type(WSAI_SERVICE_NAME, win32::SERVICE_DEMAND_START);
-            log_entries.push((
-                "info".into(),
-                tr(
-                    lang,
-                    "WSAIFabricSvc set to Manual (registry key absent).",
-                    "WSAIFabricSvc переведена в Manual (ветка реестра отсутствует).",
-                )
-                .to_string(),
-            ));
         }
-    } else if service_is_installed(WSAI_SERVICE_NAME) {
-        let _ = set_service_start_type(WSAI_SERVICE_NAME, win32::SERVICE_DEMAND_START);
-        log_entries.push((
-            "info".into(),
-            tr(
-                lang,
-                "WSAIFabricSvc set to Manual.",
-                "WSAIFabricSvc переведена в Manual.",
-            )
-            .to_string(),
-        ));
     }
 
     // Аудит входов в систему возвращается в исходное состояние.
@@ -1319,9 +1302,19 @@ pub fn restore_windows11_debloat_native(
         .to_string(),
     ));
 
-    // Самоснимаемый файл удаляется, но только вне учётной записи SYSTEM.
+    // Самоснимаемый файл удаляется, только вне SYSTEM и при отсутствии ошибок восстановления.
     if used_standalone_snap && !is_system {
-        if let Err(e) = std::fs::remove_file(&snap_path) {
+        if failed > 0 {
+            log_entries.push((
+                "warn".into(),
+                tr(
+                    lang,
+                    "Debloat snapshot kept because some values failed to restore.",
+                    "Файл снимка деблоата сохранён, так как не все значения удалось восстановить.",
+                )
+                .to_string(),
+            ));
+        } else if let Err(e) = std::fs::remove_file(&snap_path) {
             let detail = match lang {
                 AppLanguage::En => {
                     format!("Snapshot file not deleted '{}': {e}", snap_path.display())
@@ -1344,15 +1337,33 @@ pub fn restore_windows11_debloat_native(
         }
     }
 
-    let message = tr(
-        lang,
-        "Windows 11 debloat reverted to the original state.",
-        "Деблоат Windows 11 возвращён в исходное состояние.",
-    )
-    .to_string();
-    log_entries.push(("success".into(), message.clone()));
+    let success = failed == 0;
+    let (level, message) = if success {
+        (
+            "success",
+            tr(
+                lang,
+                "Windows 11 debloat reverted to the original state.",
+                "Деблоат Windows 11 возвращён в исходное состояние.",
+            )
+            .to_string(),
+        )
+    } else {
+        (
+            "warn",
+            match lang {
+                AppLanguage::En => format!(
+                    "Windows 11 debloat restore finished with {failed} failure(s) (see event log)."
+                ),
+                AppLanguage::Ru => format!(
+                    "Откат деблоата Windows 11 завершён с ошибками: {failed} (см. журнал событий)."
+                ),
+            },
+        )
+    };
+    log_entries.push((level.into(), message.clone()));
     Ok(ActionResult {
-        success: true,
+        success,
         message,
         log_entries,
     })
@@ -1606,6 +1617,14 @@ mod tests {
         std::fs::write(config.join("services_whitelist.json"), "{broken")
             .expect("broken whitelist must be written");
         assert!(service_allowed_to_disable(&dir, WSAI_SERVICE_NAME));
+
+        // Неприкосновенная системная служба всегда запрещена, даже если добавлена в blacklist.
+        std::fs::write(
+            config.join("services_blacklist.json"),
+            "{\"TargetServices\": [{\"Name\": \"RpcSs\", \"Reason\": \"test\"}]}",
+        )
+        .expect("blacklist must be written");
+        assert!(!service_allowed_to_disable(&dir, "RpcSs"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

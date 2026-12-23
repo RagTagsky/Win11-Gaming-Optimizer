@@ -93,6 +93,9 @@ pub fn sanitize_snapshot_start_mode(canonical_name: &str, raw_mode: &str) -> Ser
         if let Some(safe) = default_windows_service_mode(canonical_name) {
             return safe;
         }
+        if is_immutable_core_service(canonical_name) {
+            return Automatic;
+        }
     }
     mode
 }
@@ -192,7 +195,6 @@ fn apply_start_type_via_scm(scm: usize, name: &str, mode: ServiceStartMode) -> b
             win32::SERVICE_NO_CHANGE, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(),
             std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null())
     };
-    if ok == 0 { let _ = std::io::Error::last_os_error(); }
     unsafe { win32::CloseServiceHandle(service); }
     ok != 0
 }
@@ -217,9 +219,21 @@ fn start_service_via_scm(scm: usize, name: &str) -> bool {
     let service = unsafe { win32::OpenServiceW(scm, name_w.as_ptr(), win32::SERVICE_START) };
     if service == 0 { return false; }
     let ok = unsafe { win32::StartServiceW(service, 0, std::ptr::null()) };
-    if ok == 0 { let _ = std::io::Error::last_os_error(); }
     unsafe { win32::CloseServiceHandle(service); }
     ok != 0
+}
+
+#[cfg(target_os = "windows")]
+fn build_canonical_service_index(
+    live: &std::collections::HashMap<String, (String, String, String)>,
+) -> std::collections::HashMap<String, Vec<String>> {
+    let mut index: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::with_capacity(live.len());
+    for (exact, _, _) in live.values() {
+        let canon_lc = canonical_service_name(exact).to_ascii_lowercase();
+        index.entry(canon_lc).or_default().push(exact.clone());
+    }
+    index
 }
 
 /// Снимок состояния чёрного списка служб (быстрая пакетная выборка SCM: одна enumeration вместо сотен вызовов WMI).
@@ -228,6 +242,7 @@ pub fn snapshot_blacklist_services_native(
     blacklist: &[String], whitelist: &[String],
 ) -> Vec<ServiceSnapshotEntry> {
     let live = enumerate_live_services();
+    let canon_index = build_canonical_service_index(&live);
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<ServiceSnapshotEntry> = Vec::new();
     for s_name in blacklist {
@@ -235,7 +250,10 @@ pub fn snapshot_blacklist_services_native(
         let canon_str = canonical_service_name(s_name).to_string();
         let canon_lc = canon_str.to_ascii_lowercase();
         let found = live.get(&s_name.to_ascii_lowercase()).or_else(|| {
-            live.values().find(|v| canonical_service_name(&v.0).eq_ignore_ascii_case(&canon_lc))
+            canon_index
+                .get(&canon_lc)
+                .and_then(|names| names.first())
+                .and_then(|exact| live.get(&exact.to_ascii_lowercase()))
         });
         let Some((exact_name, status, display_name)) = found else { continue };
         if !seen.insert(canon_lc) { continue; }
@@ -252,7 +270,7 @@ pub fn snapshot_blacklist_services_native(
 fn configure_service_with_live(
     scm: usize,
     live: &std::collections::HashMap<String, (String, String, String)>,
-    installed: &[String],
+    canon_index: &std::collections::HashMap<String, Vec<String>>,
     service_name: &str,
     mode: ServiceStartMode,
     stop_now: bool,
@@ -260,18 +278,23 @@ fn configure_service_with_live(
     is_restoring: bool,
 ) -> bool {
     if !is_safe_service_identifier(service_name) { return false; }
+    if mode == Disabled && is_immutable_core_service(service_name) { return false; }
     if !is_restoring && (is_immutable_core_service(service_name)
         || whitelist.iter().any(|w| service_names_match(service_name, w))) {
         return false;
     }
     let canon_str = canonical_service_name(service_name);
     let canon_lc = canon_str.to_ascii_lowercase();
-    let targets = resolve_matching_service_names(service_name, installed);
+    let candidates = canon_index.get(&canon_lc).map(Vec::as_slice).unwrap_or(&[]);
+    let targets = resolve_matching_service_names(service_name, candidates);
     if targets.is_empty() { return false; }
 
     let mut applied = false;
     let mut synced: HashSet<String> = HashSet::new();
     for target in &targets {
+        if mode == Disabled && is_immutable_core_service(target) {
+            continue;
+        }
         if !is_restoring && (is_immutable_core_service(target)
             || whitelist.iter().any(|w| service_names_match(target, w))) {
             continue;
@@ -286,17 +309,21 @@ fn configure_service_with_live(
         if synced.insert(canon_lc.clone()) {
             let _ = write_start_dword_registry(canon_str, mode.to_dword());
         }
-        for (key, (exact, _, _)) in live {
-            if !synced.contains(key) && canonical_service_name(exact).eq_ignore_ascii_case(&canon_lc) {
+        for exact in candidates {
+            let key = exact.to_ascii_lowercase();
+            if !synced.contains(&key)
+                && !(mode == Disabled && is_immutable_core_service(exact))
+            {
                 let _ = write_start_dword_registry(exact, mode.to_dword());
             }
         }
     }
     if stop_now && applied {
-        for (exact, status, _) in live.values() {
-            if canonical_service_name(exact).eq_ignore_ascii_case(&canon_lc)
-                && status.eq_ignore_ascii_case("Running") {
-                stop_service_via_scm(scm, exact);
+        for exact in candidates {
+            if let Some((_, status, _)) = live.get(&exact.to_ascii_lowercase()) {
+                if status.eq_ignore_ascii_case("Running") {
+                    stop_service_via_scm(scm, exact);
+                }
             }
         }
     }
@@ -311,13 +338,13 @@ pub fn set_service_state_safe_native(
 ) -> bool {
     if !is_safe_service_identifier(service_name) { return false; }
     let live = enumerate_live_services();
-    let installed: Vec<String> = live.values().map(|v| v.0.clone()).collect();
+    let canon_index = build_canonical_service_index(&live);
     let scm = unsafe {
         win32::OpenSCManagerW(std::ptr::null(), std::ptr::null(), win32::SC_MANAGER_CONNECT)
     };
     if scm == 0 { return false; }
     let applied = configure_service_with_live(
-        scm, &live, &installed, service_name, mode, stop_now, whitelist, is_restoring,
+        scm, &live, &canon_index, service_name, mode, stop_now, whitelist, is_restoring,
     );
     unsafe { win32::CloseServiceHandle(scm); }
     applied
@@ -329,7 +356,7 @@ pub fn disable_gaming_services_batch_native(
     blacklist: &[String], whitelist: &[String],
 ) -> (usize, usize) {
     let live = enumerate_live_services();
-    let installed: Vec<String> = live.values().map(|v| v.0.clone()).collect();
+    let canon_index = build_canonical_service_index(&live);
     let scm = unsafe {
         win32::OpenSCManagerW(std::ptr::null(), std::ptr::null(), win32::SC_MANAGER_CONNECT)
     };
@@ -341,7 +368,7 @@ pub fn disable_gaming_services_batch_native(
             skipped += 1;
             continue;
         }
-        if configure_service_with_live(scm, &live, &installed, s_name, Disabled, true, whitelist, false) {
+        if configure_service_with_live(scm, &live, &canon_index, s_name, Disabled, true, whitelist, false) {
             disabled += 1;
         } else {
             skipped += 1;
@@ -357,7 +384,7 @@ pub fn restore_services_from_snapshot_native(
     entries: &[ServiceSnapshotEntry], whitelist: &[String],
 ) -> (usize, usize) {
     let live = enumerate_live_services();
-    let installed: Vec<String> = live.values().map(|v| v.0.clone()).collect();
+    let canon_index = build_canonical_service_index(&live);
     let scm = unsafe {
         win32::OpenSCManagerW(std::ptr::null(), std::ptr::null(), win32::SC_MANAGER_CONNECT)
     };
@@ -366,9 +393,11 @@ pub fn restore_services_from_snapshot_native(
     let mut failed = 0usize;
     for entry in entries {
         let mode = sanitize_snapshot_start_mode(&entry.name, &entry.original_startup_type);
-        let targets = resolve_matching_service_names(&entry.name, &installed);
+        let canon_lc = canonical_service_name(&entry.name).to_ascii_lowercase();
+        let candidates = canon_index.get(&canon_lc).map(Vec::as_slice).unwrap_or(&[]);
+        let targets = resolve_matching_service_names(&entry.name, candidates);
         let config_ok = configure_service_with_live(
-            scm, &live, &installed, &entry.name, mode, false, whitelist, true,
+            scm, &live, &canon_index, &entry.name, mode, false, whitelist, true,
         );
         if config_ok && !targets.is_empty() {
             restored += 1;
@@ -474,5 +503,31 @@ mod tests {
             svc(&["FontCache3.0.0.0"]));
         assert!(resolve_matching_service_names("../Evil", &installed).is_empty());
         assert!(resolve_matching_service_names("", &installed).is_empty());
+    }
+
+    #[test]
+    fn test_immutable_core_service_restore_refuses_disabled() {
+        for core in [
+            "RpcSs", "BFE", "mpssvc", "Dhcp", "Dnscache", "EventLog", "Winmgmt", "Power", "MMCSS",
+            "Audiosrv", "AudioEndpointBuilder",
+        ] {
+            assert_eq!(
+                sanitize_snapshot_start_mode(core, "Disabled"),
+                ServiceStartMode::Automatic,
+                "{core} must not restore as Disabled"
+            );
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut live = std::collections::HashMap::new();
+            live.insert(
+                "rpcss".to_string(),
+                ("RpcSs".to_string(), "Running".to_string(), "Remote Procedure Call".to_string()),
+            );
+            let canon_index = build_canonical_service_index(&live);
+            assert!(!configure_service_with_live(
+                0, &live, &canon_index, "RpcSs", ServiceStartMode::Disabled, false, &[], true
+            ));
+        }
     }
 }
