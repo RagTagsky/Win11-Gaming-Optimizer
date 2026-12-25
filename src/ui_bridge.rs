@@ -5541,7 +5541,27 @@ mod tests {
             assert!(window.get_advisor_items().row_count() >= 5);
             assert!(window.get_appcompat_rules().row_count() >= 1);
             assert!(!window.get_bench_delta_summary().is_empty());
-            let _ = render_software_frame(&window, &sw_window, 960, 680);
+            window.set_toast_text(SharedString::default());
+            let (base_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
+            window.set_toast_is_error(false);
+            window.set_toast_text(SharedString::from(match lang {
+                AppLanguage::Ru => "Демо-режим: системные изменения отключены",
+                AppLanguage::En => "Demo mode: system changes are disabled",
+            }));
+            let (toast_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
+            let top_diff = (0..(960usize * 520))
+                .filter(|&i| base_pixels[i] != toast_pixels[i])
+                .count();
+            assert_eq!(top_diff, 0, "toast overlay must not cover upper window ({lang:?})");
+            let bottom_right_diff = (580usize..650)
+                .flat_map(|y| (500usize..950).map(move |x| y * 960 + x))
+                .filter(|&i| base_pixels[i] != toast_pixels[i])
+                .count();
+            assert!(
+                bottom_right_diff > 500,
+                "toast overlay must render visibly in bottom-right corner ({lang:?})"
+            );
+            window.set_toast_text(SharedString::default());
         }
     }
 }

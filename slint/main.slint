@@ -930,9 +930,9 @@ export component MainWindow inherits Window {
 
     // 8. Non-Intrusive Bottom-Right Toast Overlay (zero glass/blur)
     ToastOverlay {
-        x: parent.width - self.width - 16px;
-        y: parent.height - self.height - (root.mini-hud ? 10px : (root.log-expanded ? 188px : 48px));
-        max-width: root.mini-hud ? 356px : 420px;
+        x: max(16px, parent.width - self.width - 16px);
+        y: max(16px, parent.height - self.height - (root.mini-hud ? 10px : (root.log-expanded ? 188px : 48px)));
+        max-toast-width: root.mini-hud ? 356px : 420px;
         text: root.toast-text;
         is-error: root.toast-is-error;
     }

@@ -624,9 +624,11 @@ export component ConfirmDialogOverlay inherits Rectangle {
 export component ToastOverlay inherits Rectangle {
     in property <string> text: "";
     in property <bool> is-error: false;
+    in property <length> max-toast-width: 420px;
 
     visible: root.text != "";
-    max-width: 420px;
+    width: min(root.max-toast-width, max(120px, toast-layout.preferred-width));
+    height: max(36px, toast-layout.preferred-height);
     border-radius: ThemeTokens.hud-mode ? 4px : 9px;
     background: ThemeTokens.bg-elevated;
     border-width: 1px;
@@ -635,7 +637,7 @@ export component ToastOverlay inherits Rectangle {
     drop-shadow-blur: ThemeTokens.hud-mode ? 0px : ThemeTokens.shadow-card-hover-blur;
     drop-shadow-color: ThemeTokens.hud-mode ? transparent : ThemeTokens.shadow-card-hover-color;
 
-    HorizontalLayout {
+    toast-layout := HorizontalLayout {
         padding-left: 11px;
         padding-right: 13px;
         padding-top: 9px;
