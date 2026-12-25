@@ -329,32 +329,49 @@ pub fn migrate_user_configs_in_place(root: &Path) -> Result<Vec<String>, String>
         let trimmed = raw.trim_start_matches('\u{feff}');
         match serde_json::from_str::<serde_json::Value>(trimmed) {
             Ok(serde_json::Value::Object(obj)) => {
-                let needs_migration = obj.len() != 3
-                    || !obj
-                        .get("AutoLockTimerInGaming")
-                        .map(|v| v.is_boolean())
-                        .unwrap_or(false)
-                    || !obj
+                const KNOWN_BOOL_KEYS: &[&str] = &[
+                    "AutoLockTimerInGaming",
+                    "AutoPurgeRamInGaming",
+                    "QuickBoostAutoWatch",
+                    "EcoQosThrottleEnabled",
+                    "IrqAffinityEnabled",
+                    "UsbSelectiveSuspendOff",
+                    "NvmeLatencyOff",
+                    "MemoryCompressionOff32GB",
+                    "NvidiaShaderCache10GB",
+                    "RawMouse1To1",
+                ];
+                let core_ok = obj
+                    .get("AutoLockTimerInGaming")
+                    .map(|v| v.is_boolean())
+                    .unwrap_or(false)
+                    && obj
                         .get("AutoPurgeRamInGaming")
                         .map(|v| v.is_boolean())
                         .unwrap_or(false)
-                    || obj
+                    && obj
                         .get("AutoPurgeRamThresholdMB")
                         .and_then(|v| v.as_u64())
                         .map(|n| {
-                            n < MIN_AUTO_PURGE_RAM_THRESHOLD_MB as u64
-                                || n > MAX_AUTO_PURGE_RAM_THRESHOLD_MB as u64
+                            (MIN_AUTO_PURGE_RAM_THRESHOLD_MB as u64
+                                ..=MAX_AUTO_PURGE_RAM_THRESHOLD_MB as u64)
+                                .contains(&n)
                         })
-                        .unwrap_or(true);
-                if needs_migration {
-                    let auto_lock = obj
-                        .get("AutoLockTimerInGaming")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
-                    let auto_purge = obj
-                        .get("AutoPurgeRamInGaming")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
+                        .unwrap_or(false);
+                let optional_ok = obj.iter().all(|(k, v)| {
+                    if k == "AutoPurgeRamThresholdMB" {
+                        v.as_u64().is_some()
+                    } else if k == "CustomGames" {
+                        v.as_array()
+                            .map(|arr| arr.iter().all(|item| item.is_string()))
+                            .unwrap_or(false)
+                    } else if KNOWN_BOOL_KEYS.contains(&k.as_str()) {
+                        v.is_boolean()
+                    } else {
+                        false
+                    }
+                });
+                if !core_ok || !optional_ok {
                     let threshold_mb = obj
                         .get("AutoPurgeRamThresholdMB")
                         .and_then(|v| {
@@ -372,14 +389,35 @@ pub fn migrate_user_configs_in_place(root: &Path) -> Result<Vec<String>, String>
                                 .or_else(|| v.as_f64().map(|f| f.max(0.0) as u32))
                         })
                         .unwrap_or(DEFAULT_AUTO_PURGE_RAM_THRESHOLD_MB);
+                    let custom_games = obj
+                        .get("CustomGames")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let bool_key = |k: &str, default: bool| {
+                        obj.get(k).and_then(|v| v.as_bool()).unwrap_or(default)
+                    };
                     let normalized = normalize_tuning_config(TuningConfig {
-                        auto_lock_timer_in_gaming: auto_lock,
-                        auto_purge_ram_in_gaming: auto_purge,
+                        auto_lock_timer_in_gaming: bool_key("AutoLockTimerInGaming", true),
+                        auto_purge_ram_in_gaming: bool_key("AutoPurgeRamInGaming", true),
                         auto_purge_ram_threshold_mb: threshold_mb,
+                        quick_boost_auto_watch: bool_key("QuickBoostAutoWatch", false),
+                        eco_qos_throttle_enabled: bool_key("EcoQosThrottleEnabled", true),
+                        custom_games,
+                        irq_affinity_enabled: bool_key("IrqAffinityEnabled", true),
+                        usb_selective_suspend_off: bool_key("UsbSelectiveSuspendOff", true),
+                        nvme_latency_off: bool_key("NvmeLatencyOff", true),
+                        memory_compression_off_32gb: bool_key("MemoryCompressionOff32GB", true),
+                        nvidia_shader_cache_10gb: bool_key("NvidiaShaderCache10GB", true),
+                        raw_mouse_1to1: bool_key("RawMouse1To1", false),
                     });
                     write_json_no_bom(&tuning_path, &normalized)?;
                     changes.push(
-                        "обновлён tuning.json до актуальной схемы AAA (3 параметра)".to_string(),
+                        "обновлён tuning.json до актуальной схемы AAA".to_string(),
                     );
                 }
             }
@@ -799,6 +837,15 @@ pub fn normalize_tuning_config(mut cfg: TuningConfig) -> TuningConfig {
     cfg.auto_purge_ram_threshold_mb = cfg
         .auto_purge_ram_threshold_mb
         .clamp(MIN_AUTO_PURGE_RAM_THRESHOLD_MB, MAX_AUTO_PURGE_RAM_THRESHOLD_MB);
+    let mut seen = std::collections::HashSet::new();
+    let mut clean_games = Vec::new();
+    for raw in cfg.custom_games {
+        let stem = live_boost::normalize_exe_stem(&raw);
+        if !stem.is_empty() && seen.insert(stem.clone()) {
+            clean_games.push(stem);
+        }
+    }
+    cfg.custom_games = clean_games;
     cfg
 }
 

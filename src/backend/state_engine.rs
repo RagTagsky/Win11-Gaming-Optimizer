@@ -10,6 +10,9 @@ use std::path::Path;
 use crate::backend::autostart::{register_watchdog_task_sync, unregister_watchdog_tasks_sync};
 use crate::backend::config::current_local_iso8601;
 use crate::backend::debloat::{apply_windows11_debloat_native, restore_windows11_debloat_native};
+use crate::backend::irq_affinity::{
+    apply_irq_affinity_gaming_native, restore_irq_affinity_native, IrqAffinitySnapshotEntry,
+};
 use crate::backend::kernel_power_gpu::{
     apply_kernel_power_gpu_gaming_native, restore_kernel_power_gpu_native,
     snapshot_kernel_power_gpu_native, KernelPowerGpuBundle,
@@ -33,6 +36,10 @@ use crate::backend::startup_quarantine::{
     restore_startup_state_native, snapshot_startup_state_native,
     suppress_startup_for_gaming_native, AppModelStartupTaskEntry, RestoreScope,
     StartupRegistryEntry, StartupShortcutEntry,
+};
+use crate::backend::storage_input::{
+    apply_storage_input_gaming_native, restore_storage_input_native, StorageInputApplyOptions,
+    StorageInputSnapshot,
 };
 use crate::backend::types::{tr, write_json_no_bom, ActionResult};
 use crate::themes::AppLanguage;
@@ -89,6 +96,10 @@ pub struct ActiveStateSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pub kernel_power_gpu: Option<KernelPowerGpuBundle>,
+    #[serde(rename = "IrqAffinityConfig", default)]
+    pub irq_affinity_config: Vec<IrqAffinitySnapshotEntry>,
+    #[serde(rename = "StorageInputConfig", default)]
+    pub storage_input_config: Option<StorageInputSnapshot>,
 }
 
 impl ActiveStateSnapshot {
@@ -125,7 +136,9 @@ pub fn should_preserve_existing_baseline(existing: &ActiveStateSnapshot) -> bool
         || !existing.net_adapter_msi_config.is_empty()
         || !existing.extended_registry_config.is_empty()
         || existing.tcp_stack_config.is_some()
-        || existing.effective_kernel_power_gpu().is_some();
+        || existing.effective_kernel_power_gpu().is_some()
+        || !existing.irq_affinity_config.is_empty()
+        || existing.storage_input_config.is_some();
     is_active_or_pending && has_captured_data
 }
 
@@ -405,6 +418,35 @@ pub fn enable_gaming_mode_native(
     input_queue_size: u32,
     lang: AppLanguage,
 ) -> Result<ActionResult, String> {
+    enable_gaming_mode_with_options_native(
+        root,
+        gpu_vendor,
+        low_ram,
+        blacklist_svcs,
+        whitelist_svcs,
+        blacklist_procs,
+        protected_procs,
+        input_queue_size,
+        true,
+        &StorageInputApplyOptions::default(),
+        lang,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn enable_gaming_mode_with_options_native(
+    root: &Path,
+    gpu_vendor: GpuVendorKind,
+    low_ram: bool,
+    blacklist_svcs: &[String],
+    whitelist_svcs: &[String],
+    blacklist_procs: &[String],
+    protected_procs: &[String],
+    input_queue_size: u32,
+    irq_affinity_enabled: bool,
+    storage_input_opts: &StorageInputApplyOptions,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
     let is_system = is_running_as_system();
     let mut log_entries: Vec<(String, String)> = Vec::new();
 
@@ -415,7 +457,7 @@ pub fn enable_gaming_mode_native(
 
     // 1) Снимок состояния: если уже есть неоткаченный снимок, сохраняем исходный baseline без отравления мутированными значениями.
     let existing = load_active_state(root);
-    let state = if let Some(mut prev) = existing.filter(should_preserve_existing_baseline) {
+    let mut state = if let Some(mut prev) = existing.filter(should_preserve_existing_baseline) {
         prev.state = "Armed".to_string();
         if prev.timestamp.is_none() {
             prev.timestamp = Some(now_iso);
@@ -549,6 +591,57 @@ pub fn enable_gaming_mode_native(
     ));
 
     let mut success = true;
+    let mut state_dirty = false;
+
+    if irq_affinity_enabled && state.irq_affinity_config.is_empty() {
+        let (irq_entries, irq_res) = apply_irq_affinity_gaming_native(lang);
+        if !irq_res.success {
+            success = false;
+        }
+        if irq_res.log_entries.is_empty() {
+            log_entries.push((
+                if irq_res.success { "info" } else { "warn" }.to_string(),
+                irq_res.message,
+            ));
+        } else {
+            log_entries.extend(irq_res.log_entries);
+        }
+        if !irq_entries.is_empty() {
+            state.irq_affinity_config = irq_entries;
+            state_dirty = true;
+        }
+    }
+
+    let any_storage_input = storage_input_opts.usb_selective_suspend_off
+        || storage_input_opts.nvme_latency_off
+        || storage_input_opts.memory_compression_off_32gb
+        || storage_input_opts.nvidia_shader_cache_10gb
+        || storage_input_opts.raw_mouse_1to1;
+    if any_storage_input && state.storage_input_config.is_none() {
+        let (si_snap, si_res) =
+            apply_storage_input_gaming_native(storage_input_opts, is_system, lang);
+        if !si_res.success {
+            success = false;
+        }
+        if si_res.log_entries.is_empty() {
+            log_entries.push((
+                if si_res.success { "info" } else { "warn" }.to_string(),
+                si_res.message,
+            ));
+        } else {
+            log_entries.extend(si_res.log_entries);
+        }
+        state.storage_input_config = Some(si_snap);
+        state_dirty = true;
+    }
+
+    if state_dirty {
+        if let Err(e) = save_active_state(root, &state) {
+            success = false;
+            log_entries.push(("error".to_string(), format!("active_state.json: {e}")));
+        }
+    }
+
     match apply_windows11_debloat_native(root, lang) {
         Ok(r) => {
             if !r.success {
@@ -880,6 +973,36 @@ pub fn restore_gaming_mode_native(
                 AppLanguage::Ru => format!("Восстановлено параметров реестра: {reg_restored}."),
             },
         ));
+
+        // 5b) Привязка IRQ (системный контур) и хранилище/USB/ввод (учитывая RestoreScope).
+        if system_scope && !snap.irq_affinity_config.is_empty() {
+            let irq_res = restore_irq_affinity_native(&snap.irq_affinity_config, lang);
+            if !irq_res.success {
+                success = false;
+            }
+            if irq_res.log_entries.is_empty() {
+                log_entries.push((
+                    if irq_res.success { "info" } else { "warn" }.to_string(),
+                    irq_res.message,
+                ));
+            } else {
+                log_entries.extend(irq_res.log_entries);
+            }
+        }
+        if let Some(ref si_snap) = snap.storage_input_config {
+            let si_res = restore_storage_input_native(si_snap, scope, is_system, lang);
+            if !si_res.success {
+                success = false;
+            }
+            if si_res.log_entries.is_empty() {
+                log_entries.push((
+                    if si_res.success { "info" } else { "warn" }.to_string(),
+                    si_res.message,
+                ));
+            } else {
+                log_entries.extend(si_res.log_entries);
+            }
+        }
     }
 
     // 6) Ремонт базовых служб + откат Win11 Debloat (системный контур).
@@ -1318,6 +1441,55 @@ mod tests {
         std::fs::create_dir_all(&backups).expect("temp dirs must be created");
         std::fs::write(backups.join("active_state.json"), "not json").expect("write must succeed");
         assert!(load_active_state(&dir).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_active_state_irq_and_storage_input_roundtrip_and_baseline_guard() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_state_engine_fps_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir must be created");
+
+        let irq_only = ActiveStateSnapshot {
+            state: "GameMode_Active".to_string(),
+            irq_affinity_config: vec![IrqAffinitySnapshotEntry {
+                device_instance_path: r"PCI\VEN_10DE&DEV_2704\4&1234&0&0008".to_string(),
+                device_desc: "Demo GPU".to_string(),
+                role: "gpu".to_string(),
+                assigned_mask_hex: "0x0000000000000004".to_string(),
+                had_affinity_policy_key: false,
+                prev_device_policy: None,
+                prev_assignment_set_override: None,
+            }],
+            ..Default::default()
+        };
+        assert!(should_preserve_existing_baseline(&irq_only));
+
+        let storage_only = ActiveStateSnapshot {
+            state: "Armed".to_string(),
+            storage_input_config: Some(StorageInputSnapshot {
+                usb_power_applied: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(should_preserve_existing_baseline(&storage_only));
+
+        let combined = ActiveStateSnapshot {
+            state: "GameMode_Active".to_string(),
+            irq_affinity_config: irq_only.irq_affinity_config.clone(),
+            storage_input_config: storage_only.storage_input_config.clone(),
+            ..Default::default()
+        };
+        save_active_state(&dir, &combined).expect("save must succeed");
+        let loaded = load_active_state(&dir).expect("load must succeed");
+        assert_eq!(loaded.irq_affinity_config, combined.irq_affinity_config);
+        assert_eq!(loaded.storage_input_config, combined.storage_input_config);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
