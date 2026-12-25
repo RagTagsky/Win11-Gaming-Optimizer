@@ -25,7 +25,9 @@ use crate::backend::{
     AUTO_PURGE_RAM_POLL_SECS, DEMO_MODE, MODE_ACTION_BUSY, PENDING_RESTORE_TRIGGERED,
     START_IN_TRAY, TIMER_LOCKED,
 };
-use crate::dwm::{apply_dwm_window_chrome_with_options, apply_window_icon_from_exe_resource};
+use crate::dwm::{
+    apply_dwm_window_chrome_with_options, apply_window_icon_from_exe_resource, bring_window_to_front,
+};
 use crate::themes::{
     all_themes, detect_system_language, get_theme_by_id, AppLanguage, RgbaColor, ThemeDefinition,
     ThemeId, ThemePreferences,
@@ -3534,6 +3536,9 @@ pub fn run_native_app() {
                                 w.set_is_maximized(os_max);
                             }
                             w.invoke_focus_root();
+                            if let Some(hwnd) = extract_window_hwnd(&w) {
+                                bring_window_to_front(hwnd);
+                            }
                             let theme_id = w.global::<ThemeTokens>().get_active_theme_id();
                             let theme = crate::themes::get_theme(theme_id.as_str());
                             sync_window_dwm_chrome(&w, theme);
@@ -3924,6 +3929,22 @@ pub fn run_native_app() {
             });
         }
         window.invoke_focus_root();
+        if let Some(hwnd) = extract_window_hwnd(&window) {
+            bring_window_to_front(hwnd);
+        }
+        // Повторяем подъём на первом тике цикла событий, когда winit уже показал HWND.
+        let weak_front = window.as_weak();
+        let vis_front = window_visible.clone();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if vis_front.load(Ordering::SeqCst) {
+                if let Some(w_front) = weak_front.upgrade() {
+                    if let Some(hwnd) = extract_window_hwnd(&w_front) {
+                        bring_window_to_front(hwnd);
+                    }
+                    w_front.invoke_focus_root();
+                }
+            }
+        });
         sync_window_dwm_chrome_with_options(
             &window,
             get_theme_by_id(theme_prefs.theme),

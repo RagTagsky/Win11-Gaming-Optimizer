@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.0.7.
+    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.0.8.
     Terminates running instances, compiles native Rust/Slint release via cargo build --release,
     populates .bin/UltraGamingMode.exe and root UltraGamingMode.exe, packages native
     UltraGamingMode-Setup.exe (NSIS) and UltraGamingMode.msi (WiX), and writes SHA256SUMS.txt.
@@ -9,7 +9,7 @@
 param(
     [switch]$SkipBuild,
     [switch]$CreateGhRelease,
-    [string]$Tag = "v5.0.7"
+    [string]$Tag = "v5.0.8"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,7 +29,7 @@ if (-not (Test-Path $binDir)) {
 
 $cleanVersion = ($Tag -replace '^[vV]', '')
 if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
-    $cleanVersion = "5.0.7"
+    $cleanVersion = "5.0.8"
 }
 
 Write-Host "=====================================================" -ForegroundColor Cyan
@@ -193,9 +193,8 @@ if ($hashLines.Count -gt 0) {
 # 7. Optional GitHub Release creation/update
 if ($CreateGhRelease) {
     $notesList = [System.Collections.Generic.List[string]]::new()
-    $notesList.Add(([regex]::Unescape('- \u041f\u043e\u043b\u043d\u044b\u0439 \u0430\u0443\u0434\u0438\u0442 \u0438 \u043e\u043f\u0442\u0438\u043c\u0438\u0437\u0430\u0446\u0438\u044f \u0434\u0432\u0438\u0436\u043a\u0430, \u044f\u0434\u0440\u0430 \u0438 \u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\u0430: \u0441\u043e\u0431\u044b\u0442\u0438\u0439\u043d\u044b\u0439 \u0442\u0440\u0435\u0439 (0% \u0444\u043e\u043d\u043e\u0432\u043e\u0433\u043e \u043f\u043e\u043b\u043b\u0438\u043d\u0433\u0430 \u0432 \u0442\u0440\u0435\u0435 \u0438 \u0441\u0432\u0451\u0440\u043d\u0443\u0442\u043e\u043c \u043e\u043a\u043d\u0435), \u043a\u044d\u0448\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435 JSON-\u043e\u043f\u0438\u0441\u0430\u043d\u0438\u0439, \u0443\u0441\u0442\u0440\u0430\u043d\u0435\u043d\u0438\u0435 O(n^2) \u0446\u0438\u043a\u043b\u043e\u0432 \u0438 \u043b\u0438\u0448\u043d\u0438\u0445 \u043e\u0431\u0440\u0430\u0449\u0435\u043d\u0438\u0439 \u043a \u0440\u0435\u0435\u0441\u0442\u0440\u0443, \u043f\u043e\u0442\u043e\u043a\u043e\u0432\u0430\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 SHA-256 \u043f\u0440\u0438 \u0430\u0432\u0442\u043e\u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0438 \u0438 \u0443\u0434\u0430\u043b\u0435\u043d\u0438\u0435 \u043d\u0435\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u043c\u043e\u0433\u043e Slint-\u043a\u043e\u0434\u0430')))
-    $notesList.Add(([regex]::Unescape('- \u0423\u0441\u0438\u043b\u0435\u043d\u0430 \u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u043e\u0441\u0442\u044c \u0438 \u043d\u0430\u0434\u0451\u0436\u043d\u043e\u0441\u0442\u044c: \u0437\u0430\u043f\u0440\u0435\u0442 \u043e\u0442\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u044f \u043a\u0440\u0438\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0445 \u0441\u043b\u0443\u0436\u0431 \u041e\u0421 \u0434\u0430\u0436\u0435 \u043f\u0440\u0438 \u043e\u0442\u043a\u0430\u0442\u0435 \u0438\u0437 \u043f\u043e\u0432\u0440\u0435\u0436\u0434\u0451\u043d\u043d\u043e\u0433\u043e \u0441\u043d\u0438\u043c\u043a\u0430, \u0431\u0435\u0437\u0443\u0441\u043b\u043e\u0432\u043d\u0430\u044f \u0437\u0430\u0449\u0438\u0442\u0430 vgk/vgc (Vanguard) \u0434\u043b\u044f VBS/HVCI, \u043f\u043e\u0432\u0442\u043e\u0440\u043d\u0430\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 Zapret \u043f\u0440\u0438 \u043e\u0442\u043a\u0430\u0442\u0435 \u0441\u0435\u0442\u0438, \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0430 DLL \u0441\u0442\u0440\u043e\u0433\u043e \u0438\u0437 System32 (LOAD_LIBRARY_SEARCH_SYSTEM32), fail-closed \u043c\u044c\u044e\u0442\u0435\u043a\u0441 \u0441\u0442\u043e\u0440\u043e\u0436\u0430 \u0438 \u0438\u0441\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u0435 UTF-8/FFI \u043e\u0448\u0438\u0431\u043e\u043a')))
-    $notesList.Add("- Full audit and optimization: event-driven tray (0% hidden/minimized polling), cached JSON descriptions, O(n^2) and redundant registry call elimination, streaming SHA-256 updater check, dead Slint removal, hardened core-service/Vanguard/Zapret restore guards, LOAD_LIBRARY_SEARCH_SYSTEM32 DLL loading, fail-closed watchdog mutex, and UTF-8/FFI safety fixes (65/65 tests)")
+    $notesList.Add(([regex]::Unescape('- \u0418\u0441\u043f\u0440\u0430\u0432\u043b\u0435\u043d \u043f\u043e\u0434\u044a\u0451\u043c \u043e\u043a\u043d\u0430 \u043d\u0430 \u043f\u0435\u0440\u0435\u0434\u043d\u0438\u0439 \u043f\u043b\u0430\u043d \u043f\u0440\u0438 \u0437\u0430\u043f\u0443\u0441\u043a\u0435 (\u0432\u043a\u043b\u044e\u0447\u0430\u044f UAC-\u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u043a) \u0438 \u043e\u0442\u043a\u0440\u044b\u0442\u0438\u0438 \u0438\u0437 \u0442\u0440\u0435\u044f: \u0434\u043e\u0431\u0430\u0432\u043b\u0435\u043d\u0430 \u0444\u0443\u043d\u043a\u0446\u0438\u044f bring_window_to_front (TOPMOST -> NOTOPMOST -> BringWindowToTop -> SetForegroundWindow) \u0431\u0435\u0437 \u043f\u043e\u0441\u0442\u043e\u044f\u043d\u043d\u043e\u0433\u043e \u0437\u0430\u043a\u0440\u0435\u043f\u043b\u0435\u043d\u0438\u044f \u043f\u043e\u0432\u0435\u0440\u0445 \u0432\u0441\u0435\u0445 \u043e\u043a\u043e\u043d')))
+    $notesList.Add("- Fixed window failing to come to front on startup (including after UAC relaunch) and tray restore via transient TOPMOST -> NOTOPMOST -> BringWindowToTop -> SetForegroundWindow (never stays always-on-top)")
     $notesList.Add("")
     $notesList.Add(([regex]::Unescape('### \u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u043e SHA-256 \u043d\u0430 VirusTotal / VirusTotal SHA-256 Lookup')))
     foreach ($vt in $vtLines) {

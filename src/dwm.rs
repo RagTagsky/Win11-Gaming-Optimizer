@@ -39,6 +39,19 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     fn GetSystemMetrics(n_index: i32) -> i32;
+    fn IsIconic(hwnd: isize) -> i32;
+    fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+    fn SetWindowPos(
+        hwnd: isize,
+        hwnd_insert_after: isize,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        u_flags: u32,
+    ) -> i32;
+    fn BringWindowToTop(hwnd: isize) -> i32;
+    fn SetForegroundWindow(hwnd: isize) -> i32;
     fn LoadImageW(
         h_inst: isize,
         name: *const u16,
@@ -104,6 +117,35 @@ pub fn apply_window_icon_from_exe_resource(hwnd: isize) -> bool {
 pub fn apply_window_icon_from_exe_resource(_hwnd: isize) -> bool {
     false
 }
+
+/// Поднимает окно на передний план при запуске или открытии из трея,
+/// не оставляя его постоянно закреплённым поверх всех окон.
+#[cfg(target_os = "windows")]
+pub fn bring_window_to_front(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    const SW_SHOW: i32 = 5;
+    const SW_RESTORE: i32 = 9;
+    const HWND_TOPMOST: isize = -1;
+    const HWND_NOTOPMOST: isize = -2;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    unsafe {
+        let _ = ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
+        // Короткий цикл TOPMOST -> NOTOPMOST гарантированно поднимает окно в Z-order
+        // даже при ограничении SetForegroundWindow после UAC-перезапуска.
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn bring_window_to_front(_hwnd: isize) {}
 
 #[cfg(target_os = "windows")]
 pub fn apply_dwm_dark_mode(hwnd: isize, is_dark: bool) -> Result<(), String> {
@@ -227,6 +269,7 @@ mod tests {
 
         let (res_std, border_std) =
             apply_dwm_window_chrome_with_options(0, true, (36, 43, 56), false);
+        bring_window_to_front(0);
         let (res_hud, border_hud) =
             apply_dwm_window_chrome_with_options(0, true, (36, 43, 56), true);
         let (res_legacy, border_legacy) =
