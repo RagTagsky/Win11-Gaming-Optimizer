@@ -684,7 +684,7 @@ export component FpsLabView inherits Rectangle {
                             }
 
                             Text {
-                                text: ThemeTokens.is-en ? "Audits Resizable BAR, XMP/EXPO RAM speed, PCIe link width, HAGS, VBS/HVCI, display refresh rate, power plan, and active GPU overlays." : "Проверяет Resizable BAR, частоту ОЗУ XMP/EXPO, линии PCIe, HAGS, VBS/HVCI, реальную герцовку монитора, питание и активные оверлеи.";
+                                text: ThemeTokens.is-en ? "Audits display refresh rate, XMP/EXPO RAM speed and channels, PCIe link width, Resizable BAR / SAM, heavy overlays, shader cache, and Memory Compression (≥32 GB)." : "Проверяет герцовку монитора, частоту и каналы ОЗУ (XMP/EXPO), ширину линий PCIe, Resizable BAR / SAM, тяжёлые оверлеи, кэш шейдеров и Memory Compression (≥32 ГБ).";
                                 font-size: 12px;
                                 color: ThemeTokens.text-secondary;
                                 wrap: word-wrap;
@@ -730,7 +730,7 @@ export component FpsLabView inherits Rectangle {
 
                             Text {
                                 horizontal-stretch: 1;
-                                text: root.advisor-scanning ? (ThemeTokens.is-en ? "Inspecting display modes, memory speed, PCIe bus, VBS/HVCI, and running overlays…" : "Выполняется опрос герцовки дисплея, частоты ОЗУ, шины PCIe, VBS/HVCI и фоновых оверлеев…") : (ThemeTokens.is-en ? "Click \"Scan\" (or press F5) to run the hardware, BIOS, and overlay diagnostics." : "Нажмите «Проверить» (или клавишу F5) для запуска диагностики железа, BIOS, герцовки и оверлеев.");
+                                text: root.advisor-scanning ? (ThemeTokens.is-en ? "Inspecting display modes, memory speed, PCIe bus, ReBAR/SAM, overlays, and shader cache…" : "Выполняется опрос герцовки дисплея, частоты ОЗУ, шины PCIe, ReBAR/SAM, оверлеев и кэша шейдеров…") : (ThemeTokens.is-en ? "Click \"Scan\" (or press F5) to run the hardware, BIOS, and overlay diagnostics." : "Нажмите «Проверить» (или клавишу F5) для запуска диагностики железа, BIOS, герцовки и оверлеев.");
                                 font-size: 12px;
                                 color: ThemeTokens.text-secondary;
                                 vertical-alignment: center;
