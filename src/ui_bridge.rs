@@ -4995,6 +4995,11 @@ pub fn run_native_app() {
 
     let _ = slint::run_event_loop_until_quit();
     auto_watch_timer.stop();
+    state
+        .lock()
+        .unwrap()
+        .bench_cancel_flag
+        .store(true, Ordering::SeqCst);
     if !demo_mode {
         let cur_mode = backend::read_current_mode_fast(&runtime_root);
         if cur_mode != "Gaming"

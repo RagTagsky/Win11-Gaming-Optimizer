@@ -1500,6 +1500,7 @@ mod imp {
         exe_name: &str,
         lang: AppLanguage,
         logs: &mut Vec<(String, String)>,
+        mut persist_ctx: Option<(&Path, &mut QuickBoostPersistState)>,
     ) -> Option<SavedProcessState> {
         if pid <= 4 || pid == std::process::id() || is_excluded_from_throttling(exe_name) {
             return None;
@@ -1534,12 +1535,34 @@ mod imp {
                     let p = unsafe { f(h_proc) };
                     (p != 0).then_some(p)
                 });
+            let mut flushed_idx: Option<usize> = None;
+            if let Some((root, ref mut st)) = persist_ctx {
+                flushed_idx = Some(st.modified_processes.len());
+                st.modified_processes.push(SavedProcessState {
+                    pid,
+                    create_time_100ns,
+                    name: exe_name.to_string(),
+                    role: "game".to_string(),
+                    prev_priority_class,
+                    prev_affinity_mask: None,
+                    eco_qos_applied: true,
+                });
+                let _ = save_quick_boost_state(root, st);
+            }
             let prio_ok = k32
                 .set_priority_class
                 .map(|f| unsafe { f(h_proc, HIGH_PRIORITY_CLASS) != 0 })
                 .unwrap_or(false);
             let eco_ok = set_eco_qos_state(k32, h_proc, false);
             if !prio_ok && !eco_ok {
+                if let Some(idx) = flushed_idx {
+                    if let Some((root, ref mut st)) = persist_ctx {
+                        if idx < st.modified_processes.len() {
+                            st.modified_processes.remove(idx);
+                            let _ = save_quick_boost_state(root, st);
+                        }
+                    }
+                }
                 return None;
             }
             logs.push((
@@ -1561,7 +1584,7 @@ mod imp {
                     ),
                 },
             ));
-            Some(SavedProcessState {
+            let final_entry = SavedProcessState {
                 pid,
                 create_time_100ns,
                 name: exe_name.to_string(),
@@ -1569,7 +1592,16 @@ mod imp {
                 prev_priority_class,
                 prev_affinity_mask: None,
                 eco_qos_applied: eco_ok,
-            })
+            };
+            if let Some(idx) = flushed_idx {
+                if let Some((root, ref mut st)) = persist_ctx {
+                    if idx < st.modified_processes.len() {
+                        st.modified_processes[idx] = final_entry.clone();
+                        let _ = save_quick_boost_state(root, st);
+                    }
+                }
+            }
+            Some(final_entry)
         })();
         unsafe {
             let _ = CloseHandle(h_proc);
@@ -1583,6 +1615,7 @@ mod imp {
         exe_name: &str,
         role: &str,
         bg_affinity_mask: Option<usize>,
+        mut persist_ctx: Option<(&Path, &mut QuickBoostPersistState)>,
     ) -> Option<SavedProcessState> {
         if pid <= 4 || pid == std::process::id() || is_excluded_from_throttling(exe_name) {
             return None;
@@ -1598,23 +1631,46 @@ mod imp {
                 (p != 0).then_some(p)
             });
 
-            let mut prev_affinity_mask: Option<usize> = None;
-            let mut aff_applied = false;
-            if let (Some(target_mask), Some(get_aff), Some(set_aff)) = (
-                bg_affinity_mask,
-                k32.get_process_affinity_mask,
-                k32.set_process_affinity_mask,
-            ) {
+            let mut target_safe_mask: Option<usize> = None;
+            let mut baseline_proc_mask: Option<usize> = None;
+            if let (Some(target_mask), Some(get_aff)) =
+                (bg_affinity_mask, k32.get_process_affinity_mask)
+            {
                 let mut proc_mask: usize = 0;
                 let mut sys_mask: usize = 0;
                 if unsafe { get_aff(h_proc, &mut proc_mask, &mut sys_mask) != 0 } && proc_mask != 0
                 {
                     if let Some(safe_mask) = safe_intersect_affinity(target_mask, sys_mask) {
-                        if proc_mask != safe_mask && unsafe { set_aff(h_proc, safe_mask) != 0 } {
-                            prev_affinity_mask = Some(proc_mask);
-                            aff_applied = true;
+                        if proc_mask != safe_mask {
+                            baseline_proc_mask = Some(proc_mask);
+                            target_safe_mask = Some(safe_mask);
                         }
                     }
+                }
+            }
+
+            let mut flushed_idx: Option<usize> = None;
+            if let Some((root, ref mut st)) = persist_ctx {
+                flushed_idx = Some(st.modified_processes.len());
+                st.modified_processes.push(SavedProcessState {
+                    pid,
+                    create_time_100ns,
+                    name: exe_name.to_string(),
+                    role: role.to_string(),
+                    prev_priority_class,
+                    prev_affinity_mask: baseline_proc_mask,
+                    eco_qos_applied: true,
+                });
+                let _ = save_quick_boost_state(root, st);
+            }
+
+            let mut prev_affinity_mask: Option<usize> = None;
+            let mut aff_applied = false;
+            if let (Some(safe_mask), Some(set_aff)) = (target_safe_mask, k32.set_process_affinity_mask)
+            {
+                if unsafe { set_aff(h_proc, safe_mask) != 0 } {
+                    prev_affinity_mask = baseline_proc_mask;
+                    aff_applied = true;
                 }
             }
 
@@ -1625,9 +1681,17 @@ mod imp {
             let eco_applied = set_eco_qos_state(k32, h_proc, true);
 
             if !prio_applied && !eco_applied && !aff_applied {
+                if let Some(idx) = flushed_idx {
+                    if let Some((root, ref mut st)) = persist_ctx {
+                        if idx < st.modified_processes.len() {
+                            st.modified_processes.remove(idx);
+                            let _ = save_quick_boost_state(root, st);
+                        }
+                    }
+                }
                 return None;
             }
-            Some(SavedProcessState {
+            let final_entry = SavedProcessState {
                 pid,
                 create_time_100ns,
                 name: exe_name.to_string(),
@@ -1635,7 +1699,16 @@ mod imp {
                 prev_priority_class: prio_applied.then_some(prev_priority_class).flatten(),
                 prev_affinity_mask,
                 eco_qos_applied: eco_applied,
-            })
+            };
+            if let Some(idx) = flushed_idx {
+                if let Some((root, ref mut st)) = persist_ctx {
+                    if idx < st.modified_processes.len() {
+                        st.modified_processes[idx] = final_entry.clone();
+                        let _ = save_quick_boost_state(root, st);
+                    }
+                }
+            }
+            Some(final_entry)
         })();
         unsafe {
             let _ = CloseHandle(h_proc);
@@ -1810,14 +1883,54 @@ mod imp {
         let game_targets = collect_game_targets(&procs, active_game.as_ref(), &opts.custom_games);
         let game_pids: Vec<u32> = game_targets.iter().map(|(pid, _)| *pid).collect();
 
-        let mut modified_processes: Vec<SavedProcessState> = Vec::new();
+        let active_game_create_time_100ns = active_game.as_ref().and_then(|g| {
+            let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, g.pid) };
+            if h == 0 {
+                return None;
+            }
+            let ct = query_create_time_100ns(&k32, h);
+            unsafe {
+                let _ = CloseHandle(h);
+            }
+            ct
+        });
+
+        let mut state = QuickBoostPersistState {
+            engaged_at: current_local_iso8601(),
+            auto_engaged,
+            overlay_only: false,
+            active_game_pid: active_game.as_ref().map(|g| g.pid),
+            active_game_create_time_100ns,
+            active_game_name: active_game.as_ref().map(|g| g.exe_name.clone()),
+            locked_timer_by_quick_boost: carry_timer_ownership,
+            previous_power_scheme_guid: get_active_power_scheme_guid(),
+            power_scheme_changed: false,
+            modified_processes: Vec::new(),
+            topology_summary_ru: topology_ru,
+            topology_summary_en: topology_en,
+            throttled_count: 0,
+            boosted_game_count: 0,
+        };
+
+        // Flush baseline state BEFORE any process, timer, or power scheme mutation.
+        if let Err(err) = save_quick_boost_state(root, &state) {
+            logs.push(("error".to_string(), err.clone()));
+            return ActionResult {
+                success: false,
+                message: err,
+                log_entries: logs,
+            };
+        }
+
         let mut boosted_game_count = 0usize;
         for (pid, exe_name) in &game_targets {
-            if let Some(saved) = boost_game_process(&k32, *pid, exe_name, lang, &mut logs) {
-                modified_processes.push(saved);
+            if boost_game_process(&k32, *pid, exe_name, lang, &mut logs, Some((root, &mut state)))
+                .is_some()
+            {
                 boosted_game_count += 1;
             }
         }
+        state.boosted_game_count = boosted_game_count;
 
         // Lock 0.500 ms timer resolution and track ownership.
         let already_locked = TIMER_LOCKED.load(Ordering::SeqCst);
@@ -1827,6 +1940,8 @@ mod imp {
                 if !already_locked || carry_timer_ownership {
                     locked_timer_by_quick_boost = true;
                 }
+                state.locked_timer_by_quick_boost = locked_timer_by_quick_boost;
+                let _ = save_quick_boost_state(root, &state);
                 logs.push((
                     "success".to_string(),
                     match lang {
@@ -1841,6 +1956,11 @@ mod imp {
         // Switch to Ultimate / High Performance power plan.
         let (previous_power_scheme_guid, power_scheme_changed, activated_guid) =
             switch_to_high_perf_scheme();
+        if previous_power_scheme_guid.is_some() {
+            state.previous_power_scheme_guid = previous_power_scheme_guid;
+        }
+        state.power_scheme_changed = power_scheme_changed;
+        let _ = save_quick_boost_state(root, &state);
         if power_scheme_changed {
             let tag = activated_guid.as_deref().unwrap_or(HIGH_PERF_GUID);
             logs.push((
@@ -1898,14 +2018,16 @@ mod imp {
                 if !is_background_throttle_eligible(exe_name, &game_pids, *pid) {
                     continue;
                 }
-                if let Some(saved) = throttle_single_process(
+                if throttle_single_process(
                     &k32,
                     *pid,
                     exe_name,
                     "background",
                     topology.background_affinity_mask,
-                ) {
-                    modified_processes.push(saved);
+                    Some((root, &mut state)),
+                )
+                .is_some()
+                {
                     throttled_count += 1;
                 }
             }
@@ -1927,42 +2049,16 @@ mod imp {
             ));
         }
 
-        let active_game_create_time_100ns = active_game
-            .as_ref()
-            .and_then(|g| {
-                modified_processes
+        state.throttled_count = throttled_count;
+        if state.active_game_create_time_100ns.is_none() {
+            state.active_game_create_time_100ns = active_game.as_ref().and_then(|g| {
+                state
+                    .modified_processes
                     .iter()
                     .find(|m| m.pid == g.pid)
                     .map(|m| m.create_time_100ns)
-                    .or_else(|| {
-                        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, g.pid) };
-                        if h == 0 {
-                            return None;
-                        }
-                        let ct = query_create_time_100ns(&k32, h);
-                        unsafe {
-                            let _ = CloseHandle(h);
-                        }
-                        ct
-                    })
             });
-
-        let state = QuickBoostPersistState {
-            engaged_at: current_local_iso8601(),
-            auto_engaged,
-            overlay_only: false,
-            active_game_pid: active_game.as_ref().map(|g| g.pid),
-            active_game_create_time_100ns,
-            active_game_name: active_game.as_ref().map(|g| g.exe_name.clone()),
-            locked_timer_by_quick_boost,
-            previous_power_scheme_guid,
-            power_scheme_changed,
-            modified_processes,
-            topology_summary_ru: topology_ru,
-            topology_summary_en: topology_en,
-            throttled_count,
-            boosted_game_count,
-        };
+        }
 
         if let Err(err) = save_quick_boost_state(root, &state) {
             logs.push(("error".to_string(), err.clone()));
@@ -2074,6 +2170,7 @@ mod imp {
                 exe_name,
                 "overlay",
                 topology.background_affinity_mask,
+                None,
             ) {
                 state.modified_processes.push(saved);
                 newly_throttled += 1;

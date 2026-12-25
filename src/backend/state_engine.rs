@@ -11,7 +11,8 @@ use crate::backend::autostart::{register_watchdog_task_sync, unregister_watchdog
 use crate::backend::config::current_local_iso8601;
 use crate::backend::debloat::{apply_windows11_debloat_native, restore_windows11_debloat_native};
 use crate::backend::irq_affinity::{
-    apply_irq_affinity_gaming_native, restore_irq_affinity_native, IrqAffinitySnapshotEntry,
+    apply_irq_affinity_gaming_native, restore_irq_affinity_native, snapshot_irq_affinity_native,
+    IrqAffinitySnapshotEntry,
 };
 use crate::backend::kernel_power_gpu::{
     apply_kernel_power_gpu_gaming_native, restore_kernel_power_gpu_native,
@@ -38,8 +39,8 @@ use crate::backend::startup_quarantine::{
     StartupRegistryEntry, StartupShortcutEntry,
 };
 use crate::backend::storage_input::{
-    apply_storage_input_gaming_native, restore_storage_input_native, StorageInputApplyOptions,
-    StorageInputSnapshot,
+    apply_storage_input_gaming_native, restore_storage_input_native, snapshot_storage_input_native,
+    StorageInputApplyOptions, StorageInputSnapshot,
 };
 use crate::backend::types::{tr, write_json_no_bom, ActionResult};
 use crate::themes::AppLanguage;
@@ -455,82 +456,115 @@ pub fn enable_gaming_mode_with_options_native(
     let boot_token = current_boot_token_platform();
     let now_iso = current_local_iso8601();
 
+    let any_storage_input = storage_input_opts.usb_selective_suspend_off
+        || storage_input_opts.nvme_latency_off
+        || storage_input_opts.memory_compression_off_32gb
+        || storage_input_opts.nvidia_shader_cache_10gb
+        || storage_input_opts.raw_mouse_1to1;
+
     // 1) Снимок состояния: если уже есть неоткаченный снимок, сохраняем исходный baseline без отравления мутированными значениями.
     let existing = load_active_state(root);
-    let mut state = if let Some(mut prev) = existing.filter(should_preserve_existing_baseline) {
-        prev.state = "Armed".to_string();
-        if prev.timestamp.is_none() {
-            prev.timestamp = Some(now_iso);
-        }
-        prev.gaming_boot_id = Some(boot_token);
-        prev.boot_run_count = 0;
-        prev.system_restored = false;
-        prev.user_restored = false;
-        save_active_state(root, &prev)?;
-        log_entries.push((
-            "info".to_string(),
-            tr(
-                lang,
-                "Existing pre-gaming baseline snapshot preserved in Backups\\active_state.json.",
-                "Исходный базовый снимок состояния сохранён без перезаписи в Backups\\active_state.json.",
-            )
-            .to_string(),
-        ));
-        prev
-    } else {
-        // Только при свежем снимке: точка восстановления Windows (best-effort).
-        let rp_ok = crate::backend::restore_point::create_restore_point_native("Ultra Gaming Mode");
-        log_entries.push((
-            if rp_ok { "info" } else { "warn" }.to_string(),
-            if rp_ok {
-                tr(lang, "Windows restore point created.", "Точка восстановления Windows создана.")
-            } else {
+    let (mut state, had_irq_baseline, had_storage_baseline) =
+        if let Some(mut prev) = existing.filter(should_preserve_existing_baseline) {
+            let had_irq = !prev.irq_affinity_config.is_empty();
+            let had_storage = prev.storage_input_config.is_some();
+            prev.state = "Armed".to_string();
+            if prev.timestamp.is_none() {
+                prev.timestamp = Some(now_iso);
+            }
+            prev.gaming_boot_id = Some(boot_token);
+            prev.boot_run_count = 0;
+            prev.system_restored = false;
+            prev.user_restored = false;
+            if !had_irq && irq_affinity_enabled {
+                prev.irq_affinity_config = snapshot_irq_affinity_native();
+            }
+            if !had_storage && any_storage_input {
+                prev.storage_input_config =
+                    Some(snapshot_storage_input_native(storage_input_opts, is_system));
+            }
+            save_active_state(root, &prev)?;
+            log_entries.push((
+                "info".to_string(),
                 tr(
                     lang,
-                    "Restore point skipped (System Restore off, 24h limit, or no rights).",
-                    "Точка восстановления пропущена (защита системы выключена, лимит 24 ч или нет прав).",
+                    "Existing pre-gaming baseline snapshot preserved in Backups\\active_state.json.",
+                    "Исходный базовый снимок состояния сохранён без перезаписи в Backups\\active_state.json.",
                 )
-            }
-            .to_string(),
-        ));
-        let services = snapshot_blacklist_services_native(blacklist_svcs, whitelist_svcs);
-        let (startup_items, startup_shortcuts, app_model_startup_tasks) =
-            snapshot_startup_state_native(root, is_system);
-        let (tcp_snapshot, nic_props, nic_msi) = snapshot_network_gaming_state_native();
-        let network_latency_config = tcp_snapshot.interfaces.clone();
-        let kernel_snap = snapshot_kernel_power_gpu_native();
-        let extended_registry_config = snapshot_registry_targets_native(&targets, is_system);
+                .to_string(),
+            ));
+            (prev, had_irq, had_storage)
+        } else {
+            // Только при свежем снимке: точка восстановления Windows (best-effort).
+            let rp_ok =
+                crate::backend::restore_point::create_restore_point_native("Ultra Gaming Mode");
+            log_entries.push((
+                if rp_ok { "info" } else { "warn" }.to_string(),
+                if rp_ok {
+                    tr(
+                        lang,
+                        "Windows restore point created.",
+                        "Точка восстановления Windows создана.",
+                    )
+                } else {
+                    tr(
+                        lang,
+                        "Restore point skipped (System Restore off, 24h limit, or no rights).",
+                        "Точка восстановления пропущена (защита системы выключена, лимит 24 ч или нет прав).",
+                    )
+                }
+                .to_string(),
+            ));
+            let services = snapshot_blacklist_services_native(blacklist_svcs, whitelist_svcs);
+            let (startup_items, startup_shortcuts, app_model_startup_tasks) =
+                snapshot_startup_state_native(root, is_system);
+            let (tcp_snapshot, nic_props, nic_msi) = snapshot_network_gaming_state_native();
+            let network_latency_config = tcp_snapshot.interfaces.clone();
+            let kernel_snap = snapshot_kernel_power_gpu_native();
+            let extended_registry_config = snapshot_registry_targets_native(&targets, is_system);
+            let irq_affinity_config = if irq_affinity_enabled {
+                snapshot_irq_affinity_native()
+            } else {
+                Vec::new()
+            };
+            let storage_input_config = if any_storage_input {
+                Some(snapshot_storage_input_native(storage_input_opts, is_system))
+            } else {
+                None
+            };
 
-        let fresh = ActiveStateSnapshot {
-            state: "Armed".to_string(),
-            timestamp: Some(now_iso.clone()),
-            gaming_boot_id: Some(boot_token),
-            gaming_boot_time: Some(now_iso),
-            services,
-            startup_items,
-            startup_shortcuts,
-            app_model_startup_tasks,
-            network_latency_config,
-            network_adapter_properties: nic_props,
-            net_adapter_msi_config: nic_msi,
-            tcp_stack_config: Some(tcp_snapshot),
-            extended_registry_config,
-            kernel_power_gpu_flat: kernel_snap,
-            kernel_power_gpu: None,
-            ..Default::default()
+            let fresh = ActiveStateSnapshot {
+                state: "Armed".to_string(),
+                timestamp: Some(now_iso.clone()),
+                gaming_boot_id: Some(boot_token),
+                gaming_boot_time: Some(now_iso),
+                services,
+                startup_items,
+                startup_shortcuts,
+                app_model_startup_tasks,
+                network_latency_config,
+                network_adapter_properties: nic_props,
+                net_adapter_msi_config: nic_msi,
+                tcp_stack_config: Some(tcp_snapshot),
+                extended_registry_config,
+                kernel_power_gpu_flat: kernel_snap,
+                kernel_power_gpu: None,
+                irq_affinity_config,
+                storage_input_config,
+                ..Default::default()
+            };
+            save_active_state(root, &fresh)?;
+            log_entries.push((
+                "success".to_string(),
+                tr(
+                    lang,
+                    "State snapshot saved to Backups\\active_state.json.",
+                    "Снимок состояния сохранён в Backups\\active_state.json.",
+                )
+                .to_string(),
+            ));
+            (fresh, false, false)
         };
-        save_active_state(root, &fresh)?;
-        log_entries.push((
-            "success".to_string(),
-            tr(
-                lang,
-                "State snapshot saved to Backups\\active_state.json.",
-                "Снимок состояния сохранён в Backups\\active_state.json.",
-            )
-            .to_string(),
-        ));
-        fresh
-    };
 
     // 2) Применение твиков.
     let (disabled, skipped) = disable_gaming_services_batch_native(blacklist_svcs, whitelist_svcs);
@@ -593,7 +627,7 @@ pub fn enable_gaming_mode_with_options_native(
     let mut success = true;
     let mut state_dirty = false;
 
-    if irq_affinity_enabled && state.irq_affinity_config.is_empty() {
+    if irq_affinity_enabled && !had_irq_baseline {
         let (irq_entries, irq_res) = apply_irq_affinity_gaming_native(lang);
         if !irq_res.success {
             success = false;
@@ -612,12 +646,7 @@ pub fn enable_gaming_mode_with_options_native(
         }
     }
 
-    let any_storage_input = storage_input_opts.usb_selective_suspend_off
-        || storage_input_opts.nvme_latency_off
-        || storage_input_opts.memory_compression_off_32gb
-        || storage_input_opts.nvidia_shader_cache_10gb
-        || storage_input_opts.raw_mouse_1to1;
-    if any_storage_input && state.storage_input_config.is_none() {
+    if any_storage_input && !had_storage_baseline {
         let (si_snap, si_res) =
             apply_storage_input_gaming_native(storage_input_opts, is_system, lang);
         if !si_res.success {
@@ -631,8 +660,10 @@ pub fn enable_gaming_mode_with_options_native(
         } else {
             log_entries.extend(si_res.log_entries);
         }
-        state.storage_input_config = Some(si_snap);
-        state_dirty = true;
+        if si_snap != StorageInputSnapshot::default() || state.storage_input_config.is_none() {
+            state.storage_input_config = Some(si_snap);
+            state_dirty = true;
+        }
     }
 
     if state_dirty {

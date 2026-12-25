@@ -1441,6 +1441,12 @@ mod imp {
             });
         }
 
+        let initial_fg = query_foreground_3d_candidate_pid(probe, etw, self_pid);
+        let mut collector = EtwCollectorContext {
+            active_fg_pid: AtomicU32::new(initial_fg),
+            self_pid,
+            streams: Vec::with_capacity(4),
+        };
         let consumer_handle_slot = AtomicU64::new(INVALID_TRACE_HANDLE_U64);
         let _session_guard = EtwSessionDropGuard {
             etw,
@@ -1481,13 +1487,6 @@ mod imp {
                 ),
             });
         }
-
-        let initial_fg = query_foreground_3d_candidate_pid(probe, etw, self_pid);
-        let mut collector = EtwCollectorContext {
-            active_fg_pid: AtomicU32::new(initial_fg),
-            self_pid,
-            streams: Vec::with_capacity(4),
-        };
 
         let mut open_name_wide = session_name_utf16();
         let mut logfile: EventTraceLogfileW = unsafe { std::mem::zeroed() };

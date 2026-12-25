@@ -483,6 +483,7 @@ mod win32 {
     pub const REG_MULTI_SZ: u32 = 7;
     pub const REG_QWORD: u32 = 11;
 
+    pub const ERROR_FILE_NOT_FOUND: i32 = 2;
     pub const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
     pub const ERROR_MORE_DATA: i32 = 234;
     pub const RELATION_ALL: u32 = 0xFFFF;
@@ -577,7 +578,7 @@ mod win32 {
 }
 
 #[cfg(target_os = "windows")]
-fn open_hklm_key(subkey: &str, access: u32) -> Option<usize> {
+fn open_hklm_key_rc(subkey: &str, access: u32) -> Result<usize, i32> {
     let w = win32::to_wide(subkey);
     let mut h = 0usize;
     let rc = unsafe {
@@ -590,10 +591,15 @@ fn open_hklm_key(subkey: &str, access: u32) -> Option<usize> {
         )
     };
     if rc == 0 {
-        Some(h)
+        Ok(h)
     } else {
-        None
+        Err(rc)
     }
+}
+
+#[cfg(target_os = "windows")]
+fn open_hklm_key(subkey: &str, access: u32) -> Option<usize> {
+    open_hklm_key_rc(subkey, access).ok()
 }
 
 #[cfg(target_os = "windows")]
@@ -1416,37 +1422,63 @@ pub fn restore_irq_affinity_native(
                 failed_count += 1;
             }
         } else {
-            if let Some(hap) = open_hklm_key(&ap_rel, win32::KEY_SET_VALUE) {
-                if let Some(prev_pol) = entry.prev_device_policy {
-                    let _ = write_hkey_dword(hap, "DevicePolicy", prev_pol);
-                } else {
-                    delete_hkey_value(hap, "DevicePolicy");
+            match open_hklm_key_rc(&ap_rel, win32::KEY_SET_VALUE) {
+                Ok(hap) => {
+                    let ok_pol = if let Some(prev_pol) = entry.prev_device_policy {
+                        write_hkey_dword(hap, "DevicePolicy", prev_pol)
+                    } else {
+                        delete_hkey_value(hap, "DevicePolicy");
+                        true
+                    };
+                    let ok_mask = if let Some(ref prev_bytes) = entry.prev_assignment_set_override {
+                        write_hkey_binary(hap, "AssignmentSetOverride", prev_bytes)
+                    } else {
+                        delete_hkey_value(hap, "AssignmentSetOverride");
+                        true
+                    };
+                    unsafe {
+                        win32::RegCloseKey(hap);
+                    }
+                    if !ok_pol || !ok_mask {
+                        failed_count += 1;
+                        continue;
+                    }
+                    if entry.prev_device_policy.is_none()
+                        && entry.prev_assignment_set_override.is_none()
+                        && is_hklm_subkey_completely_empty(&ap_rel)
+                    {
+                        let wide = win32::to_wide(&ap_rel);
+                        unsafe {
+                            let _ = win32::RegDeleteKeyExW(
+                                win32::HKEY_LOCAL_MACHINE,
+                                wide.as_ptr(),
+                                win32::KEY_WOW64_64KEY,
+                                0,
+                            );
+                        }
+                    }
+                    restored_count += 1;
                 }
-                if let Some(ref prev_bytes) = entry.prev_assignment_set_override {
-                    let _ = write_hkey_binary(hap, "AssignmentSetOverride", prev_bytes);
-                } else {
-                    delete_hkey_value(hap, "AssignmentSetOverride");
+                Err(rc) if rc == win32::ERROR_FILE_NOT_FOUND => {
+                    restored_count += 1;
                 }
-                unsafe {
-                    win32::RegCloseKey(hap);
+                Err(rc) => {
+                    failed_count += 1;
+                    logs.push((
+                        "warn".to_string(),
+                        match lang {
+                            AppLanguage::En => format!(
+                                "Failed to open IRQ Affinity Policy for {} (Win32 error {rc}).",
+                                entry.device_desc
+                            ),
+                            AppLanguage::Ru => format!(
+                                "Не удалось открыть Affinity Policy для {} (ошибка Win32 {rc}).",
+                                entry.device_desc
+                            ),
+                        },
+                    ));
                 }
             }
-
-            if entry.prev_device_policy.is_none()
-                && entry.prev_assignment_set_override.is_none()
-                && is_hklm_subkey_completely_empty(&ap_rel)
-            {
-                let wide = win32::to_wide(&ap_rel);
-                unsafe {
-                    let _ = win32::RegDeleteKeyExW(
-                        win32::HKEY_LOCAL_MACHINE,
-                        wide.as_ptr(),
-                        win32::KEY_WOW64_64KEY,
-                        0,
-                    );
-                }
-            }
-            restored_count += 1;
         }
     }
 
