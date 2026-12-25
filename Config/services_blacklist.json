@@ -134,10 +134,6 @@
                                "Reason":  "Network Connection Broker"
                            },
                            {
-                               "Name":  "NgcCtnrSvc",
-                               "Reason":  "Microsoft Passport Container"
-                           },
-                           {
                                "Name":  "RmSvc",
                                "Reason":  "Radio Management Service"
                            },
@@ -200,10 +196,6 @@
                            {
                                "Name":  "edgeupdatem",
                                "Reason":  "Microsoft Edge Update Service Medium"
-                           },
-                           {
-                               "Name":  "WbioSrvc",
-                               "Reason":  "Windows Biometric Service"
                            },
                            {
                                "Name":  "PhoneSvc",
@@ -790,20 +782,12 @@
                                "Reason":  "Language Experience Service"
                            },
                            {
-                               "Name":  "NgcSvc",
-                               "Reason":  "NGC Windows Hello Credential Service"
-                           },
-                           {
                                "Name":  "AssignedAccessManagerSvc",
                                "Reason":  "Assigned Access Manager Service"
                            },
                            {
                                "Name":  "XboxGipSvc",
                                "Reason":  "Xbox Accessory Management Service"
-                           },
-                           {
-                               "Name":  "wlidsvc",
-                               "Reason":  "Microsoft Account Sign-in Assistant"
                            },
                            {
                                "Name":  "EapHost",
@@ -816,10 +800,6 @@
                            {
                                "Name":  "WwanSvc",
                                "Reason":  "WWAN AutoConfig Cellular Service"
-                           },
-                           {
-                               "Name":  "CredentialEnrollmentManagerUserSvc",
-                               "Reason":  "Credential Enrollment Manager User Service"
                            }
                        ]
 }

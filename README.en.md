@@ -225,7 +225,7 @@ cargo test
 Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 
 # Build release portable binary & installers
-.\Build-Release.ps1 -Tag v5.0.8
+.\Build-Release.ps1 -Tag v5.0.9
 ```
 
 </details>

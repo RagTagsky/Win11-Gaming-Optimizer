@@ -61,6 +61,21 @@ mod tests {
             assert!(lists.whitelist.iter().any(|s| s == svc));
             assert!(!lists.blacklist.iter().any(|s| s.name.eq_ignore_ascii_case(svc)));
         }
+        for svc in [
+            "NgcSvc",
+            "NgcCtnrSvc",
+            "WbioSrvc",
+            "wlidsvc",
+            "CredentialEnrollmentManagerUserSvc",
+            "TextInputManagementService",
+        ] {
+            assert!(lists.whitelist.iter().any(|s| s == svc), "missing whitelist: {svc}");
+            assert!(
+                !lists.blacklist.iter().any(|s| s.name.eq_ignore_ascii_case(svc)),
+                "forbidden blacklist: {svc}"
+            );
+            assert!(is_immutable_core_service(svc), "missing core guard: {svc}");
+        }
         assert!(is_immutable_core_service("RpcSs"));
         assert!(is_immutable_core_service("Audiosrv"));
         for proc_name in ["lsass", "dwm", "explorer", "UltraGamingMode", "vgk", "winws", "zapret"] {

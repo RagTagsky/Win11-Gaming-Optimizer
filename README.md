@@ -255,7 +255,7 @@ Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 cargo build --release
 
 # Полная упаковка релиза (.bin\UltraGamingMode.exe, Setup.exe, .msi и SHA256SUMS.txt)
-.\Build-Release.ps1 -Tag v5.0.8
+.\Build-Release.ps1 -Tag v5.0.9
 ```
 
 </details>

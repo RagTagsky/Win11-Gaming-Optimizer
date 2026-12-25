@@ -7,7 +7,7 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "5.0.8"
+  !define APP_VERSION "5.0.9"
 !endif
 !ifndef OUT_FILE
   !define OUT_FILE "..\.bin\UltraGamingMode-Setup.exe"

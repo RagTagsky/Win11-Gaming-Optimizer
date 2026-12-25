@@ -235,9 +235,9 @@
     "NgcCtnrSvc": {
       "summaryRu": "Контейнер ключей Microsoft Passport / Windows Hello PIN.",
       "summaryEn": "Microsoft Passport Container for Windows Hello PIN keys.",
-      "canDisableRu": "Можно отключать в игровой сессии, если не создаёте новый PIN/биометрию и не входите по Windows Hello прямо сейчас.",
-      "canDisableEn": "Safe to pause during gaming unless enrolling a new PIN/biometric or signing in via Windows Hello.",
-      "safetyLevel": "optional"
+      "canDisableRu": "Защищено по умолчанию — отключение ломает вход в Windows по PIN-коду (Windows Hello).",
+      "canDisableEn": "Protected by default — disabling breaks Windows Hello PIN sign-in.",
+      "safetyLevel": "protected"
     },
     "RmSvc": {
       "summaryRu": "Служба управления радиоустройствами (режим «В самолёте» и переключение беспроводных модулей).",
@@ -352,11 +352,11 @@
       "safetyLevel": "safe"
     },
     "WbioSrvc": {
-      "summaryRu": "Биометрическая служба Windows (вход по отпечатку пальца или камере Windows Hello).",
-      "summaryEn": "Windows Biometric Service (fingerprint or Windows Hello face unlock).",
-      "canDisableRu": "Можно отключать во время игры — пароль и PIN при входе работают, не работает только сканер отпечатка/лица пока режим активен.",
-      "canDisableEn": "Safe to pause while gaming — password and PIN still work; only fingerprint/face login pauses.",
-      "safetyLevel": "optional"
+      "summaryRu": "Биометрическая служба Windows (вход по отпечатку пальца, камере или PIN Windows Hello).",
+      "summaryEn": "Windows Biometric Service (fingerprint, face, or Windows Hello sign-in).",
+      "canDisableRu": "Защищено по умолчанию — отключение может нарушить вход в Windows по биометрии и Windows Hello PIN.",
+      "canDisableEn": "Protected by default — disabling can break biometric and Windows Hello PIN sign-in.",
+      "safetyLevel": "protected"
     },
     "PhoneSvc": {
       "summaryRu": "Управление телефонной связью и GSM/VoLTE звонками через ПК.",
@@ -1397,9 +1397,9 @@
     "NgcSvc": {
       "summaryRu": "Служба Microsoft Passport для настройки ПИН-кода и ключей Windows Hello.",
       "summaryEn": "Microsoft Passport service for Windows Hello PIN and keys.",
-      "canDisableRu": "Можно отключать на время игры — обычный вход работает.",
-      "canDisableEn": "Safe to pause while gaming — normal sign-in continues working.",
-      "safetyLevel": "optional"
+      "canDisableRu": "Защищено по умолчанию — отключение ломает вход в Windows по PIN-коду (Windows Hello).",
+      "canDisableEn": "Protected by default — disabling breaks Windows Hello PIN sign-in.",
+      "safetyLevel": "protected"
     },
     "AssignedAccessManagerSvc": {
       "summaryRu": "Диспетчер назначенного доступа (режим киоска одного приложения).",
@@ -1416,11 +1416,11 @@
       "safetyLevel": "optional"
     },
     "wlidsvc": {
-      "summaryRu": "Помощник по входу в учётную запись Microsoft в приложениях Store и OneDrive.",
-      "summaryEn": "Microsoft Account Sign-in Assistant for Store apps and OneDrive.",
-      "canDisableRu": "Можно отключать в играх, если не используете приложения, требующие авторизации через MS Store.",
-      "canDisableEn": "Safe to stop in games unless launching apps requiring MS Store sign-in.",
-      "safetyLevel": "optional"
+      "summaryRu": "Помощник по входу в учётную запись Microsoft (Windows Hello, Store, OneDrive).",
+      "summaryEn": "Microsoft Account Sign-in Assistant (Windows Hello, Store, OneDrive).",
+      "canDisableRu": "Защищено по умолчанию — требуется для входа в учётную запись Microsoft и работы PIN-кода.",
+      "canDisableEn": "Protected by default — required for Microsoft Account sign-in and PIN verification.",
+      "safetyLevel": "protected"
     },
     "EapHost": {
       "summaryRu": "Расширяемый протокол аутентификации EAP (корпоративные Wi-Fi/Ethernet с логином и сертификатом).",
@@ -1446,9 +1446,9 @@
     "CredentialEnrollmentManagerUserSvc": {
       "summaryRu": "Регистрация учётных данных и сертификатов для Windows Hello / корпоративных аккаунтов.",
       "summaryEn": "Credential Enrollment Manager for Windows Hello / enterprise certs.",
-      "canDisableRu": "Можно отключать на время игры.",
-      "canDisableEn": "Safe to pause while gaming.",
-      "safetyLevel": "safe"
+      "canDisableRu": "Защищено по умолчанию — требуется для корректной работы учётных данных Windows Hello.",
+      "canDisableEn": "Protected by default — required for Windows Hello credentials.",
+      "safetyLevel": "protected"
     },
     "Audiosrv": {
       "summaryRu": "Звуковая служба Windows Audio: воспроизведение звука в играх и системе.",

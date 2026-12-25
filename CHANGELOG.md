@@ -2,6 +2,13 @@
 
 Все значимые изменения проекта **Ultra Gaming Mode** документируются в этом файле.
 
+## [v5.0.9] — 2026-12-25
+
+### Исправлено (критический фикс)
+- **Вход по Windows Hello PIN после перезагрузки:** службы `NgcSvc`, `NgcCtnrSvc`, `WbioSrvc`, `wlidsvc` и `CredentialEnrollmentManagerUserSvc` убраны из `Config/services_blacklist.json` и перенесены в `Config/services_whitelist.json`, `MANDATORY_WHITELIST` (автоматическое лечение существующих конфигов на запуске) и `IMMUTABLE_CORE_SERVICES` (вместе с `TextInputManagementService`). Добавлены дефолтные режимы `Manual` в `scm_manager.rs`, восстановление `Start = 3` в `repairs.rs`, обновлённые описания (`safetyLevel: "protected"`) и регрессионные проверки в `test_core_protection_guards`.
+
+---
+
 ## [v5.0.8] — 2026-12-25
 
 ### Исправлено

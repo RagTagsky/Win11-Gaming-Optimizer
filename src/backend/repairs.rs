@@ -40,6 +40,7 @@ const PER_USER_SERVICE_REPAIRS: &[(&str, u32, bool)] = &[
     ("CDPUserSvc", 3, false),
     ("ConsentUxUserSvc", 3, false),
     ("UdkUserSvc", 3, false),
+    ("CredentialEnrollmentManagerUserSvc", 3, false),
 ];
 
 /// Убирает подстроку `SwapEffectUpgradeEnable=0;` (регистронезависимо).
@@ -1194,6 +1195,9 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
         Vec::new()
     };
     let service_subkey_refs: Vec<&str> = service_subkeys.iter().map(String::as_str).collect();
+    for svc in ["NgcSvc", "NgcCtnrSvc", "WbioSrvc", "wlidsvc"] {
+        let _ = set_service_start_type(svc, 3);
+    }
     for (base, start_val, start_now) in PER_USER_SERVICE_REPAIRS {
         let _ = set_service_start_type(base, *start_val);
 
@@ -1345,7 +1349,7 @@ mod tests {
     fn test_repair_constants_and_tables() {
         assert_eq!(DISPLAY_SERVICES.len(), 4);
         assert_eq!(FSE_VALUE_NAMES.len(), 5);
-        assert_eq!(PER_USER_SERVICE_REPAIRS.len(), 5);
+        assert_eq!(PER_USER_SERVICE_REPAIRS.len(), 6);
         for (name, start_val, start_now) in PER_USER_SERVICE_REPAIRS {
             if *name == "cbdhsvc" {
                 assert_eq!((*start_val, *start_now), (2, true));

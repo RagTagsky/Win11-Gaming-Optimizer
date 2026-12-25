@@ -55,6 +55,7 @@ const DEFAULT_SERVICE_MODES: &[(&str, ServiceStartMode)] = &[
     ("UdkUserSvc", Manual), ("BcastDVRUserService", Manual), ("AppXSvc", Manual), ("ClipSVC", Manual),
     ("LicenseManager", Manual), ("WpnService", Automatic), ("WpnUserService", Automatic), ("XboxGipSvc", Manual),
     ("swprv", Manual), ("VSS", Manual), ("NgcSvc", Manual), ("NgcCtnrSvc", Manual),
+    ("WbioSrvc", Manual), ("wlidsvc", Manual), ("CredentialEnrollmentManagerUserSvc", Manual),
     ("CDPSvc", Automatic), ("LanmanServer", Automatic), ("bthserv", Manual), ("BthHFSrv", Manual),
     ("Audiosrv", Automatic), ("AudioEndpointBuilder", Automatic), ("AudioEndpointBldr", Automatic), ("camsvc", Manual),
 ];
