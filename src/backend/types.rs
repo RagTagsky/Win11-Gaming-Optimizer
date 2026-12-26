@@ -508,24 +508,6 @@ pub struct TuningConfig {
         default = "default_auto_purge_ram_threshold_mb"
     )]
     pub auto_purge_ram_threshold_mb: u32,
-    #[serde(rename = "QuickBoostAutoWatch", default)]
-    pub quick_boost_auto_watch: bool,
-    #[serde(rename = "EcoQosThrottleEnabled", default = "default_true")]
-    pub eco_qos_throttle_enabled: bool,
-    #[serde(rename = "CustomGames", default)]
-    pub custom_games: Vec<String>,
-    #[serde(rename = "IrqAffinityEnabled", default = "default_true")]
-    pub irq_affinity_enabled: bool,
-    #[serde(rename = "UsbSelectiveSuspendOff", default = "default_true")]
-    pub usb_selective_suspend_off: bool,
-    #[serde(rename = "NvmeLatencyOff", default = "default_true")]
-    pub nvme_latency_off: bool,
-    #[serde(rename = "MemoryCompressionOff32GB", default = "default_true")]
-    pub memory_compression_off_32gb: bool,
-    #[serde(rename = "NvidiaShaderCache10GB", default = "default_true")]
-    pub nvidia_shader_cache_10gb: bool,
-    #[serde(rename = "RawMouse1To1", default)]
-    pub raw_mouse_1to1: bool,
 }
 
 impl Default for TuningConfig {
@@ -534,15 +516,6 @@ impl Default for TuningConfig {
             auto_lock_timer_in_gaming: true,
             auto_purge_ram_in_gaming: true,
             auto_purge_ram_threshold_mb: DEFAULT_AUTO_PURGE_RAM_THRESHOLD_MB,
-            quick_boost_auto_watch: false,
-            eco_qos_throttle_enabled: true,
-            custom_games: Vec::new(),
-            irq_affinity_enabled: true,
-            usb_selective_suspend_off: true,
-            nvme_latency_off: true,
-            memory_compression_off_32gb: true,
-            nvidia_shader_cache_10gb: true,
-            raw_mouse_1to1: false,
         }
     }
 }

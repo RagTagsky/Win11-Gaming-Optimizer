@@ -15,14 +15,6 @@ struct UiTrayHooks {
 
 thread_local! {
     static UI_TRAY_HOOKS: RefCell<Option<UiTrayHooks>> = const { RefCell::new(None) };
-    static UI_TOAST_HOOK: RefCell<Option<Rc<dyn Fn(&str, bool)>>> = const { RefCell::new(None) };
-}
-
-fn show_toast_on_ui(msg: &str, is_error: bool) {
-    let hook = UI_TOAST_HOOK.with(|slot| slot.borrow().clone());
-    if let Some(f) = hook {
-        f(msg, is_error);
-    }
 }
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -51,9 +43,7 @@ slint::slint! {
         ProcessRowItem,
         ServiceRowItem,
         FeaturePackItem,
-        LogRowItem,
-        AdvisorCheckItem,
-        AppCompatRuleItem
+        LogRowItem
     } from "../slint/main.slint";
 }
 
@@ -399,14 +389,6 @@ struct UiAppState {
     service_search: String,
     services_search_cache: Vec<String>,
     logs: Vec<LogRowItem>,
-    advisor_scanned_once: bool,
-    last_advisor_report: Option<backend::FpsAdvisorReport>,
-    last_quick_boost_status: Option<backend::QuickBoostLiveStatus>,
-    last_jitter_probe: Option<backend::TimerDpcProbeResult>,
-    bench_duration_secs: u32,
-    bench_slot_a: Option<backend::FrameBenchStats>,
-    bench_slot_b: Option<backend::FrameBenchStats>,
-    bench_cancel_flag: Arc<AtomicBool>,
 }
 
 impl UiAppState {
@@ -1098,192 +1080,10 @@ fn fallback_status_from_window(window: &MainWindow) -> SystemStatus {
     }
 }
 
-fn normalize_log_level(level: &str) -> &'static str {
-    match level {
-        "success" => "success",
-        "warn" => "warn",
-        "error" => "error",
-        _ => "info",
-    }
-}
-
-fn push_action_logs(
-    state: &mut UiAppState,
-    window: &MainWindow,
-    res: &backend::ActionResult,
-) {
-    if res.log_entries.is_empty() {
-        state.push_log(
-            window,
-            if res.success { "success" } else { "error" },
-            &res.message,
-        );
-    } else {
-        for (lvl, msg) in &res.log_entries {
-            state.push_log(window, normalize_log_level(lvl), msg);
-        }
-    }
-}
-
-fn quick_boost_options_from_tuning(cfg: &TuningConfig) -> backend::QuickBoostOptions {
-    backend::QuickBoostOptions {
-        enable_eco_qos_throttle: cfg.eco_qos_throttle_enabled,
-        auto_watch_games: cfg.quick_boost_auto_watch,
-        purge_ram_below_free_pct: 15,
-        custom_games: cfg.custom_games.clone(),
-    }
-}
-
-fn apply_quick_boost_status_to_window(
-    window: &MainWindow,
-    qb: &backend::QuickBoostLiveStatus,
-) {
-    window.set_quick_boost_active(qb.active);
-    window.set_cpu_topology_label(SharedString::from(&qb.topology_label));
-    window.set_quick_boost_status_text(SharedString::from(&qb.status_text));
-    window.set_active_game_label(SharedString::from(&qb.active_game_label));
-    window.set_throttled_apps_count(qb.throttled_apps_count as i32);
-}
-
-fn apply_advisor_report_to_window(window: &MainWindow, report: &backend::FpsAdvisorReport) {
-    let items: Vec<AdvisorCheckItem> = report
-        .findings
-        .iter()
-        .map(|f| AdvisorCheckItem {
-            id: SharedString::from(&f.id),
-            category: SharedString::from(&f.category),
-            title: SharedString::from(&f.title),
-            value_text: SharedString::from(&f.value_text),
-            detail: SharedString::from(&f.detail),
-            severity: SharedString::from(f.severity.as_str()),
-            action_id: SharedString::from(&f.action_id),
-            action_label: SharedString::from(&f.action_label),
-        })
-        .collect();
-    let current = window.get_advisor_items();
-    if let Err(items) = sync_keyed_vec_model(&current, items, |i| i.id.as_str()) {
-        window.set_advisor_items(ModelRc::new(VecModel::from(items)));
-    }
-    window.set_advisor_warn_count(report.warn_count as i32);
-    window.set_advisor_summary_badge(SharedString::from(&report.summary_badge));
-}
-
-fn apply_appcompat_rules_to_window(
-    window: &MainWindow,
-    rules: &[backend::storage_input::AppCompatGameRule],
-) {
-    let items: Vec<AppCompatRuleItem> = rules
-        .iter()
-        .map(|r| AppCompatRuleItem {
-            exe_path: SharedString::from(&r.exe_path),
-            exe_name: SharedString::from(&r.exe_name),
-            disable_fse: r.disable_fse,
-            high_dpi: r.high_dpi,
-        })
-        .collect();
-    let current = window.get_appcompat_rules();
-    if let Err(items) = sync_keyed_vec_model(&current, items, |r| r.exe_path.as_str()) {
-        window.set_appcompat_rules(ModelRc::new(VecModel::from(items)));
-    }
-}
-
-fn apply_jitter_probe_to_window(
-    window: &MainWindow,
-    probe: &backend::TimerDpcProbeResult,
-    lang: AppLanguage,
-) {
-    window.set_jitter_timer_res_text(SharedString::from(probe.format_timer_res(lang)));
-    window.set_jitter_overshoot_text(SharedString::from(probe.format_overshoot(lang)));
-    window.set_jitter_p99_text(SharedString::from(probe.format_p99_jitter(lang)));
-    window.set_jitter_dpc_pct_text(SharedString::from(probe.format_dpc_pct()));
-}
-
-fn apply_bench_slots_to_window(
-    window: &MainWindow,
-    slot_a: Option<&backend::FrameBenchStats>,
-    slot_b: Option<&backend::FrameBenchStats>,
-    lang: AppLanguage,
-) {
-    if let Some(a) = slot_a {
-        window.set_bench_a_avg_fps(SharedString::from(a.format_avg_fps()));
-        window.set_bench_a_low1_fps(SharedString::from(a.format_low_1_fps()));
-        window.set_bench_a_low01_fps(SharedString::from(a.format_low_0_1_fps()));
-        window.set_bench_a_p99_ms(SharedString::from(a.format_p99_ms(lang)));
-    } else {
-        window.set_bench_a_avg_fps(SharedString::from("—"));
-        window.set_bench_a_low1_fps(SharedString::from("—"));
-        window.set_bench_a_low01_fps(SharedString::from("—"));
-        window.set_bench_a_p99_ms(SharedString::from("—"));
-    }
-    if let Some(b) = slot_b {
-        window.set_bench_b_avg_fps(SharedString::from(b.format_avg_fps()));
-        window.set_bench_b_low1_fps(SharedString::from(b.format_low_1_fps()));
-        window.set_bench_b_low01_fps(SharedString::from(b.format_low_0_1_fps()));
-        window.set_bench_b_p99_ms(SharedString::from(b.format_p99_ms(lang)));
-    } else {
-        window.set_bench_b_avg_fps(SharedString::from("—"));
-        window.set_bench_b_low1_fps(SharedString::from("—"));
-        window.set_bench_b_low01_fps(SharedString::from("—"));
-        window.set_bench_b_p99_ms(SharedString::from("—"));
-    }
-    if let (Some(a), Some(b)) = (slot_a, slot_b) {
-        let cmp = backend::compare_ab_runs(a, b, lang);
-        window.set_bench_delta_summary(SharedString::from(cmp.summary));
-        window.set_bench_delta_positive(cmp.is_positive);
-    } else {
-        window.set_bench_delta_summary(SharedString::default());
-        window.set_bench_delta_positive(true);
-    }
-}
-
-fn populate_demo_fps_lab(state: &mut UiAppState, window: &MainWindow, lang: AppLanguage) {
-    let qb = backend::build_demo_quick_boost_status(lang);
-    apply_quick_boost_status_to_window(window, &qb);
-    state.last_quick_boost_status = Some(qb);
-
-    let report = backend::build_demo_fps_advisor_report(lang);
-    apply_advisor_report_to_window(window, &report);
-    state.last_advisor_report = Some(report);
-    state.advisor_scanned_once = true;
-
-    window.set_irq_layout_summary(SharedString::from(backend::build_demo_irq_layout_summary(
-        lang,
-    )));
-    if window.get_custom_games_summary().is_empty() {
-        window.set_custom_games_summary(SharedString::from("cs2, valorant, apex"));
-    }
-    window.set_raw_mouse_1to1(true);
-    apply_appcompat_rules_to_window(window, &backend::storage_input::build_demo_appcompat_rules());
-
-    let probe = backend::build_demo_timer_dpc_probe(true);
-    apply_jitter_probe_to_window(window, &probe, lang);
-    state.last_jitter_probe = Some(probe);
-
-    let slot_a = backend::build_demo_frame_bench_stats(false);
-    let slot_b = backend::build_demo_frame_bench_stats(true);
-    apply_bench_slots_to_window(window, Some(&slot_a), Some(&slot_b), lang);
-    state.bench_slot_a = Some(slot_a);
-    state.bench_slot_b = Some(slot_b);
-    window.set_bench_duration_secs(state.bench_duration_secs as i32);
-    window.set_bench_status_text(SharedString::from(backend::tr(
-        lang,
-        "Demo A/B benchmark loaded (DXGI · CS2)",
-        "Демо A/B бенчмарк загружен (DXGI · CS2)",
-    )));
-}
-
 fn apply_tuning_to_window(window: &MainWindow, cfg: &TuningConfig) {
     window.set_auto_lock_timer_in_gaming(cfg.auto_lock_timer_in_gaming);
     window.set_auto_purge_ram_in_gaming(cfg.auto_purge_ram_in_gaming);
     window.set_auto_purge_ram_threshold_mb(cfg.auto_purge_ram_threshold_mb as i32);
-    window.set_quick_boost_auto_watch(cfg.quick_boost_auto_watch);
-    window.set_eco_qos_throttle_enabled(cfg.eco_qos_throttle_enabled);
-    window.set_custom_games_summary(SharedString::from(cfg.custom_games.join(", ")));
-    window.set_irq_affinity_enabled(cfg.irq_affinity_enabled);
-    window.set_usb_selective_suspend_off(cfg.usb_selective_suspend_off);
-    window.set_nvme_latency_off(cfg.nvme_latency_off);
-    window.set_memory_compression_off_32gb(cfg.memory_compression_off_32gb);
-    window.set_nvidia_shader_cache_10gb(cfg.nvidia_shader_cache_10gb);
 }
 
 fn apply_autostart_to_window(window: &MainWindow, st: &AutostartStatus) {
@@ -1318,26 +1118,10 @@ fn apply_language_change(
         apply_status_to_window_lang(window, &demo_st, new_lang);
         window.set_timer_locked(true);
         apply_ram_breakdown_to_window_lang(window, &backend::build_demo_ram_breakdown(), new_lang);
-        populate_demo_fps_lab(state, window, new_lang);
     } else {
         if let Ok(st_now) = backend::read_system_status_sync_lang(new_lang) {
             apply_status_to_window_lang(window, &st_now, new_lang);
         }
-        window.set_irq_layout_summary(SharedString::from(backend::preview_irq_layout_summary(
-            new_lang,
-        )));
-        let qb = backend::query_quick_boost_status(&state.runtime_root, new_lang);
-        apply_quick_boost_status_to_window(window, &qb);
-        state.last_quick_boost_status = Some(qb);
-        if let Some(ref probe) = state.last_jitter_probe {
-            apply_jitter_probe_to_window(window, probe, new_lang);
-        }
-        apply_bench_slots_to_window(
-            window,
-            state.bench_slot_a.as_ref(),
-            state.bench_slot_b.as_ref(),
-            new_lang,
-        );
         if should_poll_live_ram(
             true,
             window.window().is_minimized(),
@@ -1640,14 +1424,6 @@ pub fn run_native_app() {
         service_search: String::new(),
         services_search_cache: Vec::new(),
         logs: Vec::new(),
-        advisor_scanned_once: false,
-        last_advisor_report: None,
-        last_quick_boost_status: None,
-        last_jitter_probe: None,
-        bench_duration_secs: 15,
-        bench_slot_a: None,
-        bench_slot_b: None,
-        bench_cancel_flag: Arc::new(AtomicBool::new(false)),
     }));
 
     {
@@ -1675,9 +1451,7 @@ pub fn run_native_app() {
         if demo_mode {
             refresh_processes_model(&mut st, &window);
             refresh_services_model(&mut st, &window);
-            populate_demo_fps_lab(&mut st, &window, active_lang);
         } else {
-            window.set_bench_duration_secs(st.bench_duration_secs as i32);
             for (lvl, msg) in backend::take_startup_migration_logs() {
                 st.push_log(&window, &lvl, msg);
             }
@@ -1707,9 +1481,6 @@ pub fn run_native_app() {
             );
         }
     };
-    UI_TOAST_HOOK.with(|slot| {
-        *slot.borrow_mut() = Some(Rc::new(show_toast.clone()));
-    });
 
     let reject_if_demo = {
         let state = state.clone();
@@ -2305,153 +2076,12 @@ pub fn run_native_app() {
         }
     };
 
-    // Helper to refresh FPS Advisor asynchronously without blocking UI thread
-    let spawn_scan_fps_advisor = {
-        let weak = window.as_weak();
-        let state = state.clone();
-        move || {
-            let lang = state.lock().unwrap().lang();
-            if demo_mode {
-                if let Some(w) = weak.upgrade() {
-                    let report = backend::build_demo_fps_advisor_report(lang);
-                    apply_advisor_report_to_window(&w, &report);
-                    let mut st = state.lock().unwrap();
-                    st.last_advisor_report = Some(report);
-                    st.advisor_scanned_once = true;
-                }
-                return;
-            }
-            if let Some(w) = weak.upgrade() {
-                if w.get_advisor_scanning() {
-                    return;
-                }
-                w.set_advisor_scanning(true);
-            }
-            {
-                let mut st = state.lock().unwrap();
-                st.advisor_scanned_once = true;
-            }
-            let weak_bg = weak.clone();
-            let state_bg = state.clone();
-            std::thread::spawn(move || {
-                let report = backend::scan_fps_advisor_native(lang);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = weak_bg.upgrade() {
-                        w.set_advisor_scanning(false);
-                        apply_advisor_report_to_window(&w, &report);
-                        let mut st = state_bg.lock().unwrap();
-                        st.last_advisor_report = Some(report);
-                    }
-                });
-            });
-        }
-    };
-
-    // Optional Quick Boost auto-watch timer (3s interval, ONLY running when quick_boost_auto_watch == true)
-    let auto_watch_timer = Rc::new(slint::Timer::default());
-    let auto_watch_busy = Arc::new(AtomicBool::new(false));
-    let sync_auto_watch_timer = {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let auto_watch_timer = auto_watch_timer.clone();
-        let auto_watch_busy = auto_watch_busy.clone();
-        move || {
-            let enabled = !demo_mode && state.lock().unwrap().tuning.quick_boost_auto_watch;
-            if !enabled {
-                if auto_watch_timer.running() {
-                    auto_watch_timer.stop();
-                }
-                return;
-            }
-            if auto_watch_timer.running() {
-                return;
-            }
-            let weak_t = weak.clone();
-            let state_t = state.clone();
-            let busy_t = auto_watch_busy.clone();
-            let timer_inner = auto_watch_timer.clone();
-            auto_watch_timer.start(
-                slint::TimerMode::Repeated,
-                std::time::Duration::from_secs(3),
-                move || {
-                    let Some(w_tick) = weak_t.upgrade() else {
-                        timer_inner.stop();
-                        return;
-                    };
-                    if ALLOW_APP_EXIT.load(Ordering::SeqCst) {
-                        timer_inner.stop();
-                        return;
-                    }
-                    if busy_t
-                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_err()
-                    {
-                        return;
-                    }
-                    let (root, opts, lang) = {
-                        let st = state_t.lock().unwrap();
-                        (
-                            st.runtime_root.clone(),
-                            quick_boost_options_from_tuning(&st.tuning),
-                            st.lang(),
-                        )
-                    };
-                    let mode_now = w_tick.get_mode().to_string();
-                    let gaming_active = mode_now == "Gaming" || mode_now == "Armed";
-                    let weak_bg = weak_t.clone();
-                    let state_bg = state_t.clone();
-                    let busy_bg = busy_t.clone();
-                    std::thread::spawn(move || {
-                        let qb = backend::poll_auto_watch_tick_native(
-                            &root,
-                            &opts,
-                            gaming_active,
-                            lang,
-                        );
-                        busy_bg.store(false, Ordering::SeqCst);
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w_ui) = weak_bg.upgrade() {
-                                apply_quick_boost_status_to_window(&w_ui, &qb);
-                                state_bg.lock().unwrap().last_quick_boost_status = Some(qb);
-                            }
-                        });
-                    });
-                },
-            );
-        }
-    };
-
-    // Populate initial live FPS Lab metadata off the UI thread so startup stays instant
-    if !demo_mode {
-        let weak_init = window.as_weak();
-        let state_init = state.clone();
-        let root_init = runtime_root.clone();
-        let lang_init = active_lang;
-        std::thread::spawn(move || {
-            let qb = backend::query_quick_boost_status(&root_init, lang_init);
-            let irq_summary = backend::preview_irq_layout_summary(lang_init);
-            let raw_mouse = backend::storage_input::query_raw_mouse_1to1_active();
-            let rules = backend::storage_input::list_per_game_appcompat_rules_native();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(w) = weak_init.upgrade() {
-                    apply_quick_boost_status_to_window(&w, &qb);
-                    w.set_irq_layout_summary(SharedString::from(irq_summary));
-                    w.set_raw_mouse_1to1(raw_mouse);
-                    apply_appcompat_rules_to_window(&w, &rules);
-                    state_init.lock().unwrap().last_quick_boost_status = Some(qb);
-                }
-            });
-        });
-        sync_auto_watch_timer();
-    }
-
-    // Lazy load processes, services, autostart & FPS Advisor when switching tabs + sync RAM bar polling
+    // Lazy load processes, services & autostart when switching tabs + sync RAM bar polling
     {
         let weak = window.as_weak();
         let state = state.clone();
         let spawn_processes_refresh = spawn_processes_refresh.clone();
         let spawn_services_refresh = spawn_services_refresh.clone();
-        let spawn_scan_fps_advisor = spawn_scan_fps_advisor.clone();
         let sync_ram_polling = sync_ram_polling.clone();
         let lang_flag = current_lang.clone();
         window.on_tab_selected(move |tab_idx| {
@@ -2465,20 +2095,17 @@ pub fn run_native_app() {
             if demo_mode {
                 return;
             }
-            let (need_procs, need_svcs, need_advisor) = {
+            let (need_procs, need_svcs) = {
                 let st = state.lock().unwrap();
                 (
                     tab_idx == 1 && st.processes_snap.is_none() && !st.loading_processes,
                     tab_idx == 2 && st.services_lists.is_none() && !st.loading_services,
-                    tab_idx == 5 && !st.advisor_scanned_once,
                 )
             };
             if need_procs {
                 spawn_processes_refresh();
             } else if need_svcs {
                 spawn_services_refresh();
-            } else if need_advisor {
-                spawn_scan_fps_advisor();
             } else if tab_idx == 3 {
                 let weak_bg = weak.clone();
                 let lang_now = lang_from_flag(&lang_flag);
@@ -3668,672 +3295,6 @@ pub fn run_native_app() {
         });
     }
 
-    // FPS Lab: Quick Boost & Smart Throttling
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_toggle_quick_boost(move || {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) || w.get_quick_boost_busy() {
-                return;
-            }
-            let currently_active = w.get_quick_boost_active();
-            let mode_now = w.get_mode().to_string();
-            let gaming_active = mode_now == "Gaming" || mode_now == "Armed";
-            let (root, opts, lang) = {
-                let st = state.lock().unwrap();
-                (
-                    st.runtime_root.clone(),
-                    quick_boost_options_from_tuning(&st.tuning),
-                    st.lang(),
-                )
-            };
-            w.set_quick_boost_busy(true);
-            let weak_bg = weak.clone();
-            let state_bg = state.clone();
-            std::thread::spawn(move || {
-                let res = if currently_active {
-                    backend::disengage_quick_boost_native(&root, gaming_active, lang)
-                } else {
-                    backend::engage_quick_boost_native(&root, &opts, lang)
-                };
-                let qb = backend::query_quick_boost_status(&root, lang);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w_ui) = weak_bg.upgrade() {
-                        w_ui.set_quick_boost_busy(false);
-                        apply_quick_boost_status_to_window(&w_ui, &qb);
-                        show_toast_on_ui(&res.message, !res.success);
-                        let mut st = state_bg.lock().unwrap();
-                        st.last_quick_boost_status = Some(qb);
-                        push_action_logs(&mut st, &w_ui, &res);
-                    }
-                });
-            });
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let sync_auto_watch_timer = sync_auto_watch_timer.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_toggle_quick_boost_auto_watch(move || {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) {
-                return;
-            }
-            let updated_ok = {
-                let mut st = state.lock().unwrap();
-                let lang = st.lang();
-                let mut candidate = st.tuning.clone();
-                candidate.quick_boost_auto_watch = !candidate.quick_boost_auto_watch;
-                match backend::write_tuning_config_sync(candidate) {
-                    Ok(saved) => {
-                        let enabled = saved.quick_boost_auto_watch;
-                        st.tuning = saved;
-                        apply_tuning_to_window(&w, &st.tuning);
-                        st.push_log(
-                            &w,
-                            "info",
-                            match (enabled, lang) {
-                                (true, AppLanguage::En) => {
-                                    "Quick Boost auto-watch enabled (3s game check)."
-                                }
-                                (false, AppLanguage::En) => {
-                                    "Quick Boost auto-watch disabled (0% idle polling)."
-                                }
-                                (true, AppLanguage::Ru) => {
-                                    "Автонаблюдение Быстрого буста включено (проверка игр раз в 3 с)."
-                                }
-                                (false, AppLanguage::Ru) => {
-                                    "Автонаблюдение Быстрого буста отключено (0% опроса в простое)."
-                                }
-                            },
-                        );
-                        true
-                    }
-                    Err(e) => {
-                        apply_tuning_to_window(&w, &st.tuning);
-                        st.push_log(&w, "error", e);
-                        false
-                    }
-                }
-            };
-            if updated_ok {
-                sync_auto_watch_timer();
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_toggle_eco_qos_throttle(move || {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) {
-                return;
-            }
-            let mut st = state.lock().unwrap();
-            let lang = st.lang();
-            let mut candidate = st.tuning.clone();
-            candidate.eco_qos_throttle_enabled = !candidate.eco_qos_throttle_enabled;
-            match backend::write_tuning_config_sync(candidate) {
-                Ok(saved) => {
-                    let enabled = saved.eco_qos_throttle_enabled;
-                    st.tuning = saved;
-                    apply_tuning_to_window(&w, &st.tuning);
-                    st.push_log(
-                        &w,
-                        "info",
-                        match (enabled, lang) {
-                            (true, AppLanguage::En) => "Background EcoQoS throttling: Enabled.",
-                            (false, AppLanguage::En) => "Background EcoQoS throttling: Disabled.",
-                            (true, AppLanguage::Ru) => "EcoQoS-дросселирование фона: Вкл.",
-                            (false, AppLanguage::Ru) => "EcoQoS-дросселирование фона: Выкл.",
-                        },
-                    );
-                }
-                Err(e) => {
-                    apply_tuning_to_window(&w, &st.tuning);
-                    st.push_log(&w, "error", e);
-                }
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let show_toast = show_toast.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_add_custom_game(move |raw_exe| {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) {
-                return;
-            }
-            let stem = backend::normalize_exe_stem(raw_exe.as_str());
-            if stem.is_empty() {
-                return;
-            }
-            let mut st = state.lock().unwrap();
-            let lang = st.lang();
-            let mut candidate = st.tuning.clone();
-            if !candidate.custom_games.iter().any(|g| g == &stem) {
-                candidate.custom_games.push(stem.clone());
-            }
-            match backend::write_tuning_config_sync(candidate) {
-                Ok(saved) => {
-                    st.tuning = saved;
-                    apply_tuning_to_window(&w, &st.tuning);
-                    w.set_new_custom_game_name(SharedString::default());
-                    let msg = match lang {
-                        AppLanguage::En => format!("Added custom game exe: {stem}"),
-                        AppLanguage::Ru => format!("Добавлен процесс игры: {stem}"),
-                    };
-                    show_toast(&msg, false);
-                    st.push_log(&w, "success", msg);
-                }
-                Err(e) => {
-                    show_toast(&e, true);
-                    st.push_log(&w, "error", e);
-                }
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let show_toast = show_toast.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_remove_custom_game(move |raw_exe| {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) {
-                return;
-            }
-            let stem = backend::normalize_exe_stem(raw_exe.as_str());
-            if stem.is_empty() {
-                return;
-            }
-            let mut st = state.lock().unwrap();
-            let lang = st.lang();
-            let mut candidate = st.tuning.clone();
-            let before = candidate.custom_games.len();
-            candidate.custom_games.retain(|g| g != &stem);
-            if candidate.custom_games.len() == before {
-                return;
-            }
-            match backend::write_tuning_config_sync(candidate) {
-                Ok(saved) => {
-                    st.tuning = saved;
-                    apply_tuning_to_window(&w, &st.tuning);
-                    w.set_new_custom_game_name(SharedString::default());
-                    let msg = match lang {
-                        AppLanguage::En => format!("Removed custom game exe: {stem}"),
-                        AppLanguage::Ru => format!("Удалён процесс игры: {stem}"),
-                    };
-                    show_toast(&msg, false);
-                    st.push_log(&w, "info", msg);
-                }
-                Err(e) => {
-                    show_toast(&e, true);
-                    st.push_log(&w, "error", e);
-                }
-            }
-        });
-    }
-
-    // FPS Lab: Hardware / BIOS / Hz / Overlay Advisor
-    {
-        let spawn_scan_fps_advisor = spawn_scan_fps_advisor.clone();
-        window.on_scan_fps_advisor(move || {
-            spawn_scan_fps_advisor();
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let show_toast = show_toast.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_run_advisor_action(move |action_id| {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) {
-                return;
-            }
-            let act = action_id.to_string();
-            let (root, lang) = {
-                let st = state.lock().unwrap();
-                (st.runtime_root.clone(), st.lang())
-            };
-            if act == "toggle_mem_comp" {
-                {
-                    let mut st = state.lock().unwrap();
-                    let mut candidate = st.tuning.clone();
-                    candidate.memory_compression_off_32gb = true;
-                    match backend::write_tuning_config_sync(candidate) {
-                        Ok(saved) => {
-                            st.tuning = saved;
-                            apply_tuning_to_window(&w, &st.tuning);
-                            let msg = backend::tr(
-                                lang,
-                                "Enabled 32GB+ Memory Compression disable (applies on next Gaming Mode enable + reboot).",
-                                "Отключение сжатия памяти (32 ГБ+) включено (применится при следующем включении Gaming Mode + перезагрузке).",
-                            );
-                            show_toast(msg, false);
-                            st.push_log(&w, "info", msg);
-                        }
-                        Err(e) => {
-                            show_toast(&e, true);
-                            st.push_log(&w, "error", e);
-                        }
-                    }
-                }
-                w.set_advisor_scanning(true);
-                let weak_bg = weak.clone();
-                let state_bg = state.clone();
-                std::thread::spawn(move || {
-                    let report = backend::scan_fps_advisor_native(lang);
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w_ui) = weak_bg.upgrade() {
-                            w_ui.set_advisor_scanning(false);
-                            apply_advisor_report_to_window(&w_ui, &report);
-                            state_bg.lock().unwrap().last_advisor_report = Some(report);
-                        }
-                    });
-                });
-                return;
-            }
-            if act != "fix_hz" && act != "throttle_overlays" {
-                return;
-            }
-            w.set_advisor_scanning(true);
-            let weak_bg = weak.clone();
-            let state_bg = state.clone();
-            std::thread::spawn(move || {
-                let (res, qb_opt) = if act == "fix_hz" {
-                    (backend::fix_primary_display_max_hz_native(lang), None)
-                } else {
-                    let r = backend::throttle_heavy_overlays_only_native(&root, lang);
-                    let qb = backend::query_quick_boost_status(&root, lang);
-                    (r, Some(qb))
-                };
-                let report = backend::scan_fps_advisor_native(lang);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w_ui) = weak_bg.upgrade() {
-                        w_ui.set_advisor_scanning(false);
-                        apply_advisor_report_to_window(&w_ui, &report);
-                        show_toast_on_ui(&res.message, !res.success);
-                        let mut st = state_bg.lock().unwrap();
-                        if let Some(qb) = qb_opt {
-                            apply_quick_boost_status_to_window(&w_ui, &qb);
-                            st.last_quick_boost_status = Some(qb);
-                        }
-                        st.last_advisor_report = Some(report);
-                        push_action_logs(&mut st, &w_ui, &res);
-                    }
-                });
-            });
-        });
-    }
-
-    // FPS Lab: IRQ Affinity, Storage & Esports Input
-    macro_rules! wire_fps_tuning_toggle {
-        ($method:ident, $field:ident, $en_on:expr, $en_off:expr, $ru_on:expr, $ru_off:expr) => {{
-            let weak = window.as_weak();
-            let state = state.clone();
-            let show_toast = show_toast.clone();
-            let reject_if_demo = reject_if_demo.clone();
-            window.$method(move || {
-                let Some(w) = weak.upgrade() else { return };
-                if reject_if_demo(&w) {
-                    return;
-                }
-                let mut st = state.lock().unwrap();
-                let lang = st.lang();
-                let mut candidate = st.tuning.clone();
-                candidate.$field = !candidate.$field;
-                match backend::write_tuning_config_sync(candidate) {
-                    Ok(saved) => {
-                        let enabled = saved.$field;
-                        st.tuning = saved;
-                        apply_tuning_to_window(&w, &st.tuning);
-                        let msg = match (enabled, lang) {
-                            (true, AppLanguage::En) => $en_on,
-                            (false, AppLanguage::En) => $en_off,
-                            (true, AppLanguage::Ru) => $ru_on,
-                            (false, AppLanguage::Ru) => $ru_off,
-                        };
-                        show_toast(msg, false);
-                        st.push_log(&w, "info", msg);
-                    }
-                    Err(e) => {
-                        apply_tuning_to_window(&w, &st.tuning);
-                        show_toast(&e, true);
-                        st.push_log(&w, "error", e);
-                    }
-                }
-            });
-        }};
-    }
-    wire_fps_tuning_toggle!(
-        on_toggle_irq_affinity,
-        irq_affinity_enabled,
-        "PCI IRQ Affinity enabled (applies on next Gaming Mode cycle).",
-        "PCI IRQ Affinity disabled.",
-        "Привязка PCI IRQ включена (применится при следующем цикле Gaming Mode).",
-        "Привязка PCI IRQ отключена."
-    );
-    wire_fps_tuning_toggle!(
-        on_toggle_usb_selective_suspend,
-        usb_selective_suspend_off,
-        "USB 8000 Hz Selective Suspend off enabled (applies on next Gaming Mode cycle).",
-        "USB 8000 Hz Selective Suspend off disabled.",
-        "Отключение USB Selective Suspend (8000 Гц) включено (следующий цикл Gaming Mode).",
-        "Отключение USB Selective Suspend отключено."
-    );
-    wire_fps_tuning_toggle!(
-        on_toggle_nvme_latency,
-        nvme_latency_off,
-        "NVMe zero-latency APST off enabled (applies on next Gaming Mode cycle).",
-        "NVMe zero-latency APST off disabled.",
-        "Отключение энергосбережения NVMe (APST) включено (следующий цикл Gaming Mode).",
-        "Отключение энергосбережения NVMe (APST) отключено."
-    );
-    wire_fps_tuning_toggle!(
-        on_toggle_memory_compression_32gb,
-        memory_compression_off_32gb,
-        "32GB+ Memory Compression off enabled (applies on next Gaming Mode + reboot).",
-        "32GB+ Memory Compression off disabled.",
-        "Отключение сжатия памяти (32 ГБ+) включено (Gaming Mode + перезагрузка).",
-        "Отключение сжатия памяти (32 ГБ+) отключено."
-    );
-    wire_fps_tuning_toggle!(
-        on_toggle_nvidia_shader_cache,
-        nvidia_shader_cache_10gb,
-        "NVIDIA 10 GB shader cache enabled (applies on next Gaming Mode cycle).",
-        "NVIDIA 10 GB shader cache disabled.",
-        "Кэш шейдеров NVIDIA 10 ГБ включён (следующий цикл Gaming Mode).",
-        "Кэш шейдеров NVIDIA 10 ГБ отключён."
-    );
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_toggle_raw_mouse_1to1(move || {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) {
-                return;
-            }
-            let next = !w.get_raw_mouse_1to1();
-            let (root, lang) = {
-                let st = state.lock().unwrap();
-                (st.runtime_root.clone(), st.lang())
-            };
-            let weak_bg = weak.clone();
-            let state_bg = state.clone();
-            std::thread::spawn(move || {
-                let res = backend::storage_input::set_raw_mouse_1to1_live_native(&root, next, lang);
-                let live_active = if res.success {
-                    next
-                } else {
-                    backend::storage_input::query_raw_mouse_1to1_active()
-                };
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w_ui) = weak_bg.upgrade() {
-                        w_ui.set_raw_mouse_1to1(live_active);
-                        show_toast_on_ui(&res.message, !res.success);
-                        let mut st = state_bg.lock().unwrap();
-                        if res.success {
-                            let mut candidate = st.tuning.clone();
-                            candidate.raw_mouse_1to1 = live_active;
-                            if let Ok(saved) = backend::write_tuning_config_sync(candidate) {
-                                st.tuning = saved;
-                            }
-                        }
-                        push_action_logs(&mut st, &w_ui, &res);
-                    }
-                });
-            });
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_add_appcompat_fse_rule(move |exe_path| {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) {
-                return;
-            }
-            let raw_path = exe_path.to_string();
-            if raw_path.trim().is_empty() {
-                return;
-            }
-            let lang = state.lock().unwrap().lang();
-            let weak_bg = weak.clone();
-            let state_bg = state.clone();
-            std::thread::spawn(move || {
-                let res = backend::storage_input::set_per_game_fse_rule_native(
-                    &raw_path, true, true, lang,
-                );
-                let rules = backend::storage_input::list_per_game_appcompat_rules_native();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w_ui) = weak_bg.upgrade() {
-                        apply_appcompat_rules_to_window(&w_ui, &rules);
-                        if res.success {
-                            w_ui.set_new_appcompat_exe_path(SharedString::default());
-                        }
-                        show_toast_on_ui(&res.message, !res.success);
-                        let mut st = state_bg.lock().unwrap();
-                        push_action_logs(&mut st, &w_ui, &res);
-                    }
-                });
-            });
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        let reject_if_demo = reject_if_demo.clone();
-        window.on_remove_appcompat_fse_rule(move |exe_path| {
-            let Some(w) = weak.upgrade() else { return };
-            if reject_if_demo(&w) {
-                return;
-            }
-            let raw_path = exe_path.to_string();
-            if raw_path.trim().is_empty() {
-                return;
-            }
-            let lang = state.lock().unwrap().lang();
-            let weak_bg = weak.clone();
-            let state_bg = state.clone();
-            std::thread::spawn(move || {
-                let res = backend::storage_input::remove_per_game_fse_rule_native(&raw_path, lang);
-                let rules = backend::storage_input::list_per_game_appcompat_rules_native();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w_ui) = weak_bg.upgrade() {
-                        apply_appcompat_rules_to_window(&w_ui, &rules);
-                        show_toast_on_ui(&res.message, !res.success);
-                        let mut st = state_bg.lock().unwrap();
-                        push_action_logs(&mut st, &w_ui, &res);
-                    }
-                });
-            });
-        });
-    }
-
-    // FPS Lab: Effect Measurement (Timer/DPC Jitter Probe & In-Memory ETW A/B Bench)
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        window.on_run_timer_dpc_probe(move || {
-            let Some(w) = weak.upgrade() else { return };
-            if w.get_jitter_probing() {
-                return;
-            }
-            let lang = state.lock().unwrap().lang();
-            if demo_mode {
-                let probe = backend::build_demo_timer_dpc_probe(w.get_quick_boost_active());
-                apply_jitter_probe_to_window(&w, &probe, lang);
-                state.lock().unwrap().last_jitter_probe = Some(probe);
-                return;
-            }
-            w.set_jitter_probing(true);
-            let weak_bg = weak.clone();
-            let state_bg = state.clone();
-            std::thread::spawn(move || {
-                let res = backend::run_timer_dpc_probe_native_lang(120, lang);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w_ui) = weak_bg.upgrade() {
-                        w_ui.set_jitter_probing(false);
-                        let mut st = state_bg.lock().unwrap();
-                        match res {
-                            Ok(probe) => {
-                                apply_jitter_probe_to_window(&w_ui, &probe, lang);
-                                st.last_jitter_probe = Some(probe);
-                                st.push_log(
-                                    &w_ui,
-                                    "success",
-                                    backend::tr(
-                                        lang,
-                                        "Timer/DPC jitter probe completed (120 samples).",
-                                        "Замер джиттера таймера/DPC завершён (120 замеров).",
-                                    ),
-                                );
-                            }
-                            Err(e) => {
-                                show_toast_on_ui(&e, true);
-                                st.push_log(&w_ui, "error", e);
-                            }
-                        }
-                    }
-                });
-            });
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        window.on_set_bench_duration(move |secs| {
-            let clamped = secs.clamp(5, 120) as u32;
-            state.lock().unwrap().bench_duration_secs = clamped;
-            if let Some(w) = weak.upgrade() {
-                w.set_bench_duration_secs(clamped as i32);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        window.on_start_etw_bench(move |slot_raw| {
-            let Some(w) = weak.upgrade() else { return };
-            if w.get_bench_capturing() {
-                return;
-            }
-            let slot = slot_raw.to_string();
-            if slot != "A" && slot != "B" {
-                return;
-            }
-            let (lang, duration, cancel_flag) = {
-                let st = state.lock().unwrap();
-                (
-                    st.lang(),
-                    st.bench_duration_secs.clamp(5, 120),
-                    st.bench_cancel_flag.clone(),
-                )
-            };
-            cancel_flag.store(false, Ordering::SeqCst);
-            if demo_mode {
-                let stats = backend::build_demo_frame_bench_stats(slot == "B");
-                let mut st = state.lock().unwrap();
-                if slot == "A" {
-                    st.bench_slot_a = Some(stats);
-                } else {
-                    st.bench_slot_b = Some(stats);
-                }
-                apply_bench_slots_to_window(
-                    &w,
-                    st.bench_slot_a.as_ref(),
-                    st.bench_slot_b.as_ref(),
-                    lang,
-                );
-                w.set_bench_status_text(SharedString::from(match lang {
-                    AppLanguage::En => format!("Demo Slot {slot} captured (DXGI · CS2)"),
-                    AppLanguage::Ru => format!("Демо слот {slot} записан (DXGI · CS2)"),
-                }));
-                return;
-            }
-            w.set_bench_capturing(true);
-            w.set_bench_active_slot(SharedString::from(&slot));
-            w.set_bench_status_text(SharedString::from(match lang {
-                AppLanguage::En => format!("Capturing Slot {slot} ({duration}s)…"),
-                AppLanguage::Ru => format!("Запись слота {slot} ({duration} с)…"),
-            }));
-            let weak_bg = weak.clone();
-            let state_bg = state.clone();
-            std::thread::spawn(move || {
-                let res = backend::run_etw_present_benchmark_native(duration, &cancel_flag, lang);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w_ui) = weak_bg.upgrade() {
-                        w_ui.set_bench_capturing(false);
-                        w_ui.set_bench_active_slot(SharedString::default());
-                        let mut st = state_bg.lock().unwrap();
-                        match res {
-                            Ok(stats) => {
-                                let status = match lang {
-                                    AppLanguage::En => format!(
-                                        "Slot {slot}: {} · {} · {} frames",
-                                        stats.target_name, stats.provider_source, stats.sample_count
-                                    ),
-                                    AppLanguage::Ru => format!(
-                                        "Слот {slot}: {} · {} · {} кадров",
-                                        stats.target_name, stats.provider_source, stats.sample_count
-                                    ),
-                                };
-                                if slot == "A" {
-                                    st.bench_slot_a = Some(stats);
-                                } else {
-                                    st.bench_slot_b = Some(stats);
-                                }
-                                apply_bench_slots_to_window(
-                                    &w_ui,
-                                    st.bench_slot_a.as_ref(),
-                                    st.bench_slot_b.as_ref(),
-                                    lang,
-                                );
-                                w_ui.set_bench_status_text(SharedString::from(&status));
-                                st.push_log(&w_ui, "success", status);
-                            }
-                            Err(e) => {
-                                w_ui.set_bench_status_text(SharedString::from(&e));
-                                show_toast_on_ui(&e, true);
-                                st.push_log(&w_ui, "warn", e);
-                            }
-                        }
-                    }
-                });
-            });
-        });
-    }
-    {
-        let state = state.clone();
-        window.on_stop_etw_bench(move || {
-            state.lock().unwrap().bench_cancel_flag.store(true, Ordering::SeqCst);
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let state = state.clone();
-        window.on_clear_etw_bench(move || {
-            let mut st = state.lock().unwrap();
-            let lang = st.lang();
-            st.bench_slot_a = None;
-            st.bench_slot_b = None;
-            if let Some(w) = weak.upgrade() {
-                apply_bench_slots_to_window(&w, None, None, lang);
-                w.set_bench_status_text(SharedString::default());
-            }
-        });
-    }
-
     // Maintenance & Confirm Dialog Actions
     let run_repair_action = {
         let weak = window.as_weak();
@@ -4941,7 +3902,6 @@ pub fn run_native_app() {
                         }
                     });
                 }
-                Some(5) => spawn_scan_fps_advisor(),
                 _ => {}
             }
         }
@@ -4994,29 +3954,7 @@ pub fn run_native_app() {
     }
 
     let _ = slint::run_event_loop_until_quit();
-    auto_watch_timer.stop();
-    state
-        .lock()
-        .unwrap()
-        .bench_cancel_flag
-        .store(true, Ordering::SeqCst);
-    if !demo_mode {
-        let cur_mode = backend::read_current_mode_fast(&runtime_root);
-        if cur_mode != "Gaming"
-            && cur_mode != "Armed"
-            && backend::quick_boost_state_path(&runtime_root).exists()
-        {
-            let _ = backend::disengage_quick_boost_native(
-                &runtime_root,
-                false,
-                lang_from_flag(&current_lang),
-            );
-        }
-    }
     UI_TRAY_HOOKS.with(|slot| {
-        *slot.borrow_mut() = None;
-    });
-    UI_TOAST_HOOK.with(|slot| {
         *slot.borrow_mut() = None;
     });
 }
@@ -5493,75 +4431,30 @@ mod tests {
     }
 
     #[test]
-    fn test_fps_lab_tab_renders_in_demo_mode_bilingual() {
+    fn test_toast_overlay_stays_compact_in_bottom_right() {
         let (window, sw_window) = init_headless_window(960, 680);
         apply_fonts_to_window(&window);
-        for lang in [AppLanguage::Ru, AppLanguage::En] {
-            let mut prefs = ThemePreferences::default_with_language(lang);
-            prefs.select_theme(ThemeId::EmeraldOps);
-            apply_ui_prefs_to_window(&window, &prefs);
-            let mut st = UiAppState {
-                runtime_root: PathBuf::new(),
-                demo_mode: true,
-                demo_read_root: None,
-                theme_prefs: prefs,
-                saved_full_size: None,
-                tuning: TuningConfig::default(),
-                latest_update_info: None,
-                processes_snap: None,
-                services_lists: None,
-                session_started_at: None,
-                last_session_duration_secs: None,
-                clean_rollback_done: false,
-                loading_processes: false,
-                loading_services: false,
-                toggling_autostart: false,
-                cleaning_ram: false,
-                process_filter: "all".to_string(),
-                process_search: String::new(),
-                process_show_os_core: false,
-                service_filter: "all".to_string(),
-                service_search: String::new(),
-                services_search_cache: Vec::new(),
-                logs: Vec::new(),
-                advisor_scanned_once: false,
-                last_advisor_report: None,
-                last_quick_boost_status: None,
-                last_jitter_probe: None,
-                bench_duration_secs: 15,
-                bench_slot_a: None,
-                bench_slot_b: None,
-                bench_cancel_flag: Arc::new(AtomicBool::new(false)),
-            };
-            populate_demo_fps_lab(&mut st, &window, lang);
-            window.set_demo_mode(true);
-            window.set_mini_hud(false);
-            window.set_active_tab(5);
-            assert!(window.get_quick_boost_active());
-            assert!(window.get_advisor_items().row_count() >= 5);
-            assert!(window.get_appcompat_rules().row_count() >= 1);
-            assert!(!window.get_bench_delta_summary().is_empty());
-            window.set_toast_text(SharedString::default());
-            let (base_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
-            window.set_toast_is_error(false);
-            window.set_toast_text(SharedString::from(match lang {
-                AppLanguage::Ru => "Демо-режим: системные изменения отключены",
-                AppLanguage::En => "Demo mode: system changes are disabled",
-            }));
-            let (toast_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
-            let top_diff = (0..(960usize * 520))
-                .filter(|&i| base_pixels[i] != toast_pixels[i])
-                .count();
-            assert_eq!(top_diff, 0, "toast overlay must not cover upper window ({lang:?})");
-            let bottom_right_diff = (580usize..650)
-                .flat_map(|y| (500usize..950).map(move |x| y * 960 + x))
-                .filter(|&i| base_pixels[i] != toast_pixels[i])
-                .count();
-            assert!(
-                bottom_right_diff > 500,
-                "toast overlay must render visibly in bottom-right corner ({lang:?})"
-            );
-            window.set_toast_text(SharedString::default());
-        }
+        let prefs = ThemePreferences::default_with_language(AppLanguage::Ru);
+        apply_ui_prefs_to_window(&window, &prefs);
+        window.set_active_tab(0);
+        window.set_mini_hud(false);
+        window.set_toast_text(SharedString::default());
+        let (base_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
+        window.set_toast_is_error(false);
+        window.set_toast_text(SharedString::from("Демо-режим: системные изменения отключены"));
+        let (toast_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
+        let top_diff = (0..(960usize * 520))
+            .filter(|&i| base_pixels[i] != toast_pixels[i])
+            .count();
+        assert_eq!(top_diff, 0, "toast overlay must not cover upper window");
+        let bottom_right_diff = (580usize..650)
+            .flat_map(|y| (500usize..950).map(move |x| y * 960 + x))
+            .filter(|&i| base_pixels[i] != toast_pixels[i])
+            .count();
+        assert!(
+            bottom_right_diff > 500,
+            "toast overlay must render visibly in bottom-right corner"
+        );
+        window.set_toast_text(SharedString::default());
     }
 }

@@ -23,11 +23,6 @@ export component MiniHudView inherits Rectangle {
     in property <string> ram-total-label: "—";
     in property <bool> is-purging-ram: false;
 
-    in property <bool> quick-boost-active: false;
-    in property <bool> quick-boost-busy: false;
-    in property <string> active-game-label: "";
-    in property <int> throttled-apps-count: 0;
-
     callback drag-window();
     callback toggle-mini-hud();
     callback minimize-window();
@@ -37,7 +32,6 @@ export component MiniHudView inherits Rectangle {
     callback toggle-timer-lock();
     callback unlock-timer();
     callback clean-ram();
-    callback toggle-quick-boost();
 
     background: ThemeTokens.bg-app;
 
@@ -269,14 +263,11 @@ export component MiniHudView inherits Rectangle {
             }
         }
 
-        // 2. Tactical HUD Body (fits cleanly in 388x248px & 380x240px min, zero scrollbars)
+        // 2. Tactical HUD Body (padding: 10px, spacing: 8px, zero scrollbars)
         VerticalLayout {
             vertical-stretch: 1;
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-top: 8px;
-            padding-bottom: 8px;
-            spacing: 6px;
+            padding: 10px;
+            spacing: 8px;
 
             // Card A: Primary Mode Action + 0.500 ms Timer Lock Pill
             SurfaceCard {
@@ -287,9 +278,9 @@ export component MiniHudView inherits Rectangle {
                 VerticalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
-                    spacing: 5px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 7px;
                     alignment: center;
 
                     HorizontalLayout {
@@ -321,7 +312,7 @@ export component MiniHudView inherits Rectangle {
                         // Primary Mode Button
                         Rectangle {
                             horizontal-stretch: 1;
-                            height: 32px;
+                            height: 34px;
                             border-radius: 4px;
                             background: root.is-busy ? ThemeTokens.bg-elevated : ((root.mode == "Gaming" || root.mode == "Armed") ? (mode-ta.has-hover ? ThemeTokens.status-danger-solid-hover : ThemeTokens.status-danger-solid) : (mode-ta.pressed ? ThemeTokens.accent-solid-active : (mode-ta.has-hover ? ThemeTokens.accent-solid-hover : ThemeTokens.accent-solid)));
                             border-width: mode-fs.has-focus ? 2px : 1px;
@@ -375,8 +366,8 @@ export component MiniHudView inherits Rectangle {
 
                         // 0.500 ms Timer Lock Pill Button
                         Rectangle {
-                            height: 32px;
-                            border-radius: 16px;
+                            height: 34px;
+                            border-radius: 17px;
                             background: root.timer-locked ? (tmr-ta.pressed ? ThemeTokens.bg-active : (tmr-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.status-active-soft)) : (tmr-ta.pressed ? ThemeTokens.bg-active : (tmr-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.bg-elevated));
                             border-width: 1px;
                             border-color: tmr-fs.has-focus ? ThemeTokens.focus-ring : (root.timer-locked ? ThemeTokens.status-active-border : (tmr-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle));
@@ -439,113 +430,6 @@ export component MiniHudView inherits Rectangle {
                 }
             }
 
-            // Card A2: Compact Quick Boost (No Reboot) Pill Strip
-            SurfaceCard {
-                height: 32px;
-                force-hud: true;
-                stroke-color: root.quick-boost-active ? ThemeTokens.status-active-border : ThemeTokens.border-subtle;
-
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 8px;
-                    spacing: 6px;
-
-                    VerticalLayout {
-                        alignment: center;
-                        IconBolt {
-                            size: 12px;
-                            filled: root.quick-boost-active;
-                            color: root.quick-boost-active ? ThemeTokens.status-active-text : ThemeTokens.accent-text;
-                        }
-                    }
-
-                    Text {
-                        text: ThemeTokens.is-en ? "Quick Boost" : "Быстрый буст";
-                        font-size: 11px;
-                        font-weight: 600;
-                        color: ThemeTokens.text-primary;
-                        vertical-alignment: center;
-                    }
-
-                    Text {
-                        horizontal-stretch: 1;
-                        text: root.active-game-label != "" ? ("· " + root.active-game-label) : (
-                            root.quick-boost-active ? (
-                                "· EcoQoS: " + root.throttled-apps-count
-                            ) : (
-                                ThemeTokens.is-en ? "· no reboot" : "· без ребута"
-                            )
-                        );
-                        font-family: ThemeTokens.font-mono;
-                        font-size: 10px;
-                        font-weight: 500;
-                        color: root.quick-boost-active ? ThemeTokens.status-active-text : ThemeTokens.text-muted;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            height: 22px;
-                            border-radius: 11px;
-                            opacity: root.quick-boost-busy ? 0.6 : 1.0;
-                            background: root.quick-boost-active ? (mhqb-ta.pressed ? ThemeTokens.bg-active : (mhqb-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.status-active-soft)) : (mhqb-ta.pressed ? ThemeTokens.bg-active : (mhqb-ta.has-hover ? ThemeTokens.bg-hover : ThemeTokens.accent-soft));
-                            border-width: 1px;
-                            border-color: mhqb-fs.has-focus ? ThemeTokens.focus-ring : (root.quick-boost-active ? ThemeTokens.status-active-border : ThemeTokens.accent-border);
-
-                            mhqb-fs := FocusScope {
-                                enabled: !root.quick-boost-busy;
-                                key-pressed(event) => {
-                                    if (event.text == " " || event.text == "\n" || event.text == Key.Return) {
-                                        root.toggle-quick-boost();
-                                        return accept;
-                                    }
-                                    return reject;
-                                }
-
-                                mhqb-ta := TouchArea {
-                                    enabled: !root.quick-boost-busy;
-                                    mouse-cursor: !root.quick-boost-busy ? pointer : default;
-                                    accessible-role: button;
-                                    accessible-label: root.quick-boost-active ? (ThemeTokens.is-en ? "Disable Quick Boost" : "Отключить быстрый буст") : (ThemeTokens.is-en ? "Enable Quick Boost" : "Включить быстрый буст");
-                                    clicked => {
-                                        mhqb-fs.focus();
-                                        root.toggle-quick-boost();
-                                    }
-                                }
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 4px;
-                                alignment: center;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 5px;
-                                        height: 5px;
-                                        border-radius: 2.5px;
-                                        background: root.quick-boost-active ? ThemeTokens.status-active-text : ThemeTokens.accent-text;
-                                    }
-                                }
-
-                                Text {
-                                    text: root.quick-boost-busy ? "…" : (root.quick-boost-active ? (ThemeTokens.is-en ? "ON" : "ВКЛ") : (ThemeTokens.is-en ? "BOOST" : "БУСТ"));
-                                    font-family: ThemeTokens.font-mono;
-                                    font-size: 9.5px;
-                                    font-weight: 700;
-                                    color: root.quick-boost-active ? ThemeTokens.status-active-text : ThemeTokens.accent-text;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             // Card B: Live RAM & Standby Cache Compact Bar
             SurfaceCard {
                 vertical-stretch: 1;
@@ -554,8 +438,8 @@ export component MiniHudView inherits Rectangle {
                 VerticalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
+                    padding-top: 9px;
+                    padding-bottom: 9px;
                     alignment: center;
 
                     RamStandbyBar {

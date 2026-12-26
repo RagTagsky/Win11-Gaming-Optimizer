@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.1.0.
+    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.1.1.
     Terminates running instances, compiles native Rust/Slint release via cargo build --release,
     populates .bin/UltraGamingMode.exe and root UltraGamingMode.exe, packages native
     UltraGamingMode-Setup.exe (NSIS) and UltraGamingMode.msi (WiX), and writes SHA256SUMS.txt.
@@ -9,7 +9,7 @@
 param(
     [switch]$SkipBuild,
     [switch]$CreateGhRelease,
-    [string]$Tag = "v5.1.0"
+    [string]$Tag = "v5.1.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,7 +29,7 @@ if (-not (Test-Path $binDir)) {
 
 $cleanVersion = ($Tag -replace '^[vV]', '')
 if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
-    $cleanVersion = "5.1.0"
+    $cleanVersion = "5.1.1"
 }
 
 Write-Host "=====================================================" -ForegroundColor Cyan
@@ -193,14 +193,12 @@ if ($hashLines.Count -gt 0) {
 # 7. Optional GitHub Release creation/update
 if ($CreateGhRelease) {
     $notesList = [System.Collections.Generic.List[string]]::new()
-    $notesList.Add(([regex]::Unescape('- \u041d\u043e\u0432\u0430\u044f \u0432\u043a\u043b\u0430\u0434\u043a\u0430 \u00abFPS \u041b\u0430\u0431\u00bb (RU / EN): \u0431\u044b\u0441\u0442\u0440\u044b\u0439 \u0440\u0435\u0436\u0438\u043c \u0431\u0435\u0437 \u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0438 (\u043f\u0440\u0438\u043e\u0440\u0438\u0442\u0435\u0442 High, \u0442\u0430\u0439\u043c\u0435\u0440 0.500 \u043c\u0441 \u0441\u0442\u0440\u043e\u0433\u043e \u043d\u0430 \u0432\u0440\u0435\u043c\u044f \u0438\u0433\u0440\u044b, Standby purge \u043f\u043e \u043f\u043e\u0440\u043e\u0433\u0443 15%) \u0438 \u0443\u043c\u043d\u044b\u0439 EcoQoS + \u043f\u0440\u0438\u0432\u044f\u0437\u043a\u0430 \u0444\u043e\u043d\u0430 \u043a \u0432\u0442\u043e\u0440\u0438\u0447\u043d\u044b\u043c/E-\u044f\u0434\u0440\u0430\u043c \u0441 \u0437\u0430\u0449\u0438\u0442\u043e\u0439 OBS, Zapret \u0438 \u0430\u043d\u0442\u0438\u0447\u0438\u0442\u043e\u0432')))
-    $notesList.Add(([regex]::Unescape('- \u0420\u0430\u0437\u043d\u043e\u0441 \u043f\u0440\u0435\u0440\u044b\u0432\u0430\u043d\u0438\u0439 PCIe IRQ Affinity (DevicePolicy = 4, \u0432\u043d\u0435 Core 0), \u043e\u0442\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 USB Selective Suspend / Root Hub, NVMe APST, Memory Compression (\u0441\u0442\u0440\u043e\u0433\u043e \u043f\u0440\u0438 >= 32 \u0413\u0411 \u041e\u0417\u0423), per-game FSE (AppCompatFlags) \u0438 \u0436\u0438\u0432\u043e\u0439 \u00abRaw Mouse 1:1\u00bb')))
-    $notesList.Add(([regex]::Unescape('- \u0414\u0438\u0430\u0433\u043d\u043e\u0441\u0442\u0438\u043a\u0430 \u043f\u043e\u0442\u0435\u0440\u044c FPS (\u0433\u0435\u0440\u0446\u043e\u0432\u043a\u0430 \u043c\u043e\u043d\u0438\u0442\u043e\u0440\u0430 + \u0444\u0438\u043a\u0441 \u0432 1 \u043a\u043b\u0438\u043a, SMBIOS XMP/EXPO \u0438 Dual-Channel, \u043b\u0438\u043d\u0438\u0438 PCIe, ReBAR/SAM, \u043e\u0432\u0435\u0440\u043b\u0435\u0438, \u043a\u044d\u0448 \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432), \u0437\u043e\u043d\u0434 \u0434\u0436\u0438\u0442\u0442\u0435\u0440\u0430 \u0442\u0430\u0439\u043c\u0435\u0440\u0430/DPC \u0438 in-memory ETW PresentMon A/B \u0431\u0435\u043d\u0447\u043c\u0430\u0440\u043a')))
-    $notesList.Add(([regex]::Unescape('- \u0418\u0441\u043f\u0440\u0430\u0432\u043b\u0435\u043d \u0440\u0430\u0437\u043c\u0435\u0440 \u0432\u0441\u043f\u043b\u044b\u0432\u0430\u044e\u0449\u0438\u0445 \u0443\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u0439 ToastOverlay \u0432 Slint (\u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0442\u0438\u0435 \u043e\u043a\u043d\u0430 \u0432 \u0434\u0435\u043c\u043e-\u0440\u0435\u0436\u0438\u043c\u0435 \u0438 \u043f\u0440\u0438 \u043a\u043b\u0438\u043a\u0430\u0445 \u043f\u043e \u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0430\u0442\u0435\u043b\u044f\u043c); \u0434\u043e\u0431\u0430\u0432\u043b\u0435\u043d\u043e \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 \u0441\u043d\u0438\u043c\u043a\u043e\u0432 \u0434\u043e \u043c\u0443\u0442\u0430\u0446\u0438\u0439 \u0440\u0435\u0435\u0441\u0442\u0440\u0430 \u0438 \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u0432')))
-    $notesList.Add("- New bilingual FPS Lab tab (RU / EN): no-reboot Quick Boost (High priority, 0.500 ms timer scoped to gameplay, 15% Standby purge) plus smart EcoQoS & E-core/CCD affinity throttling for background apps (OBS, Zapret, and anti-cheats protected)")
-    $notesList.Add("- PCIe IRQ Affinity pinning (DevicePolicy = 4, off Core 0), USB Selective Suspend / Root Hub power off, NVMe APST latency tuning, Memory Compression toggle (>= 32 GB RAM guard), per-game FSE (AppCompatFlags), and live Raw Mouse 1:1")
-    $notesList.Add("- Native FPS bottleneck advisor (monitor refresh rate check + 1-click max Hz fix, SMBIOS XMP/EXPO & Dual-Channel, PCIe link width, ReBAR/SAM, heavy overlays, shader cache), timer/DPC jitter probe, and in-memory ETW PresentMon A/B benchmark")
-    $notesList.Add("- Fixed Slint ToastOverlay expanding across the whole window, and hardened pre-mutation snapshot persistence and rollback guards (93/93 tests passing)")
+    $notesList.Add(([regex]::Unescape('- \u0412\u043e\u0437\u0432\u0440\u0430\u0449\u0451\u043d \u0447\u0438\u0441\u0442\u044b\u0439 \u043e\u0434\u043d\u043e\u043a\u043d\u043e\u043f\u043e\u0447\u043d\u044b\u0439 \u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441 (5 \u0432\u043a\u043b\u0430\u0434\u043e\u043a): \u0443\u0434\u0430\u043b\u0435\u043d\u044b \u00abFPS \u041b\u0430\u0431\u00bb, \u0432\u0442\u043e\u0440\u043e\u0439 \u0431\u0443\u0441\u0442 \u0431\u0435\u0437 \u0440\u0435\u0431\u0443\u0442\u0430, \u0430\u0432\u0442\u043e-\u0434\u0435\u043c\u043e\u043d EcoQoS, \u0447\u0435\u043a\u043b\u0438\u0441\u0442 \u0438 \u0432\u0441\u0442\u0440\u043e\u0435\u043d\u043d\u044b\u0439 ETW-\u0431\u0435\u043d\u0447\u043c\u0430\u0440\u043a (~9 000 \u0441\u0442\u0440\u043e\u043a \u043b\u0438\u0448\u043d\u0435\u0433\u043e \u043a\u043e\u0434\u0430)')))
+    $notesList.Add(([regex]::Unescape('- \u0412\u0441\u0435 \u0440\u0435\u0430\u043b\u044c\u043d\u044b\u0435 \u0440\u0435\u0431\u0443\u0442\u043d\u044b\u0435 \u043e\u043f\u0442\u0438\u043c\u0438\u0437\u0430\u0446\u0438\u0438 FPS \u0438 1% low \u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u044b \u0438 \u0440\u0430\u0431\u043e\u0442\u0430\u044e\u0442 \u043c\u043e\u043b\u0447\u0430 \u0432\u043d\u0443\u0442\u0440\u0438 \u043a\u043d\u043e\u043f\u043a\u0438 \u00ab\u0418\u0433\u0440\u043e\u0432\u043e\u0439 \u0440\u0435\u0436\u0438\u043c\u00bb \u0441 \u043f\u043e\u043b\u043d\u044b\u043c \u043e\u0442\u043a\u0430\u0442\u043e\u043c: \u0440\u0430\u0437\u043d\u043e\u0441 \u043f\u0440\u0435\u0440\u044b\u0432\u0430\u043d\u0438\u0439 PCIe IRQ Affinity (DevicePolicy = 4, \u0432\u043d\u0435 Core 0), USB Selective Suspend / Root Hub off, NVMe APST (0 \u043c\u0441) \u0438 Memory Compression (\u0441\u0442\u0440\u043e\u0433\u043e \u043f\u0440\u0438 >= 32 \u0413\u0411 \u041e\u0417\u0423)')))
+    $notesList.Add(([regex]::Unescape('- \u0421\u043e\u0445\u0440\u0430\u043d\u0451\u043d \u0444\u0438\u043a\u0441 ToastOverlay \u0438 \u0430\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u0430\u044f \u043e\u0447\u0438\u0441\u0442\u043a\u0430 tuning.json \u043e\u0431\u0440\u0430\u0442\u043d\u043e \u043a \u0447\u0438\u0441\u0442\u043e\u0439 3-\u043a\u043b\u044e\u0447\u0435\u0432\u043e\u0439 \u0441\u0445\u0435\u043c\u0435 AAA \u043f\u0440\u0438 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0438 \u0441 v5.1.0')))
+    $notesList.Add("- Restored the clean single-button 5-tab UI: removed FPS Lab, no-reboot Quick Boost, EcoQoS daemon, hardware checklist, and ETW benchmark (~9,000 lines of UI/daemon bloat cut)")
+    $notesList.Add("- Kept all real reboot-mode FPS & 1% low optimizations running silently inside the single Gaming Mode button with full rollback: PCIe IRQ Affinity (DevicePolicy = 4, off Core 0), USB Selective Suspend / Root Hub off, NVMe APST (0 ms), and Memory Compression (>= 32 GB RAM guard)")
+    $notesList.Add("- Preserved the ToastOverlay sizing fix and automatic migration of tuning.json back to the clean 3-key AAA schema when upgrading from v5.1.0")
     $notesList.Add("")
     $notesList.Add(([regex]::Unescape('### \u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u043e SHA-256 \u043d\u0430 VirusTotal / VirusTotal SHA-256 Lookup')))
     foreach ($vt in $vtLines) {

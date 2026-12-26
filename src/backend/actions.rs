@@ -71,11 +71,11 @@ fn run_enable_gaming_mode_native_sync(
         .map(|item| item.name.clone())
         .collect();
     let storage_opts = storage_input::StorageInputApplyOptions {
-        usb_selective_suspend_off: tuning.usb_selective_suspend_off,
-        nvme_latency_off: tuning.nvme_latency_off,
-        memory_compression_off_32gb: tuning.memory_compression_off_32gb,
-        nvidia_shader_cache_10gb: tuning.nvidia_shader_cache_10gb,
-        raw_mouse_1to1: tuning.raw_mouse_1to1,
+        usb_selective_suspend_off: true,
+        nvme_latency_off: true,
+        memory_compression_off_32gb: true,
+        nvidia_shader_cache_10gb: true,
+        raw_mouse_1to1: false,
     };
     let res = state_engine::enable_gaming_mode_with_options_native(
         root,
@@ -86,7 +86,7 @@ fn run_enable_gaming_mode_native_sync(
         &procs.blacklist_processes,
         &procs.protected_startup_names,
         GAMING_INPUT_QUEUE_SIZE,
-        tuning.irq_affinity_enabled,
+        true,
         &storage_opts,
         lang,
     );
@@ -102,23 +102,13 @@ fn run_restore_gaming_mode_native_sync(
     scope: RestoreScope,
     lang: AppLanguage,
 ) -> Result<ActionResult, String> {
-    let mut res = state_engine::restore_gaming_mode_native(
+    state_engine::restore_gaming_mode_native(
         root,
         scope,
         detect_gaming_gpu_vendor(),
         &read_gaming_whitelist_svcs(root),
         lang,
-    );
-    if scope == RestoreScope::All && live_boost::quick_boost_state_path(root).exists() {
-        let qb_res = live_boost::disengage_quick_boost_native(root, false, lang);
-        if let Ok(ref mut r) = res {
-            if !qb_res.success {
-                r.success = false;
-            }
-            r.log_entries.extend(qb_res.log_entries);
-        }
-    }
-    res
+    )
 }
 
 pub fn run_execute_mode_action_sync_lang(
@@ -938,34 +928,17 @@ fn run_native_engine_verification_report(root: &Path) -> (String, bool) {
         "Critical OS, self, anti-cheat, and Zapret processes are protected",
     );
 
-    // 5. tuning.json schema & threshold bounds (supports legacy 3-key and full FPS Lab schema)
+    // 5. tuning.json schema & threshold bounds
     let tuning_valid = std::fs::read_to_string(cfg_dir.join("tuning.json"))
         .ok()
-        .and_then(|raw| {
-            let parsed_cfg = serde_json::from_str::<TuningConfig>(&raw).ok()?;
-            let v = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| {
             let obj = v.as_object()?;
             let lock_ok = obj.get("AutoLockTimerInGaming")?.is_boolean();
             let purge_ok = obj.get("AutoPurgeRamInGaming")?.is_boolean();
             let thr = obj.get("AutoPurgeRamThresholdMB")?.as_u64()?;
-            const ALLOWED_KEYS: &[&str] = &[
-                "AutoLockTimerInGaming",
-                "AutoPurgeRamInGaming",
-                "AutoPurgeRamThresholdMB",
-                "QuickBoostAutoWatch",
-                "EcoQosThrottleEnabled",
-                "CustomGames",
-                "IrqAffinityEnabled",
-                "UsbSelectiveSuspendOff",
-                "NvmeLatencyOff",
-                "MemoryCompressionOff32GB",
-                "NvidiaShaderCache10GB",
-                "RawMouse1To1",
-            ];
-            let keys_ok = obj.keys().all(|k| ALLOWED_KEYS.contains(&k.as_str()));
-            let _ = parsed_cfg;
             Some(
-                keys_ok
+                obj.len() == 3
                     && lock_ok
                     && purge_ok
                     && (MIN_AUTO_PURGE_RAM_THRESHOLD_MB as u64

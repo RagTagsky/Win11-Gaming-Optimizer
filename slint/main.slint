@@ -6,11 +6,10 @@ import { ProcessesView, ProcessRowItem } from "processes.slint";
 import { ServicesView, ServiceRowItem, FeaturePackItem } from "services.slint";
 import { SettingsView } from "settings.slint";
 import { MaintenanceView } from "maintenance.slint";
-import { FpsLabView, AdvisorCheckItem, AppCompatRuleItem } from "fps_lab.slint";
 import { AboutOverlay } from "preview_about.slint";
 import { LogConsole, LogRowItem, TooltipOverlay, ConfirmDialogOverlay, ToastOverlay } from "dialogs.slint";
 
-export { ThemeTokens, ThemeCardItem, ProcessRowItem, ServiceRowItem, FeaturePackItem, LogRowItem, AdvisorCheckItem, AppCompatRuleItem }
+export { ThemeTokens, ThemeCardItem, ProcessRowItem, ServiceRowItem, FeaturePackItem, LogRowItem }
 
 component NavTabItem inherits Rectangle {
     in property <string> label;
@@ -198,56 +197,6 @@ export component MainWindow inherits Window {
     in-out property <string> repair-status-text: "";
     in-out property <bool> repair-status-is-error: false;
 
-    // FPS Lab: Quick Boost & Smart Throttling
-    in-out property <bool> quick-boost-active: false;
-    in-out property <bool> quick-boost-busy: false;
-    in-out property <bool> quick-boost-auto-watch: false;
-    in-out property <bool> eco-qos-throttle-enabled: true;
-    in-out property <string> quick-boost-status-text: "";
-    in-out property <string> active-game-label: "";
-    in-out property <string> cpu-topology-label: "";
-    in-out property <int> throttled-apps-count: 0;
-    in-out property <string> custom-games-summary: "";
-    in-out property <string> new-custom-game-name: "";
-
-    // FPS Lab: Hardware / BIOS / Hz / Overlay Advisor
-    in-out property <[AdvisorCheckItem]> advisor-items: [];
-    in-out property <bool> advisor-scanning: false;
-    in-out property <int> advisor-warn-count: 0;
-    in-out property <string> advisor-summary-badge: "";
-
-    // FPS Lab: IRQ Affinity, Storage & Esports Input
-    in-out property <bool> irq-affinity-enabled: true;
-    in-out property <string> irq-layout-summary: "";
-    in-out property <bool> usb-selective-suspend-off: true;
-    in-out property <bool> nvme-latency-off: true;
-    in-out property <bool> memory-compression-off-32gb: true;
-    in-out property <bool> nvidia-shader-cache-10gb: true;
-    in-out property <bool> raw-mouse-1to1: false;
-    in-out property <[AppCompatRuleItem]> appcompat-rules: [];
-    in-out property <string> new-appcompat-exe-path: "";
-
-    // FPS Lab: Effect Measurement (Timer/DPC & ETW A/B Bench)
-    in-out property <bool> jitter-probing: false;
-    in-out property <string> jitter-timer-res-text: "—";
-    in-out property <string> jitter-overshoot-text: "—";
-    in-out property <string> jitter-p99-text: "—";
-    in-out property <string> jitter-dpc-pct-text: "—";
-    in-out property <bool> bench-capturing: false;
-    in-out property <string> bench-active-slot: "";
-    in-out property <int> bench-duration-secs: 15;
-    in-out property <string> bench-status-text: "";
-    in-out property <string> bench-a-avg-fps: "—";
-    in-out property <string> bench-a-low1-fps: "—";
-    in-out property <string> bench-a-low01-fps: "—";
-    in-out property <string> bench-a-p99-ms: "—";
-    in-out property <string> bench-b-avg-fps: "—";
-    in-out property <string> bench-b-low1-fps: "—";
-    in-out property <string> bench-b-low01-fps: "—";
-    in-out property <string> bench-b-p99-ms: "—";
-    in-out property <string> bench-delta-summary: "";
-    in-out property <bool> bench-delta-positive: true;
-
     // Logs, Tooltip & Confirm Dialog State
     in-out property <[LogRowItem]> logs: [];
     in-out property <int> log-count: 0;
@@ -338,28 +287,6 @@ export component MainWindow inherits Window {
     callback copy-logs();
     callback clear-logs();
 
-    // FPS Lab & Quick Boost Callbacks
-    callback toggle-quick-boost();
-    callback toggle-quick-boost-auto-watch();
-    callback toggle-eco-qos-throttle();
-    callback add-custom-game(string);
-    callback remove-custom-game(string);
-    callback scan-fps-advisor();
-    callback run-advisor-action(string);
-    callback toggle-irq-affinity();
-    callback toggle-usb-selective-suspend();
-    callback toggle-nvme-latency();
-    callback toggle-memory-compression-32gb();
-    callback toggle-nvidia-shader-cache();
-    callback toggle-raw-mouse-1to1();
-    callback add-appcompat-fse-rule(string);
-    callback remove-appcompat-fse-rule(string);
-    callback run-timer-dpc-probe();
-    callback set-bench-duration(int);
-    callback start-etw-bench(string);
-    callback stop-etw-bench();
-    callback clear-etw-bench();
-
     public function focus-root() { root-fs.focus(); }
 
     // Root keyboard scope for modal dismissal (Escape / Return), F10 Mini HUD, and F5 refresh
@@ -407,10 +334,6 @@ export component MainWindow inherits Window {
                     root.refresh-services();
                     return accept;
                 }
-                if (root.active-tab == 5) {
-                    root.scan-fps-advisor();
-                    return accept;
-                }
             }
             return reject;
         }
@@ -448,10 +371,6 @@ export component MainWindow inherits Window {
         ram-free-label: root.ram-free-label;
         ram-total-label: root.ram-total-label;
         is-purging-ram: root.is-purging-ram;
-        quick-boost-active: root.quick-boost-active;
-        quick-boost-busy: root.quick-boost-busy;
-        active-game-label: root.active-game-label;
-        throttled-apps-count: root.throttled-apps-count;
 
         drag-window => { root.drag-window(); }
         toggle-mini-hud => { root.toggle-mini-hud(); }
@@ -462,7 +381,6 @@ export component MainWindow inherits Window {
         toggle-timer-lock => { root.toggle-timer-lock(); }
         unlock-timer => { root.unlock-timer(); }
         clean-ram => { root.clean-ram(); }
-        toggle-quick-boost => { root.toggle-quick-boost(); }
     }
 
     if !root.mini-hud : VerticalLayout {
@@ -581,19 +499,6 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-
-                VerticalLayout {
-                    alignment: center;
-                    NavTabItem {
-                        label: ThemeTokens.is-en ? "FPS Lab" : "FPS Лаб";
-                        badge-count: root.advisor-warn-count > 0 ? root.advisor-warn-count : -1;
-                        active: root.active-tab == 5;
-                        clicked => {
-                            root.active-tab = 5;
-                            root.tab-selected(5);
-                        }
-                    }
-                }
             }
         }
 
@@ -634,19 +539,9 @@ export component MainWindow inherits Window {
                 disabled-services-count: root.disabled-services-count;
                 disabled-processes-count: root.disabled-processes-count;
                 show-star-banner: root.show-star-banner;
-                quick-boost-active: root.quick-boost-active;
-                quick-boost-busy: root.quick-boost-busy;
-                quick-boost-status-text: root.quick-boost-status-text;
-                active-game-label: root.active-game-label;
-                throttled-apps-count: root.throttled-apps-count;
 
                 toggle-mode => { root.toggle-mode(); }
                 finish-pending-restore => { root.finish-pending-restore(); }
-                toggle-quick-boost => { root.toggle-quick-boost(); }
-                open-fps-lab => {
-                    root.active-tab = 5;
-                    root.tab-selected(5);
-                }
                 reboot-pc => {
                     root.confirm-title = ThemeTokens.is-en ? "Reboot PC?" : "Перезагрузить компьютер?";
                     root.confirm-description = ThemeTokens.is-en ? "The system will reboot in 2 seconds. Any unsaved work in open applications will be lost." : "Система выполнит перезагрузку через 2 секунды. Все несохранённые данные в открытых программах будут потеряны.";
@@ -795,77 +690,6 @@ export component MainWindow inherits Window {
                     root.pending-confirm-action = kind;
                     root.confirm-visible = true;
                 }
-            }
-
-            if root.active-tab == 5 : FpsLabView {
-                width: 100%;
-                height: 100%;
-                quick-boost-active: root.quick-boost-active;
-                quick-boost-busy: root.quick-boost-busy;
-                quick-boost-auto-watch: root.quick-boost-auto-watch;
-                eco-qos-throttle-enabled: root.eco-qos-throttle-enabled;
-                quick-boost-status-text: root.quick-boost-status-text;
-                active-game-label: root.active-game-label;
-                cpu-topology-label: root.cpu-topology-label;
-                throttled-apps-count: root.throttled-apps-count;
-                custom-games-summary: root.custom-games-summary;
-                new-custom-game-name <=> root.new-custom-game-name;
-
-                advisor-items: root.advisor-items;
-                advisor-scanning: root.advisor-scanning;
-                advisor-warn-count: root.advisor-warn-count;
-                advisor-summary-badge: root.advisor-summary-badge;
-
-                irq-affinity-enabled: root.irq-affinity-enabled;
-                irq-layout-summary: root.irq-layout-summary;
-                usb-selective-suspend-off: root.usb-selective-suspend-off;
-                nvme-latency-off: root.nvme-latency-off;
-                memory-compression-off-32gb: root.memory-compression-off-32gb;
-                nvidia-shader-cache-10gb: root.nvidia-shader-cache-10gb;
-                raw-mouse-1to1: root.raw-mouse-1to1;
-                appcompat-rules: root.appcompat-rules;
-                new-appcompat-exe-path <=> root.new-appcompat-exe-path;
-
-                jitter-probing: root.jitter-probing;
-                jitter-timer-res-text: root.jitter-timer-res-text;
-                jitter-overshoot-text: root.jitter-overshoot-text;
-                jitter-p99-text: root.jitter-p99-text;
-                jitter-dpc-pct-text: root.jitter-dpc-pct-text;
-                bench-capturing: root.bench-capturing;
-                bench-active-slot: root.bench-active-slot;
-                bench-duration-secs: root.bench-duration-secs;
-                bench-status-text: root.bench-status-text;
-                bench-a-avg-fps: root.bench-a-avg-fps;
-                bench-a-low1-fps: root.bench-a-low1-fps;
-                bench-a-low01-fps: root.bench-a-low01-fps;
-                bench-a-p99-ms: root.bench-a-p99-ms;
-                bench-b-avg-fps: root.bench-b-avg-fps;
-                bench-b-low1-fps: root.bench-b-low1-fps;
-                bench-b-low01-fps: root.bench-b-low01-fps;
-                bench-b-p99-ms: root.bench-b-p99-ms;
-                bench-delta-summary: root.bench-delta-summary;
-                bench-delta-positive: root.bench-delta-positive;
-
-                toggle-quick-boost => { root.toggle-quick-boost(); }
-                toggle-quick-boost-auto-watch => { root.toggle-quick-boost-auto-watch(); }
-                toggle-eco-qos-throttle => { root.toggle-eco-qos-throttle(); }
-                add-custom-game(exe) => { root.add-custom-game(exe); }
-                remove-custom-game(exe) => { root.remove-custom-game(exe); }
-                scan-fps-advisor => { root.scan-fps-advisor(); }
-                run-advisor-action(act) => { root.run-advisor-action(act); }
-                toggle-irq-affinity => { root.toggle-irq-affinity(); }
-                toggle-usb-selective-suspend => { root.toggle-usb-selective-suspend(); }
-                toggle-nvme-latency => { root.toggle-nvme-latency(); }
-                toggle-memory-compression-32gb => { root.toggle-memory-compression-32gb(); }
-                toggle-nvidia-shader-cache => { root.toggle-nvidia-shader-cache(); }
-                toggle-raw-mouse-1to1 => { root.toggle-raw-mouse-1to1(); }
-                add-appcompat-fse-rule(path) => { root.add-appcompat-fse-rule(path); }
-                remove-appcompat-fse-rule(path) => { root.remove-appcompat-fse-rule(path); }
-                run-timer-dpc-probe => { root.run-timer-dpc-probe(); }
-                set-bench-duration(secs) => { root.set-bench-duration(secs); }
-                start-etw-bench(slot) => { root.start-etw-bench(slot); }
-                stop-etw-bench => { root.stop-etw-bench(); }
-                clear-etw-bench => { root.clear-etw-bench(); }
             }
         }
 
