@@ -517,6 +517,22 @@ pub fn migrate_user_configs_in_place(root: &Path) -> Result<Vec<String>, String>
         "winws2",
         "zapret",
     ];
+    const VRAM_HOG_PRESET_PROCS: &[&str] = &[
+        "wallpaper64",
+        "wallpaper32",
+        "Lively",
+        "Overwolf",
+        "OverwolfBrowser",
+        "Medal",
+        "MedalEncoder",
+        "NVIDIA Overlay",
+        "NvidiaShare",
+        "GameBar",
+        "GameBarFTServer",
+        "brave",
+        "opera",
+        "vivaldi",
+    ];
     let st_path = config_dir.join("startup_apps.json");
     if st_path.exists() {
         let raw = std::fs::read_to_string(&st_path)
@@ -526,6 +542,8 @@ pub fn migrate_user_configs_in_place(root: &Path) -> Result<Vec<String>, String>
         {
             let mut removed_st_bl: Vec<String> = Vec::new();
             let mut added_st_prot: Vec<&str> = Vec::new();
+            let mut added_vram_bl: Vec<&str> = Vec::new();
+            let mut set_vram_preset_ver = false;
             if let Some(bl_arr) = st_val
                 .get_mut("BlacklistProcesses")
                 .and_then(|v| v.as_array_mut())
@@ -557,7 +575,63 @@ pub fn migrate_user_configs_in_place(root: &Path) -> Result<Vec<String>, String>
                     }
                 }
             }
-            if !removed_st_bl.is_empty() || !added_st_prot.is_empty() {
+            if st_val.is_object()
+                && st_val
+                    .get("VramPresetVersion")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    < 1
+            {
+                let prot_names: Vec<String> = st_val
+                    .get("ProtectedStartupNames")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item.as_str())
+                            .map(|s| strip_exe_suffix(s).trim().to_ascii_lowercase())
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Some(obj) = st_val.as_object_mut() {
+                    if !obj.contains_key("BlacklistProcesses") {
+                        obj.insert(
+                            "BlacklistProcesses".to_string(),
+                            serde_json::Value::Array(Vec::new()),
+                        );
+                    }
+                }
+                if let Some(bl_arr) = st_val
+                    .get_mut("BlacklistProcesses")
+                    .and_then(|v| v.as_array_mut())
+                {
+                    for &proc_name in VRAM_HOG_PRESET_PROCS {
+                        let clean = strip_exe_suffix(proc_name).trim();
+                        let in_forbidden = FORBIDDEN_BLACKLIST_PROCS
+                            .iter()
+                            .any(|forb| strip_exe_suffix(forb).eq_ignore_ascii_case(clean));
+                        let in_protected = prot_names
+                            .iter()
+                            .any(|prot| prot.eq_ignore_ascii_case(clean));
+                        let already_in_bl = bl_arr.iter().any(|item| {
+                            item.as_str()
+                                .map(|s| strip_exe_suffix(s).trim().eq_ignore_ascii_case(clean))
+                                .unwrap_or(false)
+                        });
+                        if !in_forbidden
+                            && !in_protected
+                            && !is_protected_process_name(clean)
+                            && !already_in_bl
+                        {
+                            bl_arr.push(serde_json::Value::String(proc_name.to_string()));
+                            added_vram_bl.push(proc_name);
+                        }
+                    }
+                }
+                st_val["VramPresetVersion"] = serde_json::json!(1);
+                set_vram_preset_ver = true;
+            }
+            if !removed_st_bl.is_empty() || !added_st_prot.is_empty() || set_vram_preset_ver {
                 write_json_no_bom(&st_path, &st_val)?;
                 if !removed_st_bl.is_empty() {
                     changes.push(format!(
@@ -569,6 +643,12 @@ pub fn migrate_user_configs_in_place(root: &Path) -> Result<Vec<String>, String>
                     changes.push(format!(
                         "добавлены защищённые процессы в ProtectedStartupNames в startup_apps.json: {}",
                         added_st_prot.join(", ")
+                    ));
+                }
+                if !added_vram_bl.is_empty() {
+                    changes.push(format!(
+                        "добавлен пресет VRAM/GPU-процессов в BlacklistProcesses в startup_apps.json: {}",
+                        added_vram_bl.join(", ")
                     ));
                 }
             }
@@ -1961,7 +2041,7 @@ pub fn compute_initial_disabled_counts(root: &Path) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_iso8601_unix_secs;
+    use super::{migrate_user_configs_in_place, parse_iso8601_unix_secs};
 
     #[test]
     fn parse_iso8601_unix_secs_handles_utf8_safely() {
@@ -1971,5 +2051,90 @@ mod tests {
         assert_eq!(parse_iso8601_unix_secs("1970-01-01T00:00:00+0—00"), None);
         assert_eq!(parse_iso8601_unix_secs("2026-é1-01T00:00:00Z"), None);
         assert_eq!(parse_iso8601_unix_secs("2026-12-23T12:00:00.123456Z"), Some(parse_iso8601_unix_secs("2026-12-23T12:00:00Z").unwrap()));
+    }
+
+    #[test]
+    fn migrate_vram_preset_once_and_preserves_user_keep_choices() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_cfg_vram_mig_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let cfg = dir.join("Config");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&cfg).expect("create config dir");
+
+        let st_path = cfg.join("startup_apps.json");
+        // Legacy startup_apps.json without VramPresetVersion; Lively already listed with .exe,
+        // GameBar explicitly kept by user in ProtectedStartupNames.
+        std::fs::write(
+            &st_path,
+            r#"{"BlacklistProcesses":["Discord","Lively.exe"],"ProtectedStartupNames":["GameBar"]}"#,
+        )
+        .expect("write legacy startup_apps.json");
+
+        migrate_user_configs_in_place(&dir).expect("first migration succeeds");
+
+        let after_first: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&st_path).unwrap()).unwrap();
+        assert_eq!(after_first["VramPresetVersion"].as_u64(), Some(1));
+        let bl1: Vec<String> = after_first["BlacklistProcesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        // Lively.exe was not duplicated, GameBar stayed excluded because it's in ProtectedStartupNames.
+        assert_eq!(
+            bl1.iter()
+                .filter(|s| s.eq_ignore_ascii_case("Lively") || s.eq_ignore_ascii_case("Lively.exe"))
+                .count(),
+            1
+        );
+        assert!(!bl1.iter().any(|s| s.eq_ignore_ascii_case("GameBar")));
+        for expected in [
+            "wallpaper64",
+            "wallpaper32",
+            "Overwolf",
+            "OverwolfBrowser",
+            "Medal",
+            "MedalEncoder",
+            "NVIDIA Overlay",
+            "NvidiaShare",
+            "GameBarFTServer",
+            "brave",
+            "opera",
+            "vivaldi",
+        ] {
+            assert!(
+                bl1.iter().any(|s| s.eq_ignore_ascii_case(expected)),
+                "missing VRAM preset entry after migration: {expected}"
+            );
+        }
+
+        // User clicks "Keep Running" ("Оставить") on wallpaper64 while VramPresetVersion == 1.
+        let mut updated = after_first.clone();
+        updated["BlacklistProcesses"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| v.as_str() != Some("wallpaper64"));
+        std::fs::write(&st_path, serde_json::to_string_pretty(&updated).unwrap()).unwrap();
+
+        migrate_user_configs_in_place(&dir).expect("subsequent migration succeeds");
+        let after_second: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&st_path).unwrap()).unwrap();
+        assert_eq!(after_second["VramPresetVersion"].as_u64(), Some(1));
+        let bl2: Vec<String> = after_second["BlacklistProcesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        assert!(
+            !bl2.iter().any(|s| s.eq_ignore_ascii_case("wallpaper64")),
+            "removed wallpaper64 must never be re-added once VramPresetVersion >= 1"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

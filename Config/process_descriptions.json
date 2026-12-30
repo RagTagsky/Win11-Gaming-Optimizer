@@ -1234,6 +1234,15 @@
       "canDisableEn": "Recommended to stop in Gaming Mode — frees VRAM and GPU.",
       "safetyLevel": "safe"
     },
+    "Lively": {
+      "displayNameRu": "Lively Wallpaper",
+      "displayNameEn": "Lively Wallpaper",
+      "summaryRu": "Движок анимированных и веб-обоев рабочего стола (расходует видеопамять VRAM и ресурсы GPU).",
+      "summaryEn": "Animated and web desktop wallpaper engine (consumes VRAM and GPU resources).",
+      "canDisableRu": "Рекомендуется выключать в Gaming Mode — освобождает VRAM и убирает фоновую нагрузку на GPU.",
+      "canDisableEn": "Recommended to stop in Gaming Mode — frees VRAM and removes background GPU overhead.",
+      "safetyLevel": "safe"
+    },
     "NVDisplay.Container": {
       "displayNameRu": "NVIDIA Display Container",
       "displayNameEn": "NVIDIA Display Container",
@@ -1421,6 +1430,15 @@
       "summaryEn": "Windows Xbox Game Bar gaming overlay.",
       "canDisableRu": "Можно выключать, если не используете чат Xbox и запись Game Bar (на CPU Ryzen X3D иногда оставляют включённым).",
       "canDisableEn": "Can be stopped if not using Xbox chat or Game Bar capture (often kept on Ryzen X3D CPUs).",
+      "safetyLevel": "optional"
+    },
+    "GameBarFTServer": {
+      "displayNameRu": "Сервер оверлея Xbox Game Bar (GameBarFTServer)",
+      "displayNameEn": "Xbox Game Bar Presence Writer (GameBarFTServer)",
+      "summaryRu": "Фоновый процесс захвата и оверлея Xbox Game Bar (расходует ресурсы GPU/VRAM и композитора DWM).",
+      "summaryEn": "Background Xbox Game Bar capture and overlay helper (consumes GPU/VRAM and DWM compositor resources).",
+      "canDisableRu": "Можно выключать в Gaming Mode, если не используете оверлей и запись Xbox Game Bar.",
+      "canDisableEn": "Optional to stop in Gaming Mode if not using Xbox Game Bar overlay or capture.",
       "safetyLevel": "optional"
     },
     "XboxPcApp": {

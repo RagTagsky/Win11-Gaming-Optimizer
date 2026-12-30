@@ -1,5 +1,6 @@
 {
   "Description": "Comprehensive startup suppression configuration for Ultra Gaming Mode.",
+  "VramPresetVersion": 1,
   "ProtectedStartupNames": [
     "ctfmon",
     "AMDNoiseSuppression",
@@ -49,6 +50,20 @@
     "GeminiAppLauncher",
     "updater",
     "pythonw",
-    "wscript"
+    "wscript",
+    "wallpaper64",
+    "wallpaper32",
+    "Lively",
+    "Overwolf",
+    "OverwolfBrowser",
+    "Medal",
+    "MedalEncoder",
+    "NVIDIA Overlay",
+    "NvidiaShare",
+    "GameBar",
+    "GameBarFTServer",
+    "brave",
+    "opera",
+    "vivaldi"
   ]
 }

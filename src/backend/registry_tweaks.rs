@@ -347,6 +347,10 @@ pub fn build_extended_gaming_targets(ctx: &ExtendedTargetsContext) -> Vec<Regist
         );
         for kp in &ctx.nvidia_class_paths {
             push_dword(&mut out, kp, "RmGpsPsEnablePerCpuCoreDpc", 1, "NVIDIA");
+            push_dword(&mut out, kp, "PowerMizerEnable", 1, "NVIDIA");
+            push_dword(&mut out, kp, "PowerMizerLevel", 1, "NVIDIA");
+            push_dword(&mut out, kp, "PowerMizerLevelAC", 1, "NVIDIA");
+            push_dword(&mut out, kp, "PerfLevelSrc", 0x2222, "NVIDIA");
         }
     }
 
@@ -430,6 +434,19 @@ pub fn build_extended_gaming_targets(ctx: &ExtendedTargetsContext) -> Vec<Regist
         "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;",
         "Graphics",
     );
+    // Game Bar GPU overlay hooks & DWM transparency/Mica/Acrylic suppression
+    let game_bar = r"HKCU:\SOFTWARE\Microsoft\GameBar";
+    push_dword(&mut out, game_bar, "UseNexusForGameBarEnabled", 0, "Graphics");
+    push_dword(&mut out, game_bar, "ShowStartupPanel", 0, "Graphics");
+    push_dword(&mut out, game_bar, "AllowAutoGameMode", 1, "Graphics");
+    push_dword(&mut out, game_bar, "AutoGameModeEnabled", 1, "Graphics");
+    push_dword(
+        &mut out,
+        r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "EnableTransparency",
+        0,
+        "Graphics",
+    );
 
     // 12. Storage Sense & Reserve Manager I/O Prevention
     push_dword(
@@ -510,6 +527,9 @@ mod win32 {
     pub const REG_DWORD: u32 = 4;
     pub const REG_QWORD: u32 = 11;
     pub const ERROR_MORE_DATA: i32 = 234;
+    pub const HWND_BROADCAST: usize = 0xFFFF;
+    pub const WM_SETTINGCHANGE: u32 = 0x001A;
+    pub const SMTO_ABORTIFHUNG: u32 = 0x0002;
 
     pub fn to_wide(s: &str) -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;
@@ -595,6 +615,65 @@ mod win32 {
             Reserved: u32,
         ) -> i32;
         pub fn RegCloseKey(hKey: usize) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn GetModuleHandleA(lpModuleName: *const u8) -> *mut std::ffi::c_void;
+        pub fn GetProcAddress(
+            hModule: *mut std::ffi::c_void,
+            lpProcName: *const u8,
+        ) -> *mut std::ffi::c_void;
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_personalize_subkey(subkey: &str) -> bool {
+    subkey
+        .trim_end_matches('\\')
+        .rsplit('\\')
+        .next()
+        .map(|last| last.eq_ignore_ascii_case("Personalize"))
+        .unwrap_or(false)
+}
+
+/// Неблокирующее широковещательное уведомление `WM_SETTINGCHANGE` ("ImmersiveColorSet")
+/// для мгновенного применения прозрачности DWM/Mica/Acrylic в текущей пользовательской сессии.
+#[cfg(target_os = "windows")]
+pub fn broadcast_immersive_color_change_nonblocking(is_system: bool) {
+    if is_system {
+        return;
+    }
+    let h_user32 = unsafe { win32::GetModuleHandleA(b"user32.dll\0".as_ptr()) };
+    if h_user32.is_null() {
+        return;
+    }
+    let proc = unsafe { win32::GetProcAddress(h_user32, b"SendMessageTimeoutW\0".as_ptr()) };
+    if proc.is_null() {
+        return;
+    }
+    type SendMessageTimeoutWFn = unsafe extern "system" fn(
+        usize,
+        u32,
+        usize,
+        isize,
+        u32,
+        u32,
+        *mut usize,
+    ) -> isize;
+    let send_msg: SendMessageTimeoutWFn = unsafe { std::mem::transmute(proc) };
+    let param = win32::to_wide("ImmersiveColorSet");
+    let mut result: usize = 0;
+    unsafe {
+        let _ = send_msg(
+            win32::HWND_BROADCAST,
+            win32::WM_SETTINGCHANGE,
+            0,
+            param.as_ptr() as isize,
+            win32::SMTO_ABORTIFHUNG,
+            80,
+            &mut result,
+        );
     }
 }
 
@@ -1113,6 +1192,7 @@ pub fn apply_extended_gaming_optimizations_native(
     is_system: bool,
 ) -> usize {
     let mut applied = 0usize;
+    let mut personalize_applied = false;
     for t in targets {
         let Some((is_hklm, subkey)) = split_registry_hive_path(&t.path) else {
             continue;
@@ -1122,7 +1202,13 @@ pub fn apply_extended_gaming_optimizations_native(
         }
         if write_typed_reg_value(is_hklm, subkey, &t.name, &t.data) {
             applied += 1;
+            if is_personalize_subkey(subkey) {
+                personalize_applied = true;
+            }
         }
+    }
+    if personalize_applied {
+        broadcast_immersive_color_change_nonblocking(is_system);
     }
     if let Some(logman) = resolve_system32_binary("logman.exe") {
         for logger in ETW_TELEMETRY_AUTOLOGGERS {
@@ -1143,6 +1229,7 @@ pub fn restore_registry_snapshot_native(
     is_system: bool,
 ) -> usize {
     let mut restored = 0usize;
+    let mut personalize_restored = false;
     for e in snapshot {
         let Some((is_hklm, subkey)) = split_registry_hive_path(&e.path) else {
             continue;
@@ -1159,6 +1246,9 @@ pub fn restore_registry_snapshot_native(
             if let Some(data) = json_to_reg_value_data(&e.value, &e.kind) {
                 if write_typed_reg_value(is_hklm, subkey, &e.name, &data) {
                     restored += 1;
+                    if is_personalize_subkey(subkey) {
+                        personalize_restored = true;
+                    }
                 }
             }
         } else {
@@ -1191,7 +1281,13 @@ pub fn restore_registry_snapshot_native(
                 }
             }
             restored += 1;
+            if is_personalize_subkey(subkey) {
+                personalize_restored = true;
+            }
         }
+    }
+    if personalize_restored {
+        broadcast_immersive_color_change_nonblocking(is_system);
     }
     restored
 }
@@ -1219,6 +1315,8 @@ pub fn snapshot_registry_targets_native(
 ) -> Vec<RegistrySnapshotEntry> {
     Vec::new()
 }
+#[cfg(not(target_os = "windows"))]
+pub fn broadcast_immersive_color_change_nonblocking(_is_system: bool) {}
 #[cfg(not(target_os = "windows"))]
 pub fn apply_extended_gaming_optimizations_native(
     _targets: &[RegistryTarget],
@@ -1269,6 +1367,40 @@ mod tests {
         assert!(targets.iter().any(|t| {
             t.name == "ShaderCache" && t.data == RegValueData::Binary(vec![0x32, 0x00])
         }));
+        assert!(targets.iter().any(|t| {
+            t.path.eq_ignore_ascii_case(r"HKCU:\SOFTWARE\Microsoft\GameBar")
+                && t.name == "UseNexusForGameBarEnabled"
+                && t.data == RegValueData::DWord(0)
+                && t.group == "Graphics"
+        }));
+        assert!(targets.iter().any(|t| {
+            t.path.eq_ignore_ascii_case(r"HKCU:\SOFTWARE\Microsoft\GameBar")
+                && t.name == "ShowStartupPanel"
+                && t.data == RegValueData::DWord(0)
+                && t.group == "Graphics"
+        }));
+        assert!(targets.iter().any(|t| {
+            t.path.eq_ignore_ascii_case(r"HKCU:\SOFTWARE\Microsoft\GameBar")
+                && t.name == "AllowAutoGameMode"
+                && t.data == RegValueData::DWord(1)
+                && t.group == "Graphics"
+        }));
+        assert!(targets.iter().any(|t| {
+            t.path.eq_ignore_ascii_case(r"HKCU:\SOFTWARE\Microsoft\GameBar")
+                && t.name == "AutoGameModeEnabled"
+                && t.data == RegValueData::DWord(1)
+                && t.group == "Graphics"
+        }));
+        assert!(targets.iter().any(|t| {
+            t.path.eq_ignore_ascii_case(
+                r"HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            ) && t.name == "EnableTransparency"
+                && t.data == RegValueData::DWord(0)
+                && t.group == "Graphics"
+        }));
+        assert!(!targets
+            .iter()
+            .any(|t| t.name.starts_with("PowerMizer") || t.name == "PerfLevelSrc"));
 
         let nv_guarded = ExtendedTargetsContext {
             gpu_vendor: Some(GpuVendorKind::Nvidia),
@@ -1283,10 +1415,52 @@ mod tests {
         let nv_targets = build_extended_gaming_targets(&nv_guarded);
         assert_eq!(nv_targets.iter().filter(|t| t.group == "VBS").count(), 0);
         assert_eq!(nv_targets.iter().filter(|t| t.group == "AMD").count(), 0);
-        assert_eq!(nv_targets.iter().filter(|t| t.group == "NVIDIA").count(), 5);
+        assert_eq!(nv_targets.iter().filter(|t| t.group == "NVIDIA").count(), 9);
         assert!(!nv_targets
             .iter()
             .any(|t| t.name == "SvcHostSplitThresholdInKB"));
+        assert!(nv_targets.iter().any(|t| {
+            t.name == "PowerMizerEnable"
+                && t.data == RegValueData::DWord(1)
+                && t.group == "NVIDIA"
+        }));
+        assert!(nv_targets.iter().any(|t| {
+            t.name == "PowerMizerLevel"
+                && t.data == RegValueData::DWord(1)
+                && t.group == "NVIDIA"
+        }));
+        assert!(nv_targets.iter().any(|t| {
+            t.name == "PowerMizerLevelAC"
+                && t.data == RegValueData::DWord(1)
+                && t.group == "NVIDIA"
+        }));
+        assert!(nv_targets.iter().any(|t| {
+            t.name == "PerfLevelSrc"
+                && t.data == RegValueData::DWord(0x2222)
+                && t.group == "NVIDIA"
+        }));
+
+        // Disjoint from DEBLOAT_TARGETS and Personalize subkey helper check.
+        for debloat_t in crate::backend::debloat::DEBLOAT_TARGETS {
+            let debloat_hklm = matches!(debloat_t.scope, crate::backend::debloat::RegScope::Hklm);
+            for ext in &nv_targets {
+                if let Some((ext_hklm, ext_subkey)) = split_registry_hive_path(&ext.path) {
+                    assert!(
+                        !(ext_hklm == debloat_hklm
+                            && ext_subkey.eq_ignore_ascii_case(debloat_t.subkey)
+                            && ext.name.eq_ignore_ascii_case(debloat_t.value_name)),
+                        "Extended target collides with debloat target {}: {}",
+                        debloat_t.id,
+                        ext.path
+                    );
+                }
+            }
+        }
+        assert!(is_personalize_subkey(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        ));
+        assert!(!is_personalize_subkey(r"SOFTWARE\Microsoft\GameBar"));
+        broadcast_immersive_color_change_nonblocking(true);
     }
 
     #[test]
