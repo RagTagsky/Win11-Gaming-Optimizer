@@ -1,7 +1,9 @@
 pub mod actions;
+pub mod amd_adlx;
 pub mod autostart;
 pub mod config;
 pub mod debloat;
+pub mod gpu_preferences;
 pub mod irq_affinity;
 pub mod kernel_power_gpu;
 pub mod net_stack;
@@ -21,9 +23,11 @@ pub mod updater;
 pub mod win_hw;
 
 pub use actions::*;
+pub use amd_adlx::*;
 pub use autostart::*;
 pub use config::*;
 pub use debloat::*;
+pub use gpu_preferences::*;
 pub use irq_affinity::*;
 pub use kernel_power_gpu::*;
 pub use net_stack::*;

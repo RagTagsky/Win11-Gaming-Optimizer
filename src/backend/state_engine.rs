@@ -7,9 +7,19 @@
 
 use std::path::Path;
 
+use crate::backend::amd_adlx::{
+    apply_amd_adlx_gaming_native, reassert_amd_adlx_gaming_native, restore_amd_adlx_native,
+    snapshot_amd_adlx_native, AmdAdlxSnapshot,
+};
 use crate::backend::autostart::{register_watchdog_task_sync, unregister_watchdog_tasks_sync};
 use crate::backend::config::current_local_iso8601;
-use crate::backend::debloat::{apply_windows11_debloat_native, restore_windows11_debloat_native};
+use crate::backend::debloat::{
+    apply_windows11_debloat_native, restore_windows11_debloat_scoped_native,
+};
+use crate::backend::gpu_preferences::{
+    apply_gpu_preferences_gaming_native, restore_gpu_preferences_native,
+    snapshot_gpu_preferences_native, GpuPreferenceSnapshotEntry,
+};
 use crate::backend::irq_affinity::{
     apply_irq_affinity_gaming_native, restore_irq_affinity_native, snapshot_irq_affinity_native,
     IrqAffinitySnapshotEntry,
@@ -101,6 +111,18 @@ pub struct ActiveStateSnapshot {
     pub irq_affinity_config: Vec<IrqAffinitySnapshotEntry>,
     #[serde(rename = "StorageInputConfig", default)]
     pub storage_input_config: Option<StorageInputSnapshot>,
+    #[serde(
+        rename = "AmdAdlxConfig",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub amd_adlx_config: Option<AmdAdlxSnapshot>,
+    #[serde(
+        rename = "GpuPreferencesConfig",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub gpu_preferences_config: Vec<GpuPreferenceSnapshotEntry>,
 }
 
 impl ActiveStateSnapshot {
@@ -139,7 +161,13 @@ pub fn should_preserve_existing_baseline(existing: &ActiveStateSnapshot) -> bool
         || existing.tcp_stack_config.is_some()
         || existing.effective_kernel_power_gpu().is_some()
         || !existing.irq_affinity_config.is_empty()
-        || existing.storage_input_config.is_some();
+        || existing.storage_input_config.is_some()
+        || existing
+            .amd_adlx_config
+            .as_ref()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false)
+        || !existing.gpu_preferences_config.is_empty();
     is_active_or_pending && has_captured_data
 }
 
@@ -405,6 +433,26 @@ fn disarm_all_watchdogs() {
     clear_runonce_restore_watchdog();
 }
 
+fn record_subaction_result(
+    log_entries: &mut Vec<(String, String)>,
+    success: &mut bool,
+    res: ActionResult,
+) {
+    if !res.success {
+        *success = false;
+    }
+    if res.log_entries.is_empty() {
+        if !res.message.is_empty() {
+            log_entries.push((
+                if res.success { "info" } else { "warn" }.to_string(),
+                res.message,
+            ));
+        }
+    } else {
+        log_entries.extend(res.log_entries);
+    }
+}
+
 /// Включение игрового режима: снимок до изменений -> `active_state.json` (`Armed`) ->
 /// применение твиков служб, процессов, автозагрузки, сети, ядра/GPU, реестра и Win11 Debloat ->
 /// постановка повышенного `UltraGamingMode_Watchdog`.
@@ -464,107 +512,136 @@ pub fn enable_gaming_mode_with_options_native(
 
     // 1) Снимок состояния: если уже есть неоткаченный снимок, сохраняем исходный baseline без отравления мутированными значениями.
     let existing = load_active_state(root);
-    let (mut state, had_irq_baseline, had_storage_baseline) =
-        if let Some(mut prev) = existing.filter(should_preserve_existing_baseline) {
-            let had_irq = !prev.irq_affinity_config.is_empty();
-            let had_storage = prev.storage_input_config.is_some();
-            prev.state = "Armed".to_string();
-            if prev.timestamp.is_none() {
-                prev.timestamp = Some(now_iso);
-            }
-            prev.gaming_boot_id = Some(boot_token);
-            prev.boot_run_count = 0;
-            prev.system_restored = false;
-            prev.user_restored = false;
-            if !had_irq && irq_affinity_enabled {
-                prev.irq_affinity_config = snapshot_irq_affinity_native();
-            }
-            if !had_storage && any_storage_input {
-                prev.storage_input_config =
-                    Some(snapshot_storage_input_native(storage_input_opts, is_system));
-            }
-            save_active_state(root, &prev)?;
-            log_entries.push((
-                "info".to_string(),
+    let (
+        mut state,
+        had_irq_baseline,
+        had_storage_baseline,
+        had_adlx_baseline,
+        had_gpu_prefs_baseline,
+    ) = if let Some(mut prev) = existing.filter(should_preserve_existing_baseline) {
+        let had_irq = !prev.irq_affinity_config.is_empty();
+        let had_storage = prev.storage_input_config.is_some();
+        let had_adlx = prev
+            .amd_adlx_config
+            .as_ref()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false);
+        let had_gpu_prefs = !prev.gpu_preferences_config.is_empty();
+        prev.state = "Armed".to_string();
+        if prev.timestamp.is_none() {
+            prev.timestamp = Some(now_iso);
+        }
+        prev.gaming_boot_id = Some(boot_token);
+        prev.boot_run_count = 0;
+        prev.system_restored = false;
+        prev.user_restored = false;
+        if !had_irq && irq_affinity_enabled {
+            prev.irq_affinity_config = snapshot_irq_affinity_native();
+        }
+        if !had_storage && any_storage_input {
+            prev.storage_input_config =
+                Some(snapshot_storage_input_native(storage_input_opts, is_system));
+        }
+        if !had_adlx && gpu_vendor == GpuVendorKind::Amd && !is_system {
+            prev.amd_adlx_config = snapshot_amd_adlx_native(is_system);
+        }
+        if !had_gpu_prefs && !is_system {
+            prev.gpu_preferences_config = snapshot_gpu_preferences_native(is_system);
+        }
+        save_active_state(root, &prev)?;
+        log_entries.push((
+            "info".to_string(),
+            tr(
+                lang,
+                "Existing pre-gaming baseline snapshot preserved in Backups\\active_state.json.",
+                "Исходный базовый снимок состояния сохранён без перезаписи в Backups\\active_state.json.",
+            )
+            .to_string(),
+        ));
+        (prev, had_irq, had_storage, had_adlx, had_gpu_prefs)
+    } else {
+        // Только при свежем снимке: точка восстановления Windows (best-effort).
+        let rp_ok =
+            crate::backend::restore_point::create_restore_point_native("Ultra Gaming Mode");
+        log_entries.push((
+            if rp_ok { "info" } else { "warn" }.to_string(),
+            if rp_ok {
                 tr(
                     lang,
-                    "Existing pre-gaming baseline snapshot preserved in Backups\\active_state.json.",
-                    "Исходный базовый снимок состояния сохранён без перезаписи в Backups\\active_state.json.",
+                    "Windows restore point created.",
+                    "Точка восстановления Windows создана.",
                 )
-                .to_string(),
-            ));
-            (prev, had_irq, had_storage)
+            } else {
+                tr(
+                    lang,
+                    "Restore point skipped (System Restore off, 24h limit, or no rights).",
+                    "Точка восстановления пропущена (защита системы выключена, лимит 24 ч или нет прав).",
+                )
+            }
+            .to_string(),
+        ));
+        let services = snapshot_blacklist_services_native(blacklist_svcs, whitelist_svcs);
+        let (startup_items, startup_shortcuts, app_model_startup_tasks) =
+            snapshot_startup_state_native(root, is_system);
+        let (tcp_snapshot, nic_props, nic_msi) = snapshot_network_gaming_state_native();
+        let network_latency_config = tcp_snapshot.interfaces.clone();
+        let kernel_snap = snapshot_kernel_power_gpu_native();
+        let extended_registry_config = snapshot_registry_targets_native(&targets, is_system);
+        let irq_affinity_config = if irq_affinity_enabled {
+            snapshot_irq_affinity_native()
         } else {
-            // Только при свежем снимке: точка восстановления Windows (best-effort).
-            let rp_ok =
-                crate::backend::restore_point::create_restore_point_native("Ultra Gaming Mode");
-            log_entries.push((
-                if rp_ok { "info" } else { "warn" }.to_string(),
-                if rp_ok {
-                    tr(
-                        lang,
-                        "Windows restore point created.",
-                        "Точка восстановления Windows создана.",
-                    )
-                } else {
-                    tr(
-                        lang,
-                        "Restore point skipped (System Restore off, 24h limit, or no rights).",
-                        "Точка восстановления пропущена (защита системы выключена, лимит 24 ч или нет прав).",
-                    )
-                }
-                .to_string(),
-            ));
-            let services = snapshot_blacklist_services_native(blacklist_svcs, whitelist_svcs);
-            let (startup_items, startup_shortcuts, app_model_startup_tasks) =
-                snapshot_startup_state_native(root, is_system);
-            let (tcp_snapshot, nic_props, nic_msi) = snapshot_network_gaming_state_native();
-            let network_latency_config = tcp_snapshot.interfaces.clone();
-            let kernel_snap = snapshot_kernel_power_gpu_native();
-            let extended_registry_config = snapshot_registry_targets_native(&targets, is_system);
-            let irq_affinity_config = if irq_affinity_enabled {
-                snapshot_irq_affinity_native()
-            } else {
-                Vec::new()
-            };
-            let storage_input_config = if any_storage_input {
-                Some(snapshot_storage_input_native(storage_input_opts, is_system))
-            } else {
-                None
-            };
-
-            let fresh = ActiveStateSnapshot {
-                state: "Armed".to_string(),
-                timestamp: Some(now_iso.clone()),
-                gaming_boot_id: Some(boot_token),
-                gaming_boot_time: Some(now_iso),
-                services,
-                startup_items,
-                startup_shortcuts,
-                app_model_startup_tasks,
-                network_latency_config,
-                network_adapter_properties: nic_props,
-                net_adapter_msi_config: nic_msi,
-                tcp_stack_config: Some(tcp_snapshot),
-                extended_registry_config,
-                kernel_power_gpu_flat: kernel_snap,
-                kernel_power_gpu: None,
-                irq_affinity_config,
-                storage_input_config,
-                ..Default::default()
-            };
-            save_active_state(root, &fresh)?;
-            log_entries.push((
-                "success".to_string(),
-                tr(
-                    lang,
-                    "State snapshot saved to Backups\\active_state.json.",
-                    "Снимок состояния сохранён в Backups\\active_state.json.",
-                )
-                .to_string(),
-            ));
-            (fresh, false, false)
+            Vec::new()
         };
+        let storage_input_config = if any_storage_input {
+            Some(snapshot_storage_input_native(storage_input_opts, is_system))
+        } else {
+            None
+        };
+        let amd_adlx_config = if gpu_vendor == GpuVendorKind::Amd && !is_system {
+            snapshot_amd_adlx_native(is_system)
+        } else {
+            None
+        };
+        let gpu_preferences_config = if !is_system {
+            snapshot_gpu_preferences_native(is_system)
+        } else {
+            Vec::new()
+        };
+
+        let fresh = ActiveStateSnapshot {
+            state: "Armed".to_string(),
+            timestamp: Some(now_iso.clone()),
+            gaming_boot_id: Some(boot_token),
+            gaming_boot_time: Some(now_iso),
+            services,
+            startup_items,
+            startup_shortcuts,
+            app_model_startup_tasks,
+            network_latency_config,
+            network_adapter_properties: nic_props,
+            net_adapter_msi_config: nic_msi,
+            tcp_stack_config: Some(tcp_snapshot),
+            extended_registry_config,
+            kernel_power_gpu_flat: kernel_snap,
+            kernel_power_gpu: None,
+            irq_affinity_config,
+            storage_input_config,
+            amd_adlx_config,
+            gpu_preferences_config,
+            ..Default::default()
+        };
+        save_active_state(root, &fresh)?;
+        log_entries.push((
+            "success".to_string(),
+            tr(
+                lang,
+                "State snapshot saved to Backups\\active_state.json.",
+                "Снимок состояния сохранён в Backups\\active_state.json.",
+            )
+            .to_string(),
+        ));
+        (fresh, false, false, false, false)
+    };
 
     // 2) Применение твиков.
     let (disabled, skipped) = disable_gaming_services_batch_native(blacklist_svcs, whitelist_svcs);
@@ -664,6 +741,24 @@ pub fn enable_gaming_mode_with_options_native(
             state.storage_input_config = Some(si_snap);
             state_dirty = true;
         }
+    }
+
+    if gpu_vendor == GpuVendorKind::Amd && !is_system && !had_adlx_baseline {
+        let (adlx_snap_out, adlx_res) =
+            apply_amd_adlx_gaming_native(state.amd_adlx_config.as_ref(), is_system, lang);
+        record_subaction_result(&mut log_entries, &mut success, adlx_res);
+        if let Some(updated_adlx) = adlx_snap_out.filter(|s| !s.is_empty()) {
+            if state.amd_adlx_config.as_ref() != Some(&updated_adlx) {
+                state.amd_adlx_config = Some(updated_adlx);
+                state_dirty = true;
+            }
+        }
+    }
+
+    if !is_system && !had_gpu_prefs_baseline {
+        let gp_res =
+            apply_gpu_preferences_gaming_native(&state.gpu_preferences_config, is_system, lang);
+        record_subaction_result(&mut log_entries, &mut success, gp_res);
     }
 
     if state_dirty {
@@ -834,6 +929,11 @@ pub fn handle_watchdog_boot_native(
                 #[cfg(target_os = "windows")]
                 {
                     let _ = crate::backend::win_hw::clean_memory_win32();
+                }
+                if gpu_vendor == GpuVendorKind::Amd {
+                    if let Some(ref adlx) = state.amd_adlx_config {
+                        reassert_amd_adlx_gaming_native(adlx, is_running_as_system());
+                    }
                 }
                 let _ = arm_boot_watchdog("--watchdog-restore");
 
@@ -1034,9 +1134,22 @@ pub fn restore_gaming_mode_native(
                 log_entries.extend(si_res.log_entries);
             }
         }
+
+        // 5c) Пользовательский графический стек (AMD ADLX и DirectX UserGpuPreferences).
+        if !matches!(scope, RestoreScope::System) && !is_system {
+            if let Some(ref adlx) = snap.amd_adlx_config {
+                let res = restore_amd_adlx_native(adlx, is_system, lang);
+                record_subaction_result(&mut log_entries, &mut success, res);
+            }
+            if !snap.gpu_preferences_config.is_empty() {
+                let res =
+                    restore_gpu_preferences_native(&snap.gpu_preferences_config, is_system, lang);
+                record_subaction_result(&mut log_entries, &mut success, res);
+            }
+        }
     }
 
-    // 6) Ремонт базовых служб + откат Win11 Debloat (системный контур).
+    // 6) Ремонт базовых служб + откат Win11 Debloat (системный контур; HKCU-остатки деблоата при User-откате).
     if system_scope {
         match repair_core_services_native(lang) {
             Ok(r) => {
@@ -1050,7 +1163,23 @@ pub fn restore_gaming_mode_native(
                 log_entries.push(("error".to_string(), e));
             }
         }
-        match restore_windows11_debloat_native(root, lang) {
+        match restore_windows11_debloat_scoped_native(root, false, lang) {
+            Ok(r) => {
+                if !r.success {
+                    success = false;
+                }
+                log_entries.extend(r.log_entries);
+            }
+            Err(e) => {
+                success = false;
+                log_entries.push(("error".to_string(), e));
+            }
+        }
+    } else if matches!(scope, RestoreScope::User)
+        && !is_system
+        && root.join("Backups").join("debloat_snapshot.json").exists()
+    {
+        match restore_windows11_debloat_scoped_native(root, true, lang) {
             Ok(r) => {
                 if !r.success {
                     success = false;
@@ -1521,6 +1650,97 @@ mod tests {
         let loaded = load_active_state(&dir).expect("load must succeed");
         assert_eq!(loaded.irq_affinity_config, combined.irq_affinity_config);
         assert_eq!(loaded.storage_input_config, combined.storage_input_config);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_active_state_adlx_and_gpu_prefs_roundtrip_and_baseline_guard() {
+        use crate::backend::amd_adlx::AmdAdlxGpuSnapshotEntry;
+
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_state_engine_gpu_adlx_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir must be created");
+
+        // Пустой AmdAdlxSnapshot не считается захваченным базовым снимком.
+        let empty_adlx = ActiveStateSnapshot {
+            state: "Armed".to_string(),
+            amd_adlx_config: Some(AmdAdlxSnapshot { gpus: Vec::new() }),
+            ..Default::default()
+        };
+        assert!(!should_preserve_existing_baseline(&empty_adlx));
+
+        let adlx_entry = AmdAdlxGpuSnapshotEntry {
+            unique_id: 7,
+            pnp_string: r"PCI\VEN_1002&DEV_73FF&SUBSYS_00000000&REV_C7".to_string(),
+            gpu_name: "AMD Radeon RX 6600".to_string(),
+            orig_anti_lag: Some(false),
+            orig_chill: Some(true),
+            orig_frtc: Some(false),
+            orig_mlaa: Some(false),
+            orig_min_freq_mhz: Some(500),
+            target_min_freq_mhz: Some(2350),
+        };
+        let adlx_only = ActiveStateSnapshot {
+            state: "Armed".to_string(),
+            amd_adlx_config: Some(AmdAdlxSnapshot {
+                gpus: vec![adlx_entry.clone()],
+            }),
+            ..Default::default()
+        };
+        assert!(should_preserve_existing_baseline(&adlx_only));
+
+        let gpu_pref_entry = GpuPreferenceSnapshotEntry {
+            exe_path: r"C:\Games\CS2\game\bin\win64\cs2.exe".to_string(),
+            existed: true,
+            prev_value: Some("AutoHDREnable=1;".to_string()),
+        };
+        let gpu_prefs_only = ActiveStateSnapshot {
+            state: "GameMode_Active".to_string(),
+            gpu_preferences_config: vec![gpu_pref_entry.clone()],
+            ..Default::default()
+        };
+        assert!(should_preserve_existing_baseline(&gpu_prefs_only));
+
+        // При состоянии Restored базовый снимок не блокирует новый запуск.
+        let restored_adlx = ActiveStateSnapshot {
+            state: "Restored".to_string(),
+            amd_adlx_config: adlx_only.amd_adlx_config.clone(),
+            gpu_preferences_config: gpu_prefs_only.gpu_preferences_config.clone(),
+            ..Default::default()
+        };
+        assert!(!should_preserve_existing_baseline(&restored_adlx));
+
+        // Roundtrip сериализации и десериализации через active_state.json + skip_serializing_if.
+        let minimal = ActiveStateSnapshot {
+            state: "Armed".to_string(),
+            ..Default::default()
+        };
+        save_active_state(&dir, &minimal).expect("minimal save must succeed");
+        let min_json = std::fs::read_to_string(dir.join("Backups").join("active_state.json"))
+            .expect("read minimal json");
+        assert!(!min_json.contains("AmdAdlxConfig"));
+        assert!(!min_json.contains("GpuPreferencesConfig"));
+
+        let combined = ActiveStateSnapshot {
+            state: "GameMode_Active".to_string(),
+            amd_adlx_config: adlx_only.amd_adlx_config,
+            gpu_preferences_config: gpu_prefs_only.gpu_preferences_config,
+            ..Default::default()
+        };
+        save_active_state(&dir, &combined).expect("combined save must succeed");
+        let full_json = std::fs::read_to_string(dir.join("Backups").join("active_state.json"))
+            .expect("read combined json");
+        assert!(full_json.contains("\"AmdAdlxConfig\""));
+        assert!(full_json.contains("\"GpuPreferencesConfig\""));
+
+        let loaded = load_active_state(&dir).expect("load must succeed");
+        assert_eq!(loaded.amd_adlx_config, combined.amd_adlx_config);
+        assert_eq!(loaded.gpu_preferences_config, combined.gpu_preferences_config);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

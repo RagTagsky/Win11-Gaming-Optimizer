@@ -281,10 +281,10 @@ pub fn build_dry_run_preview(
     };
 
     let gpu_detail = match (gpu_vendor, lang) {
-        ("NVIDIA", AppLanguage::En) => "NVIDIA: HwSchMode=2 (HAGS), MSI interrupt mode on GPU/NIC, telemetry tasks paused, MPO stays native for flicker-free VRR/HDR.",
-        ("NVIDIA", AppLanguage::Ru) => "NVIDIA: HwSchMode=2 (HAGS), режим прерываний MSI на GPU/NIC, пауза телеметрии, MPO остаётся штатным (без мерцания VRR/HDR).",
-        ("AMD", AppLanguage::En) => "AMD: EnableUlps=0, PP_ThermalAutoThrottling/DeepSleep off, HAGS tuned for DX11 stability, MSI interrupt mode enabled.",
-        ("AMD", AppLanguage::Ru) => "AMD: EnableUlps=0, отключение DeepSleep/термотроттлинга, настройка HAGS для стабильности DX11, включение MSI-прерываний.",
+        ("NVIDIA", AppLanguage::En) => "NVIDIA: PowerMizer Max Performance, HwSchMode=2 (HAGS), MSI interrupt mode on GPU/NIC, telemetry tasks paused, MPO stays native for flicker-free VRR/HDR.",
+        ("NVIDIA", AppLanguage::Ru) => "NVIDIA: PowerMizer Max Performance, HwSchMode=2 (HAGS), режим прерываний MSI на GPU/NIC, пауза телеметрии, MPO остаётся штатным (без мерцания VRR/HDR).",
+        ("AMD", AppLanguage::En) => "AMD: EnableUlps=0, PP_ThermalAutoThrottling/DeepSleep off, ADLX Anti-Lag ON + Min Clock floor (Chill/FRTC/MLAA off), HAGS tuned for DX11 stability, MSI interrupt mode enabled.",
+        ("AMD", AppLanguage::Ru) => "AMD: EnableUlps=0, отключение DeepSleep/термотроттлинга, ADLX Anti-Lag ВКЛ + мин. частота GPU (Chill/FRTC/MLAA выкл.), настройка HAGS для DX11, включение MSI-прерываний.",
         (_, AppLanguage::En) => "MSI interrupt mode enabled on GPU & NIC PCIe devices; native DWM Flip + MPO pipeline preserved for OBS & HDR.",
         (_, AppLanguage::Ru) => "Включение MSI-прерываний на PCIe-устройствах GPU и NIC; сохранение штатного DWM Flip + MPO для OBS и HDR.",
     };
@@ -331,8 +331,8 @@ pub fn build_dry_run_preview(
                 gpu_detail,
                 tr(
                     lang,
-                    "NIC: TCPNoDelay=1, TcpAckFrequency=1, AFD FastSend, 11 offload/EEE power properties, MaxNumRssCpus=4.",
-                    "Сеть: TCPNoDelay=1, TcpAckFrequency=1, AFD FastSend, 11 флагов энергосбережения/офлоада, MaxNumRssCpus=4."
+                    "DWM transparency off, GameDVR/GameBar GPU hook suppression, DirectX UserGpuPreferences (GpuPreference=2) for installed games. NIC: TCPNoDelay=1, TcpAckFrequency=1, AFD FastSend, 11 offload/EEE power properties, MaxNumRssCpus=4.",
+                    "Прозрачность DWM выкл., подавление GPU-хуков GameDVR/GameBar, DirectX UserGpuPreferences (GpuPreference=2) для игр. Сеть: TCPNoDelay=1, TcpAckFrequency=1, AFD FastSend, 11 флагов энергосбережения/офлоада, MaxNumRssCpus=4."
                 )
             ),
             badge: format!("{} · MSI", gpu_vendor),
