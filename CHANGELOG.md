@@ -2,6 +2,16 @@
 
 Все значимые изменения проекта **Ultra Gaming Mode** документируются в этом файле.
 
+## [v5.1.2] — 2026-12-30
+
+### Добавлено
+- **Тихие оптимизации видеокарты и VRAM внутри «Игрового режима»:**
+  - **AMD ADLX (`amd_adlx.rs`):** динамическая загрузка `amdadlx64.dll`, включение `Anti-Lag`, отключение `Chill` / `FRTC` / `MLAA` и удержание минимальной частоты ядра на дискретных RDNA (`Max - 150 MHz`) с сохранением пользовательских андервольтов/кривых вентиляторов и полным откатом.
+  - **Принудительная дискретная GPU (`gpu_preferences.rs`):** автопоиск установленных игр (GameConfigStore, Steam VDF, Riot) и установка `GpuPreference=2;` в `DirectX\UserGpuPreferences` с побайтным откатом.
+  - **NVIDIA PowerMizer, прозрачность DWM и GameBar (`registry_tweaks.rs`, `debloat.rs`):** `PowerMizerEnable=1` / `PerfLevelSrc=0x2222` для NVIDIA, `EnableTransparency=0` (с non-blocking `WM_SETTINGCHANGE`), подавление хуков `GameBar` и scoped-откат `GameDVR` для user-режима.
+  - **Аудит пожирателей VRAM (`startup_apps.json`, `config.rs`):** одноразовая миграция `VramPresetVersion: 1` для 14 фоновых пожирателей VRAM с сохранением пользовательского выбора «Оставить».
+
+---
 ## [v5.1.1] — 2026-12-26
 
 ### Упрощено и оптимизировано
