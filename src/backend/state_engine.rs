@@ -14,15 +14,16 @@ use crate::backend::amd_adlx::{
 use crate::backend::autostart::{register_watchdog_task_sync, unregister_watchdog_tasks_sync};
 use crate::backend::config::current_local_iso8601;
 use crate::backend::debloat::{
-    apply_windows11_debloat_native, restore_windows11_debloat_scoped_native,
+    apply_windows11_debloat_native, debloat_snapshot_path,
+    restore_windows11_debloat_converged_native,
 };
 use crate::backend::gpu_preferences::{
     apply_gpu_preferences_gaming_native, restore_gpu_preferences_native,
     snapshot_gpu_preferences_native, GpuPreferenceSnapshotEntry,
 };
 use crate::backend::irq_affinity::{
-    apply_irq_affinity_gaming_native, restore_irq_affinity_native, snapshot_irq_affinity_native,
-    IrqAffinitySnapshotEntry,
+    apply_irq_affinity_with_baseline_native, restore_irq_affinity_native,
+    snapshot_irq_affinity_native, IrqAffinitySnapshotEntry,
 };
 use crate::backend::kernel_power_gpu::{
     apply_kernel_power_gpu_gaming_native, restore_kernel_power_gpu_native,
@@ -38,7 +39,7 @@ use crate::backend::registry_tweaks::{
     probe_extended_targets_context_native, restore_registry_snapshot_native,
     snapshot_registry_targets_native, GpuVendorKind, RegistrySnapshotEntry,
 };
-use crate::backend::repairs::repair_core_services_native;
+use crate::backend::repairs::repair_core_services_scoped_native;
 use crate::backend::scm_manager::{
     disable_gaming_services_batch_native, restore_services_from_snapshot_native,
     snapshot_blacklist_services_native, ServiceSnapshotEntry,
@@ -49,8 +50,8 @@ use crate::backend::startup_quarantine::{
     StartupRegistryEntry, StartupShortcutEntry,
 };
 use crate::backend::storage_input::{
-    apply_storage_input_gaming_native, restore_storage_input_native, snapshot_storage_input_native,
-    StorageInputApplyOptions, StorageInputSnapshot,
+    apply_storage_input_with_baseline_native, restore_storage_input_native,
+    snapshot_storage_input_native, StorageInputApplyOptions, StorageInputSnapshot,
 };
 use crate::backend::types::{tr, write_json_no_bom, ActionResult};
 use crate::themes::AppLanguage;
@@ -237,12 +238,69 @@ fn active_state_path(root: &Path) -> std::path::PathBuf {
     root.join("Backups").join("active_state.json")
 }
 
+/// Результат проверки файла `Backups\active_state.json`.
+#[derive(Clone, Debug)]
+pub enum ActiveStateFileStatus {
+    Missing,
+    Valid(ActiveStateSnapshot),
+    Corrupt { raw_bytes: Vec<u8>, reason: String },
+}
+
+/// Проверяет `Backups\active_state.json`, различая отсутствие файла (`Missing`),
+/// валидный снимок (`Valid`) и повреждённое/нечитаемое содержимое (`Corrupt`).
+pub fn inspect_active_state_file(root: &Path) -> ActiveStateFileStatus {
+    let path = active_state_path(root);
+    let raw_bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return ActiveStateFileStatus::Missing;
+        }
+        Err(e) => {
+            return ActiveStateFileStatus::Corrupt {
+                raw_bytes: Vec::new(),
+                reason: e.to_string(),
+            };
+        }
+    };
+
+    let raw_str = match std::str::from_utf8(&raw_bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            return ActiveStateFileStatus::Corrupt {
+                raw_bytes,
+                reason: format!("invalid UTF-8: {e}"),
+            };
+        }
+    };
+    let cleaned = raw_str.strip_prefix('\u{feff}').unwrap_or(raw_str);
+    match serde_json::from_str::<ActiveStateSnapshot>(cleaned) {
+        Ok(snap) => ActiveStateFileStatus::Valid(snap),
+        Err(e) => ActiveStateFileStatus::Corrupt {
+            raw_bytes,
+            reason: e.to_string(),
+        },
+    }
+}
+
+/// Сохраняет резервную копию повреждённого `active_state.json` в `Backups\active_state.corrupt.bak`.
+fn backup_corrupt_active_state(
+    root: &Path,
+    raw_bytes: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    let backup_path = root.join("Backups").join("active_state.corrupt.bak");
+    if let Some(parent) = backup_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&backup_path, raw_bytes).map_err(|e| e.to_string())?;
+    Ok(backup_path)
+}
+
 /// Загрузка `active_state.json` (допускается UTF-8 BOM от старых PowerShell-файлов).
 pub fn load_active_state(root: &Path) -> Option<ActiveStateSnapshot> {
-    let path = active_state_path(root);
-    let raw = std::fs::read_to_string(&path).ok()?;
-    let cleaned = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-    serde_json::from_str(cleaned).ok()
+    match inspect_active_state_file(root) {
+        ActiveStateFileStatus::Valid(snap) => Some(snap),
+        ActiveStateFileStatus::Missing | ActiveStateFileStatus::Corrupt { .. } => None,
+    }
 }
 
 /// Сохранение `active_state.json` строго в UTF-8 без BOM.
@@ -512,136 +570,151 @@ pub fn enable_gaming_mode_with_options_native(
 
     // 1) Снимок состояния: если уже есть неоткаченный снимок, сохраняем исходный baseline без отравления мутированными значениями.
     let existing = load_active_state(root);
-    let (
-        mut state,
-        had_irq_baseline,
-        had_storage_baseline,
-        had_adlx_baseline,
-        had_gpu_prefs_baseline,
-    ) = if let Some(mut prev) = existing.filter(should_preserve_existing_baseline) {
-        let had_irq = !prev.irq_affinity_config.is_empty();
-        let had_storage = prev.storage_input_config.is_some();
-        let had_adlx = prev
-            .amd_adlx_config
-            .as_ref()
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
-        let had_gpu_prefs = !prev.gpu_preferences_config.is_empty();
-        prev.state = "Armed".to_string();
-        if prev.timestamp.is_none() {
-            prev.timestamp = Some(now_iso);
-        }
-        prev.gaming_boot_id = Some(boot_token);
-        prev.boot_run_count = 0;
-        prev.system_restored = false;
-        prev.user_restored = false;
-        if !had_irq && irq_affinity_enabled {
-            prev.irq_affinity_config = snapshot_irq_affinity_native();
-        }
-        if !had_storage && any_storage_input {
-            prev.storage_input_config =
-                Some(snapshot_storage_input_native(storage_input_opts, is_system));
-        }
-        if !had_adlx && gpu_vendor == GpuVendorKind::Amd && !is_system {
-            prev.amd_adlx_config = snapshot_amd_adlx_native(is_system);
-        }
-        if !had_gpu_prefs && !is_system {
-            prev.gpu_preferences_config = snapshot_gpu_preferences_native(is_system);
-        }
-        save_active_state(root, &prev)?;
-        log_entries.push((
-            "info".to_string(),
-            tr(
-                lang,
-                "Existing pre-gaming baseline snapshot preserved in Backups\\active_state.json.",
-                "Исходный базовый снимок состояния сохранён без перезаписи в Backups\\active_state.json.",
-            )
-            .to_string(),
-        ));
-        (prev, had_irq, had_storage, had_adlx, had_gpu_prefs)
-    } else {
-        // Только при свежем снимке: точка восстановления Windows (best-effort).
-        let rp_ok =
-            crate::backend::restore_point::create_restore_point_native("Ultra Gaming Mode");
-        log_entries.push((
-            if rp_ok { "info" } else { "warn" }.to_string(),
-            if rp_ok {
-                tr(
-                    lang,
-                    "Windows restore point created.",
-                    "Точка восстановления Windows создана.",
-                )
-            } else {
-                tr(
-                    lang,
-                    "Restore point skipped (System Restore off, 24h limit, or no rights).",
-                    "Точка восстановления пропущена (защита системы выключена, лимит 24 ч или нет прав).",
-                )
+    let (mut state, had_adlx_baseline, had_gpu_prefs_baseline) =
+        if let Some(mut prev) = existing.filter(should_preserve_existing_baseline) {
+            let had_irq = !prev.irq_affinity_config.is_empty();
+            let had_storage = prev.storage_input_config.is_some();
+            let had_adlx = prev
+                .amd_adlx_config
+                .as_ref()
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            let had_gpu_prefs = !prev.gpu_preferences_config.is_empty();
+            prev.state = "Armed".to_string();
+            if prev.timestamp.is_none() {
+                prev.timestamp = Some(now_iso);
             }
-            .to_string(),
-        ));
-        let services = snapshot_blacklist_services_native(blacklist_svcs, whitelist_svcs);
-        let (startup_items, startup_shortcuts, app_model_startup_tasks) =
-            snapshot_startup_state_native(root, is_system);
-        let (tcp_snapshot, nic_props, nic_msi) = snapshot_network_gaming_state_native();
-        let network_latency_config = tcp_snapshot.interfaces.clone();
-        let kernel_snap = snapshot_kernel_power_gpu_native();
-        let extended_registry_config = snapshot_registry_targets_native(&targets, is_system);
-        let irq_affinity_config = if irq_affinity_enabled {
-            snapshot_irq_affinity_native()
+            prev.gaming_boot_id = Some(boot_token);
+            prev.boot_run_count = 0;
+            prev.system_restored = false;
+            prev.user_restored = false;
+            if !had_irq && irq_affinity_enabled {
+                prev.irq_affinity_config = snapshot_irq_affinity_native();
+            }
+            if !had_storage && any_storage_input {
+                prev.storage_input_config =
+                    Some(snapshot_storage_input_native(storage_input_opts, is_system));
+            }
+            if !had_adlx && gpu_vendor == GpuVendorKind::Amd && !is_system {
+                prev.amd_adlx_config = snapshot_amd_adlx_native(is_system);
+            }
+            if !had_gpu_prefs && !is_system {
+                prev.gpu_preferences_config = snapshot_gpu_preferences_native(is_system);
+            }
+            save_active_state(root, &prev)?;
+            log_entries.push((
+                "info".to_string(),
+                tr(
+                    lang,
+                    "Existing pre-gaming baseline snapshot preserved in Backups\\active_state.json.",
+                    "Исходный базовый снимок состояния сохранён без перезаписи в Backups\\active_state.json.",
+                )
+                .to_string(),
+            ));
+            (prev, had_adlx, had_gpu_prefs)
         } else {
-            Vec::new()
-        };
-        let storage_input_config = if any_storage_input {
-            Some(snapshot_storage_input_native(storage_input_opts, is_system))
-        } else {
-            None
-        };
-        let amd_adlx_config = if gpu_vendor == GpuVendorKind::Amd && !is_system {
-            snapshot_amd_adlx_native(is_system)
-        } else {
-            None
-        };
-        let gpu_preferences_config = if !is_system {
-            snapshot_gpu_preferences_native(is_system)
-        } else {
-            Vec::new()
+            // Только при свежем снимке: точка восстановления Windows (best-effort).
+            let rp_ok =
+                crate::backend::restore_point::create_restore_point_native("Ultra Gaming Mode");
+            log_entries.push((
+                if rp_ok { "info" } else { "warn" }.to_string(),
+                if rp_ok {
+                    tr(
+                        lang,
+                        "Windows restore point created.",
+                        "Точка восстановления Windows создана.",
+                    )
+                } else {
+                    tr(
+                        lang,
+                        "Restore point skipped (System Restore off, 24h limit, or no rights).",
+                        "Точка восстановления пропущена (защита системы выключена, лимит 24 ч или нет прав).",
+                    )
+                }
+                .to_string(),
+            ));
+            let services = snapshot_blacklist_services_native(blacklist_svcs, whitelist_svcs);
+            let (startup_items, startup_shortcuts, app_model_startup_tasks) =
+                snapshot_startup_state_native(root, is_system);
+            let (tcp_snapshot, nic_props, nic_msi) = snapshot_network_gaming_state_native();
+            let network_latency_config = tcp_snapshot.interfaces.clone();
+            let kernel_snap = snapshot_kernel_power_gpu_native();
+            let extended_registry_config = snapshot_registry_targets_native(&targets, is_system);
+            let irq_affinity_config = if irq_affinity_enabled {
+                snapshot_irq_affinity_native()
+            } else {
+                Vec::new()
+            };
+            let storage_input_config = if any_storage_input {
+                Some(snapshot_storage_input_native(storage_input_opts, is_system))
+            } else {
+                None
+            };
+            let amd_adlx_config = if gpu_vendor == GpuVendorKind::Amd && !is_system {
+                snapshot_amd_adlx_native(is_system)
+            } else {
+                None
+            };
+            let gpu_preferences_config = if !is_system {
+                snapshot_gpu_preferences_native(is_system)
+            } else {
+                Vec::new()
+            };
+
+            let fresh = ActiveStateSnapshot {
+                state: "Armed".to_string(),
+                timestamp: Some(now_iso.clone()),
+                gaming_boot_id: Some(boot_token),
+                gaming_boot_time: Some(now_iso),
+                services,
+                startup_items,
+                startup_shortcuts,
+                app_model_startup_tasks,
+                network_latency_config,
+                network_adapter_properties: nic_props,
+                net_adapter_msi_config: nic_msi,
+                tcp_stack_config: Some(tcp_snapshot),
+                extended_registry_config,
+                kernel_power_gpu_flat: kernel_snap,
+                kernel_power_gpu: None,
+                irq_affinity_config,
+                storage_input_config,
+                amd_adlx_config,
+                gpu_preferences_config,
+                ..Default::default()
+            };
+            save_active_state(root, &fresh)?;
+            log_entries.push((
+                "success".to_string(),
+                tr(
+                    lang,
+                    "State snapshot saved to Backups\\active_state.json.",
+                    "Снимок состояния сохранён в Backups\\active_state.json.",
+                )
+                .to_string(),
+            ));
+            (fresh, false, false)
         };
 
-        let fresh = ActiveStateSnapshot {
-            state: "Armed".to_string(),
-            timestamp: Some(now_iso.clone()),
-            gaming_boot_id: Some(boot_token),
-            gaming_boot_time: Some(now_iso),
-            services,
-            startup_items,
-            startup_shortcuts,
-            app_model_startup_tasks,
-            network_latency_config,
-            network_adapter_properties: nic_props,
-            net_adapter_msi_config: nic_msi,
-            tcp_stack_config: Some(tcp_snapshot),
-            extended_registry_config,
-            kernel_power_gpu_flat: kernel_snap,
-            kernel_power_gpu: None,
-            irq_affinity_config,
-            storage_input_config,
-            amd_adlx_config,
-            gpu_preferences_config,
-            ..Default::default()
-        };
-        save_active_state(root, &fresh)?;
-        log_entries.push((
-            "success".to_string(),
-            tr(
-                lang,
-                "State snapshot saved to Backups\\active_state.json.",
-                "Снимок состояния сохранён в Backups\\active_state.json.",
-            )
-            .to_string(),
-        ));
-        (fresh, false, false, false, false)
-    };
+    // Постановка повышенного Watchdog сразу после сохранения снимка и ДО любых мутаций (исключение окна потери питания).
+    match arm_boot_watchdog("--boot-gaming") {
+        Ok(channel) => log_entries.push((
+            "info".to_string(),
+            match lang {
+                AppLanguage::En => format!("Boot & rollback watchdog armed ({channel})."),
+                AppLanguage::Ru => {
+                    format!("Сторож игровой сессии и автоотката активирован ({channel}).")
+                }
+            },
+        )),
+        Err(e) => log_entries.push((
+            "warn".to_string(),
+            match lang {
+                AppLanguage::En => format!("Failed to arm boot watchdog: {e}"),
+                AppLanguage::Ru => format!("Не удалось активировать сторож загрузки: {e}"),
+            },
+        )),
+    }
 
     // 2) Применение твиков.
     let (disabled, skipped) = disable_gaming_services_batch_native(blacklist_svcs, whitelist_svcs);
@@ -704,60 +777,72 @@ pub fn enable_gaming_mode_with_options_native(
     let mut success = true;
     let mut state_dirty = false;
 
-    if irq_affinity_enabled && !had_irq_baseline {
-        let (irq_entries, irq_res) = apply_irq_affinity_gaming_native(lang);
-        if !irq_res.success {
-            success = false;
-        }
-        if irq_res.log_entries.is_empty() {
-            log_entries.push((
-                if irq_res.success { "info" } else { "warn" }.to_string(),
-                irq_res.message,
-            ));
-        } else {
-            log_entries.extend(irq_res.log_entries);
-        }
-        if !irq_entries.is_empty() {
+    if irq_affinity_enabled {
+        let (irq_entries, irq_res) =
+            apply_irq_affinity_with_baseline_native(&state.irq_affinity_config, lang);
+        record_subaction_result(&mut log_entries, &mut success, irq_res);
+        if !irq_entries.is_empty() && irq_entries != state.irq_affinity_config {
             state.irq_affinity_config = irq_entries;
             state_dirty = true;
         }
     }
 
-    if any_storage_input && !had_storage_baseline {
-        let (si_snap, si_res) =
-            apply_storage_input_gaming_native(storage_input_opts, is_system, lang);
-        if !si_res.success {
-            success = false;
-        }
-        if si_res.log_entries.is_empty() {
-            log_entries.push((
-                if si_res.success { "info" } else { "warn" }.to_string(),
-                si_res.message,
-            ));
-        } else {
-            log_entries.extend(si_res.log_entries);
-        }
-        if si_snap != StorageInputSnapshot::default() || state.storage_input_config.is_none() {
+    if any_storage_input {
+        let (si_snap, si_res) = apply_storage_input_with_baseline_native(
+            storage_input_opts,
+            state.storage_input_config.as_ref(),
+            is_system,
+            lang,
+        );
+        record_subaction_result(&mut log_entries, &mut success, si_res);
+        if (si_snap != StorageInputSnapshot::default() || state.storage_input_config.is_none())
+            && state.storage_input_config.as_ref() != Some(&si_snap)
+        {
             state.storage_input_config = Some(si_snap);
             state_dirty = true;
         }
     }
 
-    if gpu_vendor == GpuVendorKind::Amd && !is_system && !had_adlx_baseline {
-        let (adlx_snap_out, adlx_res) =
-            apply_amd_adlx_gaming_native(state.amd_adlx_config.as_ref(), is_system, lang);
-        record_subaction_result(&mut log_entries, &mut success, adlx_res);
-        if let Some(updated_adlx) = adlx_snap_out.filter(|s| !s.is_empty()) {
-            if state.amd_adlx_config.as_ref() != Some(&updated_adlx) {
-                state.amd_adlx_config = Some(updated_adlx);
-                state_dirty = true;
+    if gpu_vendor == GpuVendorKind::Amd && !is_system {
+        if had_adlx_baseline {
+            if let Some(ref adlx_cfg) = state.amd_adlx_config {
+                reassert_amd_adlx_gaming_native(adlx_cfg, is_system);
+                log_entries.push((
+                    "info".to_string(),
+                    tr(
+                        lang,
+                        "AMD ADLX gaming profile re-applied (existing baseline preserved).",
+                        "Игровой профиль AMD ADLX повторно применён (исходный снимок сохранён).",
+                    )
+                    .to_string(),
+                ));
+            }
+        } else {
+            let (adlx_snap_out, adlx_res) =
+                apply_amd_adlx_gaming_native(state.amd_adlx_config.as_ref(), is_system, lang);
+            record_subaction_result(&mut log_entries, &mut success, adlx_res);
+            if let Some(updated_adlx) = adlx_snap_out.filter(|s| !s.is_empty()) {
+                if state.amd_adlx_config.as_ref() != Some(&updated_adlx) {
+                    state.amd_adlx_config = Some(updated_adlx);
+                    state_dirty = true;
+                }
             }
         }
     }
 
-    if !is_system && !had_gpu_prefs_baseline {
-        let gp_res =
-            apply_gpu_preferences_gaming_native(&state.gpu_preferences_config, is_system, lang);
+    if !is_system {
+        let gp_res = if had_gpu_prefs_baseline {
+            // Re-apply best-effort while strictly keeping the original baseline snapshot intact.
+            let live_prefs = snapshot_gpu_preferences_native(is_system);
+            let target_prefs = if live_prefs.is_empty() {
+                &state.gpu_preferences_config
+            } else {
+                &live_prefs
+            };
+            apply_gpu_preferences_gaming_native(target_prefs, is_system, lang)
+        } else {
+            apply_gpu_preferences_gaming_native(&state.gpu_preferences_config, is_system, lang)
+        };
         record_subaction_result(&mut log_entries, &mut success, gp_res);
     }
 
@@ -781,26 +866,6 @@ pub fn enable_gaming_mode_with_options_native(
         }
     }
 
-    // 3) Постановка повышенного Watchdog на перезагрузку.
-    match arm_boot_watchdog("--boot-gaming") {
-        Ok(channel) => log_entries.push((
-            "info".to_string(),
-            match lang {
-                AppLanguage::En => format!("Boot & rollback watchdog armed ({channel})."),
-                AppLanguage::Ru => {
-                    format!("Сторож игровой сессии и автоотката активирован ({channel}).")
-                }
-            },
-        )),
-        Err(e) => log_entries.push((
-            "warn".to_string(),
-            match lang {
-                AppLanguage::En => format!("Failed to arm boot watchdog: {e}"),
-                AppLanguage::Ru => format!("Не удалось активировать сторож загрузки: {e}"),
-            },
-        )),
-    }
-
     Ok(ActionResult {
         success,
         message: if success {
@@ -822,9 +887,17 @@ pub fn enable_gaming_mode_with_options_native(
     })
 }
 
-/// Переход из `Armed` в `GameMode_Active` на первой перезагрузке (`--boot-gaming`)
-/// и постановка автоотката на следующую перезагрузку.
-pub fn activate_boot_gaming_native(root: &Path, lang: AppLanguage) -> Result<ActionResult, String> {
+/// Чистое/мокируемое ядро перехода `Armed -> GameMode_Active` (`--boot-gaming`)
+/// с повторным применением профиля AMD ADLX и постановкой `--watchdog-restore`.
+fn activate_boot_gaming_inner(
+    root: &Path,
+    gpu_vendor: GpuVendorKind,
+    is_system: bool,
+    boot_token: String,
+    mut reassert_adlx: impl FnMut(&AmdAdlxSnapshot, bool),
+    arm_restore_watchdog: impl FnOnce(&str) -> Result<&'static str, String>,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
     let mut state = load_active_state(root).ok_or_else(|| {
         tr(
             lang,
@@ -845,14 +918,29 @@ pub fn activate_boot_gaming_native(root: &Path, lang: AppLanguage) -> Result<Act
             log_entries: Vec::new(),
         });
     }
-    let now_token = current_boot_token_platform();
     state.state = "GameMode_Active".to_string();
-    state.gaming_boot_id = Some(now_token);
+    state.gaming_boot_id = Some(boot_token);
     state.session_logon_handled = true;
     state.boot_run_count = state.boot_run_count.saturating_add(1);
     save_active_state(root, &state)?;
 
-    let _ = arm_boot_watchdog("--watchdog-restore");
+    let mut log_entries = Vec::new();
+    if gpu_vendor == GpuVendorKind::Amd {
+        if let Some(ref adlx_cfg) = state.amd_adlx_config {
+            reassert_adlx(adlx_cfg, is_system);
+            log_entries.push((
+                "info".to_string(),
+                tr(
+                    lang,
+                    "AMD ADLX gaming profile reasserted on boot.",
+                    "Игровой профиль AMD ADLX повторно применён при загрузке.",
+                )
+                .to_string(),
+            ));
+        }
+    }
+
+    let _ = arm_restore_watchdog("--watchdog-restore");
 
     Ok(ActionResult {
         success: true,
@@ -862,13 +950,185 @@ pub fn activate_boot_gaming_native(root: &Path, lang: AppLanguage) -> Result<Act
             "Игровая сессия активна. Следующая перезагрузка вернёт штатный режим.",
         )
         .to_string(),
-        log_entries: Vec::new(),
+        log_entries,
     })
+}
+
+/// Переход из `Armed` в `GameMode_Active` на первой перезагрузке (`--boot-gaming`)
+/// и постановка автоотката на следующую перезагрузку.
+pub fn activate_boot_gaming_native(root: &Path, lang: AppLanguage) -> Result<ActionResult, String> {
+    activate_boot_gaming_inner(
+        root,
+        crate::backend::actions::detect_gaming_gpu_vendor(),
+        is_running_as_system(),
+        current_boot_token_platform(),
+        reassert_amd_adlx_gaming_native,
+        arm_boot_watchdog,
+        lang,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_watchdog_boot_inner<FDisarm, FRestore, FKill, FMem, FAdlx, FArm>(
+    root: &Path,
+    gpu_vendor: GpuVendorKind,
+    whitelist_svcs: &[String],
+    blacklist_procs: &[String],
+    protected_procs: &[String],
+    allow_legacy_untracked_transition: bool,
+    is_system: bool,
+    elevated: bool,
+    now_token: String,
+    lang: AppLanguage,
+    mut disarm_fn: FDisarm,
+    mut restore_fn: FRestore,
+    mut kill_procs_fn: FKill,
+    mut clean_mem_fn: FMem,
+    mut reassert_adlx_fn: FAdlx,
+    arm_restore_fn: FArm,
+) -> Result<ActionResult, String>
+where
+    FDisarm: FnMut(),
+    FRestore: FnMut(
+        &Path,
+        RestoreScope,
+        GpuVendorKind,
+        &[String],
+        AppLanguage,
+    ) -> Result<ActionResult, String>,
+    FKill: FnMut(&[String], &[String]) -> usize,
+    FMem: FnMut(),
+    FAdlx: FnMut(&AmdAdlxSnapshot, bool),
+    FArm: FnOnce(&str) -> Result<&'static str, String>,
+{
+    let mut state = match inspect_active_state_file(root) {
+        ActiveStateFileStatus::Missing => {
+            disarm_fn();
+            return Ok(ActionResult {
+                success: true,
+                message: tr(
+                    lang,
+                    "No active gaming snapshot; watchdog disarmed.",
+                    "Активный снимок не найден; сторож снят.",
+                )
+                .to_string(),
+                log_entries: Vec::new(),
+            });
+        }
+        ActiveStateFileStatus::Corrupt { raw_bytes, reason } => {
+            let backup_res = backup_corrupt_active_state(root, &raw_bytes);
+            let warn_msg = match &backup_res {
+                Ok(bak_path) => match lang {
+                    AppLanguage::En => format!(
+                        "Corrupt active_state.json detected ({reason}); backed up to '{}' and running baseline restore.",
+                        bak_path.display()
+                    ),
+                    AppLanguage::Ru => format!(
+                        "Обнаружен повреждённый active_state.json ({reason}); резервная копия сохранена в '{}', выполняется базовое восстановление.",
+                        bak_path.display()
+                    ),
+                },
+                Err(bak_err) => match lang {
+                    AppLanguage::En => format!(
+                        "Corrupt active_state.json detected ({reason}); backup failed ({bak_err}), running baseline restore."
+                    ),
+                    AppLanguage::Ru => format!(
+                        "Обнаружен повреждённый active_state.json ({reason}); не удалось сохранить копию ({bak_err}), выполняется базовое восстановление."
+                    ),
+                },
+            };
+            let scope = if elevated {
+                RestoreScope::All
+            } else {
+                RestoreScope::User
+            };
+            let mut res = restore_fn(root, scope, gpu_vendor, whitelist_svcs, lang)?;
+            res.log_entries.insert(0, ("warn".to_string(), warn_msg));
+            if scope == RestoreScope::All {
+                disarm_fn();
+            }
+            return Ok(res);
+        }
+        ActiveStateFileStatus::Valid(s) => s,
+    };
+
+    if is_same_boot_session(state.gaming_boot_id.as_deref(), &now_token) {
+        return Ok(ActionResult {
+            success: true,
+            message: tr(
+                lang,
+                "Same boot session; no state transition required.",
+                "Текущая сессия загрузки не менялась; переход не требуется.",
+            )
+            .to_string(),
+            log_entries: Vec::new(),
+        });
+    }
+
+    if state.gaming_boot_id.is_none() && !allow_legacy_untracked_transition {
+        return Ok(ActionResult {
+            success: true,
+            message: String::new(),
+            log_entries: Vec::new(),
+        });
+    }
+
+    match state.state.as_str() {
+        "Armed" => {
+            state.state = "GameMode_Active".to_string();
+            state.gaming_boot_id = Some(now_token);
+            state.session_logon_handled = true;
+            state.boot_run_count = state.boot_run_count.saturating_add(1);
+            save_active_state(root, &state)?;
+
+            let _ = kill_procs_fn(blacklist_procs, protected_procs);
+            clean_mem_fn();
+            if gpu_vendor == GpuVendorKind::Amd {
+                if let Some(ref adlx) = state.amd_adlx_config {
+                    reassert_adlx_fn(adlx, is_system);
+                }
+            }
+            let _ = arm_restore_fn("--watchdog-restore");
+
+            Ok(ActionResult {
+                success: true,
+                message: tr(
+                    lang,
+                    "Gaming session active. Next reboot will restore normal mode.",
+                    "Игровая сессия активна. Следующая перезагрузка вернёт штатный режим.",
+                )
+                .to_string(),
+                log_entries: Vec::new(),
+            })
+        }
+        "GameMode_Active" | "Gaming" | "Restoring_UserDone" | "Restoring_SystemDone" => {
+            let scope = if elevated {
+                RestoreScope::All
+            } else {
+                RestoreScope::User
+            };
+            restore_fn(root, scope, gpu_vendor, whitelist_svcs, lang)
+        }
+        _ => {
+            disarm_fn();
+            Ok(ActionResult {
+                success: true,
+                message: tr(
+                    lang,
+                    "Normal mode active; watchdog disarmed.",
+                    "Штатный режим активен; сторож снят.",
+                )
+                .to_string(),
+                log_entries: Vec::new(),
+            })
+        }
+    }
 }
 
 /// Единый обработчик триггера входа `UltraGamingMode_Watchdog` (`--watchdog-boot`),
 /// сериализованный межпроцессным мьютексом:
 /// - в той же сессии загрузки ядра (`is_same_boot_session == true`) ничего не меняет;
+/// - при повреждённом `active_state.json` сохраняет `Backups\active_state.corrupt.bak` и запускает базовый откат до снятия сторожа;
 /// - на 1-й перезагрузке переводит `Armed -> GameMode_Active`, гасит фоновые процессы из чёрного списка и очищает Standby RAM;
 /// - на 2-й перезагрузке (или после BSOD/отключения питания) выполняет полный откат `GameMode_Active -> Restored`.
 pub fn handle_watchdog_boot_native(
@@ -881,99 +1141,33 @@ pub fn handle_watchdog_boot_native(
     lang: AppLanguage,
 ) -> Result<ActionResult, String> {
     let run_inner = || -> Result<ActionResult, String> {
-        let Some(mut state) = load_active_state(root) else {
-            disarm_all_watchdogs();
-            return Ok(ActionResult {
-                success: true,
-                message: tr(
-                    lang,
-                    "No active gaming snapshot; watchdog disarmed.",
-                    "Активный снимок не найден; сторож снят.",
-                )
-                .to_string(),
-                log_entries: Vec::new(),
-            });
-        };
-
-        let now_token = current_boot_token_platform();
-        if is_same_boot_session(state.gaming_boot_id.as_deref(), &now_token) {
-            return Ok(ActionResult {
-                success: true,
-                message: tr(
-                    lang,
-                    "Same boot session; no state transition required.",
-                    "Текущая сессия загрузки не менялась; переход не требуется.",
-                )
-                .to_string(),
-                log_entries: Vec::new(),
-            });
-        }
-
-        if state.gaming_boot_id.is_none() && !allow_legacy_untracked_transition {
-            return Ok(ActionResult {
-                success: true,
-                message: String::new(),
-                log_entries: Vec::new(),
-            });
-        }
-
-        match state.state.as_str() {
-            "Armed" => {
-                state.state = "GameMode_Active".to_string();
-                state.gaming_boot_id = Some(now_token);
-                state.session_logon_handled = true;
-                state.boot_run_count = state.boot_run_count.saturating_add(1);
-                save_active_state(root, &state)?;
-
-                let _ = terminate_blacklisted_processes_platform(blacklist_procs, protected_procs);
+        #[cfg(target_os = "windows")]
+        let elevated = crate::backend::win_hw::is_current_process_elevated();
+        #[cfg(not(target_os = "windows"))]
+        let elevated = true;
+        handle_watchdog_boot_inner(
+            root,
+            gpu_vendor,
+            whitelist_svcs,
+            blacklist_procs,
+            protected_procs,
+            allow_legacy_untracked_transition,
+            is_running_as_system(),
+            elevated,
+            current_boot_token_platform(),
+            lang,
+            disarm_all_watchdogs,
+            restore_gaming_mode_native,
+            terminate_blacklisted_processes_platform,
+            || {
                 #[cfg(target_os = "windows")]
                 {
                     let _ = crate::backend::win_hw::clean_memory_win32();
                 }
-                if gpu_vendor == GpuVendorKind::Amd {
-                    if let Some(ref adlx) = state.amd_adlx_config {
-                        reassert_amd_adlx_gaming_native(adlx, is_running_as_system());
-                    }
-                }
-                let _ = arm_boot_watchdog("--watchdog-restore");
-
-                Ok(ActionResult {
-                    success: true,
-                    message: tr(
-                        lang,
-                        "Gaming session active. Next reboot will restore normal mode.",
-                        "Игровая сессия активна. Следующая перезагрузка вернёт штатный режим.",
-                    )
-                    .to_string(),
-                    log_entries: Vec::new(),
-                })
-            }
-            "GameMode_Active" | "Gaming" | "Restoring_UserDone" | "Restoring_SystemDone" => {
-                #[cfg(target_os = "windows")]
-                let elevated = crate::backend::win_hw::is_current_process_elevated();
-                #[cfg(not(target_os = "windows"))]
-                let elevated = true;
-                let scope = if elevated {
-                    RestoreScope::All
-                } else {
-                    RestoreScope::User
-                };
-                restore_gaming_mode_native(root, scope, gpu_vendor, whitelist_svcs, lang)
-            }
-            _ => {
-                disarm_all_watchdogs();
-                Ok(ActionResult {
-                    success: true,
-                    message: tr(
-                        lang,
-                        "Normal mode active; watchdog disarmed.",
-                        "Штатный режим активен; сторож снят.",
-                    )
-                    .to_string(),
-                    log_entries: Vec::new(),
-                })
-            }
-        }
+            },
+            reassert_amd_adlx_gaming_native,
+            arm_boot_watchdog,
+        )
     };
 
     #[cfg(target_os = "windows")]
@@ -986,15 +1180,50 @@ pub fn handle_watchdog_boot_native(
     }
 }
 
-/// Восстановление игрового режима с учётом `RestoreScope` и обновлением `active_state.json`.
-pub fn restore_gaming_mode_native(
+/// Вычисляет параметры конвергентного отката деблоата и итоговое состояние
+/// `(debloat_sys, debloat_usr, allow_delete_snapshot, sys_done, usr_done, next_state)`
+/// до запуска отката деблоата.
+pub fn compute_converged_debloat_restore_plan(
+    prev_system_restored: bool,
+    prev_user_restored: bool,
+    scope: RestoreScope,
+) -> (bool, bool, bool, bool, bool, &'static str) {
+    let (sys_done, usr_done, next_state) =
+        compute_converged_restore_state(prev_system_restored, prev_user_restored, scope);
+    let (debloat_sys, debloat_usr) = match scope {
+        RestoreScope::All => (true, true),
+        RestoreScope::System => (true, false),
+        RestoreScope::User => (false, true),
+    };
+    let allow_delete_snapshot = next_state == "Restored";
+    (
+        debloat_sys,
+        debloat_usr,
+        allow_delete_snapshot,
+        sys_done,
+        usr_done,
+        next_state,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn restore_gaming_mode_with_ops<FRepair, FDebloat, FDisarm>(
     root: &Path,
     scope: RestoreScope,
     gpu_vendor: GpuVendorKind,
     whitelist_svcs: &[String],
+    is_system: bool,
     lang: AppLanguage,
-) -> Result<ActionResult, String> {
-    let is_system = is_running_as_system();
+    run_snapshot_subsystems: bool,
+    mut repair_core_fn: FRepair,
+    mut restore_debloat_fn: FDebloat,
+    mut disarm_fn: FDisarm,
+) -> Result<ActionResult, String>
+where
+    FRepair: FnMut(RestoreScope, AppLanguage) -> Result<ActionResult, String>,
+    FDebloat: FnMut(&Path, bool, bool, bool, AppLanguage) -> Result<ActionResult, String>,
+    FDisarm: FnMut(),
+{
     let mut log_entries: Vec<(String, String)> = Vec::new();
     let mut success = true;
 
@@ -1013,145 +1242,158 @@ pub fn restore_gaming_mode_native(
 
     let system_scope = !matches!(scope, RestoreScope::User);
 
-    if let Some(snap) = snapshot.as_ref() {
-        // 1) Службы (системный контур).
-        if system_scope {
-            let (restored, failed) =
-                restore_services_from_snapshot_native(&snap.services, whitelist_svcs);
-            if failed > 0 {
-                success = false;
+    if run_snapshot_subsystems {
+        if let Some(snap) = snapshot.as_ref() {
+            // 1) Службы (системный контур).
+            if system_scope {
+                let (restored, failed) =
+                    restore_services_from_snapshot_native(&snap.services, whitelist_svcs);
+                if failed > 0 {
+                    success = false;
+                }
+                log_entries.push((
+                    if failed > 0 { "warn" } else { "info" }.to_string(),
+                    match lang {
+                        AppLanguage::En => format!("Services restored: {restored}, failed: {failed}."),
+                        AppLanguage::Ru => format!("Службы восстановлены: {restored}, ошибок: {failed}."),
+                    },
+                ));
             }
-            log_entries.push((
-                if failed > 0 { "warn" } else { "info" }.to_string(),
-                match lang {
-                    AppLanguage::En => format!("Services restored: {restored}, failed: {failed}."),
-                    AppLanguage::Ru => format!("Службы восстановлены: {restored}, ошибок: {failed}."),
-                },
-            ));
-        }
 
-        // 2) Автозагрузка (с фильтрацией по `scope`).
-        let (run_restored, shortcuts_restored, uwp_restored) = restore_startup_state_native(
-            root,
-            &snap.startup_items,
-            &snap.startup_shortcuts,
-            &snap.app_model_startup_tasks,
-            scope,
-            is_system,
-        );
-        log_entries.push((
-            "info".to_string(),
-            match lang {
-                AppLanguage::En => format!(
-                    "Startup restored: Run {run_restored}, shortcuts {shortcuts_restored}, UWP {uwp_restored}."
-                ),
-                AppLanguage::Ru => format!(
-                    "Автозагрузка: Run {run_restored}, ярлыков {shortcuts_restored}, UWP {uwp_restored}."
-                ),
-            },
-        ));
-
-        // 3) Сеть (системный контур).
-        if system_scope {
-            restore_network_gaming_state_native(
-                snap.tcp_stack_config.as_ref(),
-                &snap.network_latency_config,
-                &snap.network_adapter_properties,
-                &snap.net_adapter_msi_config,
+            // 2) Автозагрузка (с фильтрацией по `scope`).
+            let (run_restored, shortcuts_restored, uwp_restored) = restore_startup_state_native(
+                root,
+                &snap.startup_items,
+                &snap.startup_shortcuts,
+                &snap.app_model_startup_tasks,
+                scope,
+                is_system,
             );
             log_entries.push((
                 "info".to_string(),
-                tr(
-                    lang,
-                    "Network settings restored.",
-                    "Сетевые параметры восстановлены.",
-                )
-                .to_string(),
+                match lang {
+                    AppLanguage::En => format!(
+                        "Startup restored: Run {run_restored}, shortcuts {shortcuts_restored}, UWP {uwp_restored}."
+                    ),
+                    AppLanguage::Ru => format!(
+                        "Автозагрузка: Run {run_restored}, ярлыков {shortcuts_restored}, UWP {uwp_restored}."
+                    ),
+                },
             ));
-        }
 
-        // 4) Ядро, схема питания и GPU (системный контур).
-        if system_scope {
-            if let Some(bundle) = snap.effective_kernel_power_gpu() {
-                restore_kernel_power_gpu_native(gpu_vendor, bundle);
+            // 3) Сеть (системный контур).
+            if system_scope {
+                restore_network_gaming_state_native(
+                    snap.tcp_stack_config.as_ref(),
+                    &snap.network_latency_config,
+                    &snap.network_adapter_properties,
+                    &snap.net_adapter_msi_config,
+                );
+                log_entries.push((
+                    "info".to_string(),
+                    tr(
+                        lang,
+                        "Network settings restored.",
+                        "Сетевые параметры восстановлены.",
+                    )
+                    .to_string(),
+                ));
             }
+
+            // 4) Ядро, схема питания и GPU (системный контур).
+            if system_scope {
+                if let Some(bundle) = snap.effective_kernel_power_gpu() {
+                    restore_kernel_power_gpu_native(gpu_vendor, bundle);
+                }
+                log_entries.push((
+                    "info".to_string(),
+                    tr(
+                        lang,
+                        "Kernel, power plan, and GPU settings restored.",
+                        "Параметры ядра, схемы питания и GPU восстановлены.",
+                    )
+                    .to_string(),
+                ));
+            }
+
+            // 5) Расширенные параметры реестра с учётом области `hive_filter` (`HKLM` vs `HKCU`).
+            let hive_filter = match scope {
+                RestoreScope::All => None,
+                RestoreScope::System => Some(true),
+                RestoreScope::User => Some(false),
+            };
+            let reg_restored = restore_registry_snapshot_native(
+                &snap.extended_registry_config,
+                hive_filter,
+                is_system,
+            );
             log_entries.push((
                 "info".to_string(),
-                tr(
-                    lang,
-                    "Kernel, power plan, and GPU settings restored.",
-                    "Параметры ядра, схемы питания и GPU восстановлены.",
-                )
-                .to_string(),
+                match lang {
+                    AppLanguage::En => format!("Registry values restored: {reg_restored}."),
+                    AppLanguage::Ru => format!("Восстановлено параметров реестра: {reg_restored}."),
+                },
             ));
-        }
 
-        // 5) Расширенные параметры реестра с учётом области `hive_filter` (`HKLM` vs `HKCU`).
-        let hive_filter = match scope {
-            RestoreScope::All => None,
-            RestoreScope::System => Some(true),
-            RestoreScope::User => Some(false),
-        };
-        let reg_restored = restore_registry_snapshot_native(
-            &snap.extended_registry_config,
-            hive_filter,
-            is_system,
-        );
-        log_entries.push((
-            "info".to_string(),
-            match lang {
-                AppLanguage::En => format!("Registry values restored: {reg_restored}."),
-                AppLanguage::Ru => format!("Восстановлено параметров реестра: {reg_restored}."),
-            },
-        ));
+            // 5b) Привязка IRQ (системный контур) и хранилище/USB/ввод (учитывая RestoreScope).
+            if system_scope && !snap.irq_affinity_config.is_empty() {
+                let irq_res = restore_irq_affinity_native(&snap.irq_affinity_config, lang);
+                if !irq_res.success {
+                    success = false;
+                }
+                if irq_res.log_entries.is_empty() {
+                    log_entries.push((
+                        if irq_res.success { "info" } else { "warn" }.to_string(),
+                        irq_res.message,
+                    ));
+                } else {
+                    log_entries.extend(irq_res.log_entries);
+                }
+            }
+            if let Some(ref si_snap) = snap.storage_input_config {
+                let si_res = restore_storage_input_native(si_snap, scope, is_system, lang);
+                if !si_res.success {
+                    success = false;
+                }
+                if si_res.log_entries.is_empty() {
+                    log_entries.push((
+                        if si_res.success { "info" } else { "warn" }.to_string(),
+                        si_res.message,
+                    ));
+                } else {
+                    log_entries.extend(si_res.log_entries);
+                }
+            }
 
-        // 5b) Привязка IRQ (системный контур) и хранилище/USB/ввод (учитывая RestoreScope).
-        if system_scope && !snap.irq_affinity_config.is_empty() {
-            let irq_res = restore_irq_affinity_native(&snap.irq_affinity_config, lang);
-            if !irq_res.success {
-                success = false;
-            }
-            if irq_res.log_entries.is_empty() {
-                log_entries.push((
-                    if irq_res.success { "info" } else { "warn" }.to_string(),
-                    irq_res.message,
-                ));
-            } else {
-                log_entries.extend(irq_res.log_entries);
-            }
-        }
-        if let Some(ref si_snap) = snap.storage_input_config {
-            let si_res = restore_storage_input_native(si_snap, scope, is_system, lang);
-            if !si_res.success {
-                success = false;
-            }
-            if si_res.log_entries.is_empty() {
-                log_entries.push((
-                    if si_res.success { "info" } else { "warn" }.to_string(),
-                    si_res.message,
-                ));
-            } else {
-                log_entries.extend(si_res.log_entries);
-            }
-        }
-
-        // 5c) Пользовательский графический стек (AMD ADLX и DirectX UserGpuPreferences).
-        if !matches!(scope, RestoreScope::System) && !is_system {
-            if let Some(ref adlx) = snap.amd_adlx_config {
-                let res = restore_amd_adlx_native(adlx, is_system, lang);
-                record_subaction_result(&mut log_entries, &mut success, res);
-            }
-            if !snap.gpu_preferences_config.is_empty() {
-                let res =
-                    restore_gpu_preferences_native(&snap.gpu_preferences_config, is_system, lang);
-                record_subaction_result(&mut log_entries, &mut success, res);
+            // 5c) Пользовательский графический стек (AMD ADLX и DirectX UserGpuPreferences).
+            if !matches!(scope, RestoreScope::System) && !is_system {
+                if let Some(ref adlx) = snap.amd_adlx_config {
+                    let res = restore_amd_adlx_native(adlx, is_system, lang);
+                    record_subaction_result(&mut log_entries, &mut success, res);
+                }
+                if !snap.gpu_preferences_config.is_empty() {
+                    let res =
+                        restore_gpu_preferences_native(&snap.gpu_preferences_config, is_system, lang);
+                    record_subaction_result(&mut log_entries, &mut success, res);
+                }
             }
         }
     }
 
-    // 6) Ремонт базовых служб + откат Win11 Debloat (системный контур; HKCU-остатки деблоата при User-откате).
+    let prev_sys_restored = snapshot.as_ref().map(|s| s.system_restored).unwrap_or(false);
+    let prev_usr_restored = snapshot.as_ref().map(|s| s.user_restored).unwrap_or(false);
+    let (
+        debloat_sys,
+        debloat_usr,
+        allow_delete_debloat_snapshot,
+        sys_done,
+        usr_done,
+        next_state,
+    ) = compute_converged_debloat_restore_plan(prev_sys_restored, prev_usr_restored, scope);
+
+    // 6) Ремонт базовых служб (изолирован по RestoreScope) + конвергентный откат Win11 Debloat.
     if system_scope {
-        match repair_core_services_native(lang) {
+        match repair_core_fn(scope, lang) {
             Ok(r) => {
                 if !r.success {
                     success = false;
@@ -1163,7 +1405,13 @@ pub fn restore_gaming_mode_native(
                 log_entries.push(("error".to_string(), e));
             }
         }
-        match restore_windows11_debloat_scoped_native(root, false, lang) {
+        match restore_debloat_fn(
+            root,
+            debloat_sys,
+            debloat_usr,
+            allow_delete_debloat_snapshot,
+            lang,
+        ) {
             Ok(r) => {
                 if !r.success {
                     success = false;
@@ -1177,9 +1425,15 @@ pub fn restore_gaming_mode_native(
         }
     } else if matches!(scope, RestoreScope::User)
         && !is_system
-        && root.join("Backups").join("debloat_snapshot.json").exists()
+        && debloat_snapshot_path(root).exists()
     {
-        match restore_windows11_debloat_scoped_native(root, true, lang) {
+        match restore_debloat_fn(
+            root,
+            debloat_sys,
+            debloat_usr,
+            allow_delete_debloat_snapshot,
+            lang,
+        ) {
             Ok(r) => {
                 if !r.success {
                     success = false;
@@ -1195,8 +1449,6 @@ pub fn restore_gaming_mode_native(
 
     // 7) Конвергентное обновление `active_state.json` и снятие всех сторожей при полном откате.
     let mut updated = snapshot.unwrap_or_default();
-    let (sys_done, usr_done, next_state) =
-        compute_converged_restore_state(updated.system_restored, updated.user_restored, scope);
     updated.system_restored = sys_done;
     updated.user_restored = usr_done;
     updated.state = next_state.to_string();
@@ -1216,7 +1468,7 @@ pub fn restore_gaming_mode_native(
     }
 
     if updated.state == "Restored" {
-        disarm_all_watchdogs();
+        disarm_fn();
         log_entries.push((
             "info".to_string(),
             tr(
@@ -1247,6 +1499,28 @@ pub fn restore_gaming_mode_native(
         },
         log_entries,
     })
+}
+
+/// Восстановление игрового режима с учётом `RestoreScope` и обновлением `active_state.json`.
+pub fn restore_gaming_mode_native(
+    root: &Path,
+    scope: RestoreScope,
+    gpu_vendor: GpuVendorKind,
+    whitelist_svcs: &[String],
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    restore_gaming_mode_with_ops(
+        root,
+        scope,
+        gpu_vendor,
+        whitelist_svcs,
+        is_running_as_system(),
+        lang,
+        true,
+        repair_core_services_scoped_native,
+        restore_windows11_debloat_converged_native,
+        disarm_all_watchdogs,
+    )
 }
 
 #[cfg(test)]
@@ -1741,6 +2015,329 @@ mod tests {
         let loaded = load_active_state(&dir).expect("load must succeed");
         assert_eq!(loaded.amd_adlx_config, combined.amd_adlx_config);
         assert_eq!(loaded.gpu_preferences_config, combined.gpu_preferences_config);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_converged_restore_preserves_and_cleans_debloat_snapshot_temp_dir() {
+        use crate::backend::debloat::finalize_debloat_snapshot_file;
+
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_state_debloat_conv_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let snap_path = debloat_snapshot_path(&dir);
+        write_json_no_bom(&snap_path, &serde_json::json!({ "GameDVR_Enabled": 1 }))
+            .expect("write debloat snapshot");
+
+        save_active_state(
+            &dir,
+            &ActiveStateSnapshot {
+                state: "GameMode_Active".to_string(),
+                ..Default::default()
+            },
+        )
+        .expect("write active_state");
+
+        // Step 1: User-only restore -> Restoring_UserDone, snapshot MUST stay.
+        let mut seen_calls: Vec<(bool, bool, bool)> = Vec::new();
+        let res_user = restore_gaming_mode_with_ops(
+            &dir,
+            RestoreScope::User,
+            GpuVendorKind::Unknown,
+            &[],
+            false,
+            AppLanguage::En,
+            false,
+            |_, _| unreachable!("repair_core must not run on User scope"),
+            |root, d_sys, d_usr, allow_del, lang| {
+                seen_calls.push((d_sys, d_usr, allow_del));
+                let mut logs = Vec::new();
+                finalize_debloat_snapshot_file(
+                    &debloat_snapshot_path(root),
+                    true,
+                    false,
+                    allow_del,
+                    0,
+                    lang,
+                    &mut logs,
+                );
+                Ok(ActionResult {
+                    success: true,
+                    message: String::new(),
+                    log_entries: logs,
+                })
+            },
+            || unreachable!("watchdog must not disarm before Restored"),
+        )
+        .expect("user restore");
+        assert!(res_user.success);
+        assert_eq!(seen_calls, vec![(false, true, false)]);
+        assert!(snap_path.exists());
+        assert_eq!(load_active_state(&dir).unwrap().state, "Restoring_UserDone");
+
+        // Step 2: System restore with failed > 0 -> Restored state reached, but snapshot preserved due to failure.
+        let mut disarmed = false;
+        let res_sys_fail = restore_gaming_mode_with_ops(
+            &dir,
+            RestoreScope::System,
+            GpuVendorKind::Unknown,
+            &[],
+            false,
+            AppLanguage::En,
+            false,
+            |scope, _| {
+                assert_eq!(scope, RestoreScope::System);
+                Ok(ActionResult {
+                    success: true,
+                    message: String::new(),
+                    log_entries: Vec::new(),
+                })
+            },
+            |root, d_sys, d_usr, allow_del, lang| {
+                seen_calls.push((d_sys, d_usr, allow_del));
+                let mut logs = Vec::new();
+                finalize_debloat_snapshot_file(
+                    &debloat_snapshot_path(root),
+                    true,
+                    false,
+                    allow_del,
+                    1,
+                    lang,
+                    &mut logs,
+                );
+                Ok(ActionResult {
+                    success: false,
+                    message: "partial failure".to_string(),
+                    log_entries: logs,
+                })
+            },
+            || {
+                disarmed = true;
+            },
+        )
+        .expect("sys restore with failure");
+        assert!(!res_sys_fail.success);
+        assert!(disarmed);
+        assert_eq!(seen_calls.last().copied(), Some((true, false, true)));
+        assert!(snap_path.exists(), "failed > 0 must preserve debloat_snapshot.json");
+
+        // Step 3: Reset state to Restoring_UserDone and complete with failed == 0 -> snapshot deleted.
+        save_active_state(
+            &dir,
+            &ActiveStateSnapshot {
+                state: "Restoring_UserDone".to_string(),
+                user_restored: true,
+                ..Default::default()
+            },
+        )
+        .expect("reset active_state");
+        let res_sys_ok = restore_gaming_mode_with_ops(
+            &dir,
+            RestoreScope::System,
+            GpuVendorKind::Unknown,
+            &[],
+            false,
+            AppLanguage::En,
+            false,
+            |_, _| {
+                Ok(ActionResult {
+                    success: true,
+                    message: String::new(),
+                    log_entries: Vec::new(),
+                })
+            },
+            |root, d_sys, d_usr, allow_del, lang| {
+                seen_calls.push((d_sys, d_usr, allow_del));
+                let mut logs = Vec::new();
+                finalize_debloat_snapshot_file(
+                    &debloat_snapshot_path(root),
+                    true,
+                    false,
+                    allow_del,
+                    0,
+                    lang,
+                    &mut logs,
+                );
+                Ok(ActionResult {
+                    success: true,
+                    message: String::new(),
+                    log_entries: logs,
+                })
+            },
+            || {},
+        )
+        .expect("converged sys restore");
+        assert!(res_sys_ok.success);
+        assert!(!snap_path.exists(), "converged Restored + failed == 0 must delete debloat_snapshot.json");
+        assert_eq!(load_active_state(&dir).unwrap().state, "Restored");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_activate_boot_gaming_inner_adlx_and_state_transition() {
+        use crate::backend::amd_adlx::AmdAdlxGpuSnapshotEntry;
+
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_boot_gaming_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let adlx = AmdAdlxSnapshot {
+            gpus: vec![AmdAdlxGpuSnapshotEntry {
+                unique_id: 1,
+                pnp_string: r"PCI\VEN_1002&DEV_73FF".to_string(),
+                gpu_name: "AMD Radeon RX 6600".to_string(),
+                orig_anti_lag: Some(false),
+                orig_chill: Some(false),
+                orig_frtc: Some(false),
+                orig_mlaa: Some(false),
+                orig_min_freq_mhz: Some(500),
+                target_min_freq_mhz: Some(2300),
+            }],
+        };
+
+        save_active_state(
+            &dir,
+            &ActiveStateSnapshot {
+                state: "Armed".to_string(),
+                amd_adlx_config: Some(adlx.clone()),
+                ..Default::default()
+            },
+        )
+        .expect("write Armed state");
+
+        let mut reasserted: Option<(AmdAdlxSnapshot, bool)> = None;
+        let mut armed_flag: Option<String> = None;
+
+        let res = activate_boot_gaming_inner(
+            &dir,
+            GpuVendorKind::Amd,
+            false,
+            "boot:42:epoch:1767000000".to_string(),
+            |cfg, sys| {
+                reasserted = Some((cfg.clone(), sys));
+            },
+            |flag| {
+                armed_flag = Some(flag.to_string());
+                Ok("MockWatchdog")
+            },
+            AppLanguage::En,
+        )
+        .expect("activate_boot_gaming_inner succeeds");
+
+        assert!(res.success);
+        assert!(res
+            .log_entries
+            .iter()
+            .any(|(lvl, msg)| lvl == "info" && msg.contains("ADLX")));
+        assert_eq!(reasserted, Some((adlx, false)));
+        assert_eq!(armed_flag.as_deref(), Some("--watchdog-restore"));
+
+        let updated = load_active_state(&dir).expect("state saved");
+        assert_eq!(updated.state, "GameMode_Active");
+        assert_eq!(
+            updated.gaming_boot_id.as_deref(),
+            Some("boot:42:epoch:1767000000")
+        );
+        assert!(updated.session_logon_handled);
+        assert_eq!(updated.boot_run_count, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_inspect_and_corrupt_active_state_backup_and_recovery() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_corrupt_recovery_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(matches!(
+            inspect_active_state_file(&dir),
+            ActiveStateFileStatus::Missing
+        ));
+
+        let backups = dir.join("Backups");
+        std::fs::create_dir_all(&backups).expect("create Backups");
+        let corrupt_payload = b"{ \"State\": \"GameMode_Active\", broken_bytes \xff";
+        std::fs::write(backups.join("active_state.json"), corrupt_payload)
+            .expect("write corrupt state");
+
+        assert!(matches!(
+            inspect_active_state_file(&dir),
+            ActiveStateFileStatus::Corrupt { .. }
+        ));
+
+        let events: std::cell::RefCell<Vec<&'static str>> = std::cell::RefCell::new(Vec::new());
+        let res = handle_watchdog_boot_inner(
+            &dir,
+            GpuVendorKind::Unknown,
+            &[],
+            &[],
+            &[],
+            true,
+            false,
+            true,
+            "boot:99:epoch:1767000500".to_string(),
+            AppLanguage::En,
+            || events.borrow_mut().push("disarm"),
+            |root, scope, gpu, wl, lang| {
+                events.borrow_mut().push("restore");
+                assert_eq!(scope, RestoreScope::All);
+                restore_gaming_mode_with_ops(
+                    root,
+                    scope,
+                    gpu,
+                    wl,
+                    false,
+                    lang,
+                    false,
+                    |_, _| {
+                        Ok(ActionResult {
+                            success: true,
+                            message: String::new(),
+                            log_entries: Vec::new(),
+                        })
+                    },
+                    |_, _, _, _, _| {
+                        Ok(ActionResult {
+                            success: true,
+                            message: String::new(),
+                            log_entries: Vec::new(),
+                        })
+                    },
+                    || {},
+                )
+            },
+            |_, _| 0,
+            || {},
+            |_, _| {},
+            |_| Ok("Mock"),
+        )
+        .expect("corrupt recovery succeeds");
+
+        assert!(res.success);
+        assert_eq!(*events.borrow(), vec!["restore", "disarm"]);
+        assert!(res
+            .log_entries
+            .iter()
+            .any(|(lvl, msg)| lvl == "warn" && msg.contains("active_state.corrupt.bak")));
+        let bak_bytes = std::fs::read(backups.join("active_state.corrupt.bak"))
+            .expect("corrupt backup file created");
+        assert_eq!(bak_bytes, corrupt_payload);
+        assert_eq!(
+            load_active_state(&dir).expect("healed active_state").state,
+            "Restored"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

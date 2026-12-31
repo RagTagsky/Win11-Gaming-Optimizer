@@ -1187,15 +1187,121 @@ struct CachedDescriptions<T> {
     map: std::collections::HashMap<String, T>,
 }
 
+pub(crate) const DEFAULT_SERVICES_BLACKLIST_BYTES: &[u8] =
+    include_bytes!("../../Config/services_blacklist.json");
+
+fn deserialize_blacklist_items<'de, D>(
+    deserializer: D,
+) -> Result<Vec<BlacklistServiceItem>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw_items = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    let mut items = Vec::with_capacity(raw_items.len());
+    let mut skipped = 0usize;
+    for (idx, val) in raw_items.into_iter().enumerate() {
+        match serde_json::from_value::<BlacklistServiceItem>(val) {
+            Ok(mut item) => {
+                let trimmed_name = item.name.trim();
+                if trimmed_name.is_empty() {
+                    skipped += 1;
+                    record_startup_migration_log(
+                        "warn",
+                        format!(
+                            "services_blacklist.json: пропущен элемент TargetServices[{}] с пустым Name",
+                            idx
+                        ),
+                    );
+                    continue;
+                }
+                if trimmed_name.len() != item.name.len() {
+                    item.name = trimmed_name.to_string();
+                }
+                items.push(item);
+            }
+            Err(err) => {
+                skipped += 1;
+                record_startup_migration_log(
+                    "warn",
+                    format!(
+                        "services_blacklist.json: пропущен некорректный элемент TargetServices[{}]: {}",
+                        idx, err
+                    ),
+                );
+            }
+        }
+    }
+    if skipped > 0 {
+        record_startup_migration_log(
+            "warn",
+            format!(
+                "services_blacklist.json: пропущено некорректных элементов TargetServices: {} (загружено: {})",
+                skipped,
+                items.len()
+            ),
+        );
+    }
+    Ok(items)
+}
+
+fn deserialize_whitelist_items<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw_items = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    let mut items = Vec::with_capacity(raw_items.len());
+    let mut skipped = 0usize;
+    for (idx, val) in raw_items.into_iter().enumerate() {
+        match serde_json::from_value::<String>(val) {
+            Ok(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    skipped += 1;
+                    record_startup_migration_log(
+                        "warn",
+                        format!(
+                            "services_whitelist.json: пропущен пустой элемент ProtectedServices[{}]",
+                            idx
+                        ),
+                    );
+                    continue;
+                }
+                items.push(trimmed.to_string());
+            }
+            Err(err) => {
+                skipped += 1;
+                record_startup_migration_log(
+                    "warn",
+                    format!(
+                        "services_whitelist.json: пропущен некорректный элемент ProtectedServices[{}]: {}",
+                        idx, err
+                    ),
+                );
+            }
+        }
+    }
+    if skipped > 0 {
+        record_startup_migration_log(
+            "warn",
+            format!(
+                "services_whitelist.json: пропущено некорректных элементов ProtectedServices: {} (загружено: {})",
+                skipped,
+                items.len()
+            ),
+        );
+    }
+    Ok(items)
+}
+
 #[derive(Deserialize)]
 pub(crate) struct BlacklistDoc {
-    #[serde(rename = "TargetServices")]
+    #[serde(rename = "TargetServices", deserialize_with = "deserialize_blacklist_items")]
     pub(crate) target_services: Vec<BlacklistServiceItem>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct WhitelistDoc {
-    #[serde(rename = "ProtectedServices")]
+    #[serde(rename = "ProtectedServices", deserialize_with = "deserialize_whitelist_items")]
     pub(crate) protected_services: Vec<String>,
 }
 
@@ -1975,6 +2081,44 @@ pub fn read_services_lists_sync() -> Result<ServicesLists, String> {
     read_services_lists_from_root(&root, cfg!(target_os = "windows"))
 }
 
+fn count_disabled_services_target(doc_bl: &BlacklistDoc, doc_wl: &WhitelistDoc) -> usize {
+    let wl_exact: std::collections::HashSet<String> = doc_wl
+        .protected_services
+        .iter()
+        .map(|w| w.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let wl_canon: std::collections::HashSet<String> = doc_wl
+        .protected_services
+        .iter()
+        .map(|w| canonical_service_name(w).to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    doc_bl
+        .target_services
+        .iter()
+        .filter(|b| {
+            let exact = b.name.trim().to_lowercase();
+            let canon = canonical_service_name(&b.name).to_lowercase();
+            !is_immutable_core_service(&b.name)
+                && (exact.is_empty()
+                    || (!wl_exact.contains(&exact) && !wl_canon.contains(&canon)))
+        })
+        .count()
+}
+
+fn default_disabled_services_count() -> usize {
+    let raw = String::from_utf8_lossy(DEFAULT_SERVICES_BLACKLIST_BYTES);
+    serde_json::from_str::<BlacklistDoc>(raw.trim_start_matches('\u{feff}'))
+        .map(|doc| {
+            doc.target_services
+                .iter()
+                .filter(|b| !is_immutable_core_service(&b.name))
+                .count()
+        })
+        .unwrap_or(200)
+}
+
 pub fn compute_initial_disabled_counts(root: &Path) -> (usize, usize) {
     let bl_path = root.join("Config").join("services_blacklist.json");
     let wl_path = root.join("Config").join("services_whitelist.json");
@@ -1985,33 +2129,9 @@ pub fn compute_initial_disabled_counts(root: &Path) -> (usize, usize) {
         let raw_wl = std::fs::read_to_string(&wl_path).ok()?;
         let doc_wl: WhitelistDoc =
             serde_json::from_str(raw_wl.trim_start_matches('\u{feff}')).ok()?;
-        let wl_exact: std::collections::HashSet<String> = doc_wl
-            .protected_services
-            .iter()
-            .map(|w| w.trim().to_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect();
-        let wl_canon: std::collections::HashSet<String> = doc_wl
-            .protected_services
-            .iter()
-            .map(|w| canonical_service_name(w).to_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect();
-        Some(
-            doc_bl
-                .target_services
-                .iter()
-                .filter(|b| {
-                    let exact = b.name.trim().to_lowercase();
-                    let canon = canonical_service_name(&b.name).to_lowercase();
-                    !is_immutable_core_service(&b.name)
-                        && (exact.is_empty()
-                            || (!wl_exact.contains(&exact) && !wl_canon.contains(&canon)))
-                })
-                .count(),
-        )
+        Some(count_disabled_services_target(&doc_bl, &doc_wl))
     })()
-    .unwrap_or(205);
+    .unwrap_or_else(default_disabled_services_count);
 
     let disabled_processes = read_process_lists_from_root(root)
         .map(|cfg| {
@@ -2134,6 +2254,93 @@ mod tests {
             !bl2.iter().any(|s| s.eq_ignore_ascii_case("wallpaper64")),
             "removed wallpaper64 must never be re-added once VramPresetVersion >= 1"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn element_skipping_service_lists_skip_malformed_items_and_preserve_siblings() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_cfg_partial_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let cfg = dir.join("Config");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&cfg).expect("create config dir");
+
+        std::fs::write(
+            cfg.join("services_blacklist.json"),
+            r#"{
+                "TargetServices": [
+                    {"Name": "Spooler", "Reason": "Print queue"},
+                    123,
+                    null,
+                    {"Reason": "missing name"},
+                    {"Name": "   "},
+                    {"Name": "BadReasonType", "Reason": 42},
+                    {"Name": "MapsBroker"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            cfg.join("services_whitelist.json"),
+            r#"{
+                "ProtectedServices": [
+                    "Audiosrv",
+                    99,
+                    null,
+                    {"Name": "not a string"},
+                    "   ",
+                    "MapsBroker"
+                ]
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            cfg.join("startup_apps.json"),
+            r#"{
+                "BlacklistProcesses": ["Discord", 123, null],
+                "ProtectedStartupNames": ["Steam", {"bad": true}]
+            }"#,
+        )
+        .unwrap();
+
+        let lists = super::read_services_lists_from_root(&dir, false)
+            .expect("valid sibling entries must load despite malformed elements");
+        let bl_names: Vec<&str> = lists.blacklist.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(bl_names, vec!["Spooler", "MapsBroker"]);
+        assert_eq!(lists.whitelist, vec!["Audiosrv", "MapsBroker"]);
+
+        // MapsBroker is whitelisted, so only Spooler counts toward disabled services; Discord = 1 process.
+        let (svc_count, proc_count) = super::compute_initial_disabled_counts(&dir);
+        assert_eq!(svc_count, 1);
+        assert_eq!(proc_count, 1);
+
+        let guard = crate::backend::types::STARTUP_MIGRATION_LOGS.lock().unwrap();
+        assert!(guard.iter().any(|(lvl, msg)| lvl == "warn" && msg.contains("TargetServices")));
+        assert!(guard.iter().any(|(lvl, msg)| lvl == "warn" && msg.contains("ProtectedServices")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compute_initial_disabled_counts_corrupt_files_fall_back_to_embedded_200() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_cfg_corrupt_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let cfg = dir.join("Config");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&cfg).expect("create config dir");
+
+        std::fs::write(cfg.join("services_blacklist.json"), "{corrupt").unwrap();
+        std::fs::write(cfg.join("services_whitelist.json"), "{corrupt").unwrap();
+
+        let (svc_count, _) = super::compute_initial_disabled_counts(&dir);
+        assert_eq!(svc_count, 200);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -267,10 +267,10 @@ pub fn build_dry_run_preview(
     };
 
     let timer_detail = match (tuning.auto_lock_timer_in_gaming, lang) {
-        (true, AppLanguage::En) => "NtSetTimerResolution locked at 0.500 ms during Gaming Mode; bcdedit deletes disabledynamictick & sets tscsyncpolicy Enhanced (restored on exit).",
-        (true, AppLanguage::Ru) => "Фиксация NtSetTimerResolution на 0.500 мс в Gaming Mode; bcdedit удаляет disabledynamictick и задаёт tscsyncpolicy Enhanced (возврат при выходе).",
-        (false, AppLanguage::En) => "Auto-Lock 0.500 ms timer is disabled in Settings; bcdedit dynamic-tick and tscsyncpolicy still align frame timing.",
-        (false, AppLanguage::Ru) => "Автофиксация таймера 0.500 мс отключена в настройках; bcdedit dynamic-tick и tscsyncpolicy всё равно выравнивают тайминг.",
+        (true, AppLanguage::En) => "NtSetTimerResolution locked at 0.500 ms during Gaming Mode; bcdedit deletes both disabledynamictick and tscsyncpolicy overrides to preserve Ryzen hardware Invariant TSC (restored safely on exit).",
+        (true, AppLanguage::Ru) => "Фиксация NtSetTimerResolution на 0.500 мс в Gaming Mode; bcdedit удаляет оба параметра disabledynamictick и tscsyncpolicy для сохранения аппаратного Invariant TSC на Ryzen (безопасный возврат при выходе).",
+        (false, AppLanguage::En) => "Auto-Lock 0.500 ms timer is disabled in Settings; bcdedit still deletes disabledynamictick and tscsyncpolicy overrides to preserve Ryzen hardware Invariant TSC.",
+        (false, AppLanguage::Ru) => "Автофиксация таймера 0.500 мс отключена в настройках; bcdedit всё равно удаляет параметры disabledynamictick и tscsyncpolicy для сохранения аппаратного Invariant TSC на Ryzen.",
     };
 
     let kernel_detail = match (low_ram, lang) {
@@ -341,8 +341,16 @@ pub fn build_dry_run_preview(
         DryRunEntry {
             title: tr(lang, "ETW AutoLoggers & Win11 Debloat", "ETW AutoLoggers и твики Win11").to_string(),
             detail: match lang {
-                AppLanguage::En => "Pauses 6 diagnostic ETW loggers, GameDVR, and Defender RT (if not Tamper-Protected); 29 reversible Win11 telemetry/widget keys available separately.".to_string(),
-                AppLanguage::Ru => "Ставит на паузу 6 диагностических ETW-логгеров, GameDVR и Defender RT (если не включён Tamper Protection); 29 обратимых твиков Win11 доступны отдельно.".to_string(),
+                AppLanguage::En => format!(
+                    "Pauses {} diagnostic ETW loggers and GameDVR; {} reversible Win11 telemetry/widget tweaks available separately.",
+                    crate::backend::registry_tweaks::ETW_TELEMETRY_AUTOLOGGERS.len(),
+                    crate::backend::debloat::DEBLOAT_TARGETS.len()
+                ),
+                AppLanguage::Ru => format!(
+                    "Ставит на паузу {} диагностических ETW-логгеров и GameDVR; {} обратимых твиков телеметрии/виджетов Win11 доступны отдельно.",
+                    crate::backend::registry_tweaks::ETW_TELEMETRY_AUTOLOGGERS.len(),
+                    crate::backend::debloat::DEBLOAT_TARGETS.len()
+                ),
             },
             badge: tr(lang, "Reversible", "Обратимо").to_string(),
             tone: "neutral".to_string(),

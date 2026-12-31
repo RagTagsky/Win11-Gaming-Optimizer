@@ -85,7 +85,7 @@ component AboutLinkButton inherits Rectangle {
 
 export component AboutOverlay inherits Rectangle {
     in property <bool> visible-about: false;
-    in property <string> app-version: "4.3.1";
+    in property <string> app-version: "5.2.0";
     in property <bool> demo-mode: false;
 
     callback close-about();
@@ -317,7 +317,7 @@ export component AboutOverlay inherits Rectangle {
                             }
 
                             Text {
-                                text: ThemeTokens.is-en ? "Zero analytics, zero background polling when hidden in tray, and strict SHA-256 verification on self-updates. Every system tweak is backed up to active_state.json with HKLM\\RunOnce + SYSTEM Watchdog recovery." : "Никакой аналитики, 0% опросов в фоне в трее и обязательная SHA-256 проверка при автообновлении. Все системные изменения сохраняются в active_state.json с Watchdog-защитой (HKLM\\RunOnce + SYSTEM).";
+                                text: ThemeTokens.is-en ? "Zero analytics, zero background polling when hidden in tray, and strict SHA-256 verification on self-updates. Every system tweak is backed up to active_state.json with HKLM\\RunOnce + HighestAvailable Watchdog recovery." : "Никакой аналитики, 0% опросов в фоне в трее и обязательная SHA-256 проверка при автообновлении. Все системные изменения сохраняются в active_state.json с Watchdog-защитой (HKLM\\RunOnce + HighestAvailable).";
                                 font-size: 11.5px;
                                 color: ThemeTokens.text-secondary;
                                 wrap: word-wrap;

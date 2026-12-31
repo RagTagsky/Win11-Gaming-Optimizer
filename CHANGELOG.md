@@ -2,6 +2,22 @@
 
 Все значимые изменения проекта **Ultra Gaming Mode** документируются в этом файле.
 
+## [v5.2.0] — 2026-12-31
+
+### Исправлено и усилено
+- **Конвергенция снимков и отката (`debloat.rs`, `state_engine.rs`, `repairs.rs`, `actions.rs`, `irq_affinity.rs`, `storage_input.rs`):**
+  - Исключено преждевременное удаление `Backups\debloat_snapshot.json` при частичном восстановлении (`RestoreScope::User` / `Restoring_UserDone`) и ненулевой ошибке — файл удаляется только при полной конвергенции `Restored` без ошибок; при запуске без прав администратора «Возврат» корректно применяет `RestoreScope::User`, а при `RestoreScope::System` в `repairs.rs` пропускается `HKCU`.
+  - Устранена перезапись базовых снимков `IrqAffinityConfig` и `StorageInputConfig` уже изменёнными параметрами (`apply_*_with_baseline_native`), обеспечено повторное применение твиков и `AMD ADLX` / `DirectX\UserGpuPreferences` при повторном включении без затирания исходного снимка, перенесено раннее взведение сторожа `--boot-gaming` сразу после записи `active_state.json`, добавлено резервное копирование повреждённого `active_state.json` в `active_state.corrupt.bak` с автоматическим откатом, а также синхронизирован повтор `AMD ADLX` в `--boot-gaming`.
+  - Добавлено честное логирование отсутствующей службы `WSAIFabricSvc` (`NotInstalled` вместо ложного успеха) и удалён мёртвый код упразднённой вкладки «FPS Лаб».
+- **Устойчивость конфигов, FFI и автообновлятора (`config.rs`, `types.rs`, `preview.rs`, `updater.rs`, `win_hw.rs`, `kernel_power_gpu.rs`, `startup_quarantine.rs`, `mod.rs`):**
+  - Внедрён поэлементный разбор `services_blacklist.json`, `services_whitelist.json` и `startup_apps.json` с пропуском отдельных битых записей вместо сброса всего конфига, а резервный счётчик служб выровнен с актуальной базой (`200`).
+  - В предпросмотре отчёта (`preview.rs`) количество твиков деблоата (`30`) и ETW-логгеров (`6`) вычисляется динамически, а описание `bcdedit` приведено в точное соответствие удалению `disabledynamictick` и `tscsyncpolicy` (защита Ryzen Invariant TSC); аргумент `--tab=` ограничен пятью вкладками `0..=4`.
+  - В скрипте автообновления (`updater.rs`) убраны пустые блоки `catch {}`, добавлена запись подробной трассировки ошибок в `Backups\last_update_error.log`, проверка кодов возврата NSIS (`0`) и MSI (`0`, `1641`, `3010`), сверка размера переносимого `.exe` и разбор HTTP-статуса/эффективного URL при редиректах без ослабления TLS.
+  - В Win32 FFI (`win_hw.rs`, `kernel_power_gpu.rs`, `startup_quarantine.rs`) добавлено безопасное расширение буфера при `ERROR_MORE_DATA` (`RegEnumKeyExW`/`RegEnumValueW`) и корректная индексация `WLAN_INTERFACE_INFO` через `addr_of!` и `read_unaligned`.
+- **Полировка UI, тестов и релизных манифестов (`slint/*.slint`, `ui_bridge.rs`, `README.md`, `README.en.md`, `CONTRIBUTING.md`, `Build-Release.ps1`, `packaging/*`, `installer/*`):**
+  - Обновлены встроенные значения по умолчанию в Slint UI (`5.2.0` и `200` служб), расширены headless-тесты программного рендеринга Slint на все 5 вкладок (`0..=4`), `RU` и `EN`, все 8 тем, `HUD`, `Mini HUD`, `AboutOverlay` и `ToastOverlay`.
+  - Актуализированы `README.md`, `README.en.md`, `CONTRIBUTING.md` и манифесты `Cargo.toml`, `NSIS`, `WiX`, `Scoop` и `Winget` для релиза `v5.2.0`.
+
 ## [v5.1.2] — 2026-12-30
 
 ### Добавлено

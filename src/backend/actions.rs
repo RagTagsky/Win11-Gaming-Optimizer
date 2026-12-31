@@ -111,6 +111,15 @@ fn run_restore_gaming_mode_native_sync(
     )
 }
 
+/// Выбор области отката режима в зависимости от прав текущего процесса.
+pub const fn restore_scope_for_elevation(elevated: bool) -> RestoreScope {
+    if elevated {
+        RestoreScope::All
+    } else {
+        RestoreScope::User
+    }
+}
+
 pub fn run_execute_mode_action_sync_lang(
     action: &str,
     lang: AppLanguage,
@@ -136,7 +145,13 @@ pub fn run_execute_mode_action_sync_lang(
     let root = get_workspace_root();
     let res = match safe_action {
         "Enable" => run_enable_gaming_mode_native_sync(&root, lang),
-        _ => run_restore_gaming_mode_native_sync(&root, RestoreScope::All, lang),
+        _ => {
+            #[cfg(target_os = "windows")]
+            let elevated = win_hw::is_current_process_elevated();
+            #[cfg(not(target_os = "windows"))]
+            let elevated = true;
+            run_restore_gaming_mode_native_sync(&root, restore_scope_for_elevation(elevated), lang)
+        }
     };
     if safe_action == "Restore" {
         if TIMER_LOCKED.swap(false, Ordering::SeqCst) {
@@ -1199,4 +1214,15 @@ pub fn open_backups_folder_sync_lang(lang: AppLanguage) -> Result<(), String> {
 
 pub fn open_backups_folder_sync() -> Result<(), String> {
     open_backups_folder_sync_lang(AppLanguage::Ru)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_restore_scope_for_elevation() {
+        assert_eq!(restore_scope_for_elevation(true), RestoreScope::All);
+        assert_eq!(restore_scope_for_elevation(false), RestoreScope::User);
+    }
 }

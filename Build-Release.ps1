@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.1.2.
+    Automated build and release packaging orchestrator for Ultra Gaming Mode v5.2.0.
     Terminates running instances, compiles native Rust/Slint release via cargo build --release,
     populates .bin/UltraGamingMode.exe and root UltraGamingMode.exe, packages native
     UltraGamingMode-Setup.exe (NSIS) and UltraGamingMode.msi (WiX), and writes SHA256SUMS.txt.
@@ -9,7 +9,7 @@
 param(
     [switch]$SkipBuild,
     [switch]$CreateGhRelease,
-    [string]$Tag = "v5.1.2"
+    [string]$Tag = "v5.2.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,7 +29,7 @@ if (-not (Test-Path $binDir)) {
 
 $cleanVersion = ($Tag -replace '^[vV]', '')
 if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
-    $cleanVersion = "5.1.2"
+    $cleanVersion = "5.2.0"
 }
 
 Write-Host "=====================================================" -ForegroundColor Cyan
@@ -193,8 +193,12 @@ if ($hashLines.Count -gt 0) {
 # 7. Optional GitHub Release creation/update
 if ($CreateGhRelease) {
     $notesList = [System.Collections.Generic.List[string]]::new()
-    $notesList.Add(([regex]::Unescape('- \u0422\u0438\u0445\u0438\u0435 \u043e\u043f\u0442\u0438\u043c\u0438\u0437\u0430\u0446\u0438\u0438 \u0432\u0438\u0434\u0435\u043e\u043a\u0430\u0440\u0442\u044b \u0438 VRAM \u0432\u043d\u0443\u0442\u0440\u0438 \u0435\u0434\u0438\u043d\u0441\u0442\u0432\u0435\u043d\u043d\u043e\u0439 \u043a\u043d\u043e\u043f\u043a\u0438 \u00ab\u0418\u0433\u0440\u043e\u0432\u043e\u0439 \u0440\u0435\u0436\u0438\u043c\u00bb (\u0441 \u043f\u043e\u043b\u043d\u044b\u043c \u043e\u0442\u043a\u0430\u0442\u043e\u043c): AMD ADLX (Anti-Lag, \u043e\u0442\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 Chill/FRTC/MLAA, \u0443\u0434\u0435\u0440\u0436\u0430\u043d\u0438\u0435 Min Clock \u043d\u0430 RDNA), \u043f\u0440\u0438\u043d\u0443\u0434\u0438\u0442\u0435\u043b\u044c\u043d\u0430\u044f \u0434\u0438\u0441\u043a\u0440\u0435\u0442\u043d\u0430\u044f GPU (GpuPreference=2) \u0434\u043b\u044f \u043d\u0430\u0439\u0434\u0435\u043d\u043d\u044b\u0445 \u0438\u0433\u0440, NVIDIA PowerMizer (Prefer Maximum Performance), \u043e\u0442\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 \u043f\u0440\u043e\u0437\u0440\u0430\u0447\u043d\u043e\u0441\u0442\u0438 DWM \u0438 \u0445\u0443\u043a\u043e\u0432 GameBar/GameDVR, \u0430 \u0442\u0430\u043a\u0436\u0435 \u043e\u0434\u043d\u043e\u0440\u0430\u0437\u043e\u0432\u044b\u0439 \u0430\u0443\u0434\u0438\u0442 14 \u0444\u043e\u043d\u043e\u0432\u044b\u0445 \u043f\u043e\u0436\u0438\u0440\u0430\u0442\u0435\u043b\u0435\u0439 VRAM \u0432 \u0430\u0432\u0442\u043e\u0437\u0430\u043f\u0443\u0441\u043a\u0435')))
-    $notesList.Add("- Silent GPU & VRAM optimizations inside the single Gaming Mode button (with full rollback): AMD ADLX (Anti-Lag, Chill/FRTC/MLAA off, RDNA Min Clock floor), per-game DirectX High Performance GPU preference (GpuPreference=2), NVIDIA PowerMizer (Prefer Maximum Performance), DWM transparency & GameBar/GameDVR hook suppression, and a one-time 14-app VRAM hog startup preset")
+    $notesList.Add(([regex]::Unescape('- \u041d\u0430\u0434\u0451\u0436\u043d\u044b\u0439 \u043e\u0442\u043a\u0430\u0442 \u0438 \u0437\u0430\u0449\u0438\u0442\u0430 \u0441\u043d\u0438\u043c\u043a\u043e\u0432: \u043a\u043e\u043d\u0432\u0435\u0440\u0433\u0435\u043d\u0446\u0438\u044f \u0432\u043e\u0437\u0432\u0440\u0430\u0442\u0430 debloat_snapshot.json, \u0437\u0430\u0449\u0438\u0442\u0430 \u0431\u0430\u0437\u043e\u0432\u043e\u0433\u043e \u0441\u043d\u0438\u043c\u043a\u0430 \u0434\u043e \u043c\u0443\u0442\u0430\u0446\u0438\u0439 GPU/IRQ/USB/NVMe, \u0440\u0430\u043d\u043d\u0438\u0439 \u0441\u0442\u043e\u0440\u043e\u0436 \u0438 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u043f\u043e\u0432\u0440\u0435\u0436\u0434\u0451\u043d\u043d\u043e\u0433\u043e active_state.json, \u043f\u043b\u044e\u0441 \u043f\u043e\u0432\u0442\u043e\u0440 AMD ADLX \u0432 --boot-gaming')))
+    $notesList.Add(([regex]::Unescape('- \u0423\u0441\u0438\u043b\u0435\u043d\u0438\u0435 \u043a\u043e\u043d\u0444\u0438\u0433\u043e\u0432, FFI \u0438 \u0430\u0432\u0442\u043e\u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f: \u0443\u0441\u0442\u043e\u0439\u0447\u0438\u0432\u044b\u0439 \u043f\u043e\u044d\u043b\u0435\u043c\u0435\u043d\u0442\u043d\u044b\u0439 \u043f\u0430\u0440\u0441\u0435\u0440 JSON-\u0441\u043f\u0438\u0441\u043a\u043e\u0432, \u0442\u043e\u0447\u043d\u044b\u0435 \u0441\u0447\u0451\u0442\u0447\u0438\u043a\u0438 (30 \u0442\u0432\u0438\u043a\u043e\u0432 \u0434\u0435\u0431\u043b\u043e\u0430\u0442\u0430, 6 ETW-\u043b\u043e\u0433\u0433\u0435\u0440\u043e\u0432, 200 \u0441\u043b\u0443\u0436\u0431), \u0434\u0438\u0430\u0433\u043d\u043e\u0441\u0442\u0438\u043a\u0430 \u043e\u0448\u0438\u0431\u043e\u043a \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u0438 \u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u0430\u044f \u0440\u0430\u0431\u043e\u0442\u0430 \u0441 \u0440\u0435\u0435\u0441\u0442\u0440\u043e\u043c \u0438 WLAN')))
+    $notesList.Add(([regex]::Unescape('- \u041f\u043e\u043b\u0438\u0440\u043e\u0432\u043a\u0430 \u0438\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441\u0430 \u0438 \u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u0430\u0446\u0438\u0438 v5.2.0: \u0430\u043a\u0442\u0443\u0430\u043b\u044c\u043d\u044b\u0435 \u0432\u0435\u0440\u0441\u0438\u0438 \u0432 Slint UI, \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043d\u043d\u044b\u0435 headless-\u0442\u0435\u0441\u0442\u044b \u0440\u0435\u043d\u0434\u0435\u0440\u0430 \u0432\u0441\u0435\u0445 5 \u0432\u043a\u043b\u0430\u0434\u043e\u043a (RU/EN \u0438 8 \u0442\u0435\u043c), \u043e\u0431\u043d\u043e\u0432\u043b\u0451\u043d\u043d\u044b\u0435 README \u0438 \u043c\u0430\u043d\u0438\u0444\u0435\u0441\u0442\u044b Scoop/Winget/NSIS/WiX')))
+    $notesList.Add("- Hardened rollback & state integrity: converged debloat_snapshot.json cleanup, pre-mutation baseline protection for GPU/IRQ/USB/NVMe, early watchdog arming, corrupt active_state.json recovery, and consistent AMD ADLX re-assert in --boot-gaming")
+    $notesList.Add("- Resilient configs, Win32 FFI & self-updater: element-skipping JSON parser, accurate counts (30 debloat tweaks, 6 ETW loggers, 200 services), update applier error logging with exit code checks, and safe ERROR_MORE_DATA / WLAN handling")
+    $notesList.Add("- UI, test & release polish for v5.2.0: updated Slint UI defaults, expanded headless render tests across all 5 tabs (RU/EN & 8 themes), and aligned docs and Scoop/Winget/NSIS/WiX manifests")
     $notesList.Add("")
     $notesList.Add(([regex]::Unescape('### \u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u043e SHA-256 \u043d\u0430 VirusTotal / VirusTotal SHA-256 Lookup')))
     foreach ($vt in $vtLines) {

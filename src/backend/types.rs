@@ -154,7 +154,7 @@ where
             }
         } else if let Some(val) = s.strip_prefix("--tab=") {
             if let Ok(idx) = val.trim().parse::<i32>() {
-                opts.tab_override = Some(idx.clamp(0, 5));
+                opts.tab_override = Some(idx.clamp(0, 4));
             }
         }
     }
@@ -652,7 +652,7 @@ pub struct BlacklistServiceItem {
     pub display_name: String,
     #[serde(rename = "Category", default)]
     pub category: String,
-    #[serde(rename = "Reason")]
+    #[serde(rename = "Reason", default)]
     pub reason: String,
     #[serde(rename = "Status", default)]
     pub status: String,

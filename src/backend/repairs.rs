@@ -4,8 +4,19 @@
 //! Все операции выполняются через сырой Win32 FFI (`advapi32` / `kernel32`)
 //! без внешних крейтов. Чистые хелперы кросс-платформенны и покрыты юнит-тестами.
 
+use crate::backend::startup_quarantine::RestoreScope;
 use crate::backend::types::{tr, ActionResult};
 use crate::themes::AppLanguage;
+
+/// Определяет, допустимо ли менять параметры HKCU / пользовательской сессии при заданном `RestoreScope`.
+pub const fn should_repair_hkcu_in_scope(scope: RestoreScope, is_system: bool) -> bool {
+    !is_system && !matches!(scope, RestoreScope::System)
+}
+
+/// Определяет, допустимо ли менять системные параметры (HKLM / SCM) при заданном `RestoreScope`.
+pub const fn should_repair_hklm_in_scope(scope: RestoreScope) -> bool {
+    !matches!(scope, RestoreScope::User)
+}
 
 #[cfg(target_os = "windows")]
 use crate::backend::config::resolve_system32_binary;
@@ -973,72 +984,91 @@ pub fn repair_display_pipeline_native(lang: AppLanguage) -> Result<ActionResult,
 /// (аналог `Repair-CoreServices`).
 #[cfg(target_os = "windows")]
 pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, String> {
+    repair_core_services_scoped_native(RestoreScope::All, lang)
+}
+
+/// Восстановление микрофона, поиска, «Ножниц», Steam и базовых служб
+/// с изоляцией `RestoreScope`: при `RestoreScope::System` все записи `HKCU`
+/// и запуск пользовательских процессов пропускаются независимо от `is_system`.
+#[cfg(target_os = "windows")]
+pub fn repair_core_services_scoped_native(
+    scope: RestoreScope,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
     const EXPLORER_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\Explorer";
     const RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 
     let is_system = is_running_as_system();
+    let repair_hklm = should_repair_hklm_in_scope(scope);
+    let repair_hkcu = should_repair_hkcu_in_scope(scope, is_system);
     let mut log_entries: Vec<(String, String)> = Vec::new();
 
-    // 1. camsvc — доступ к микрофону и камере.
-    let _ = set_service_start_type("camsvc", win32::SERVICE_DEMAND_START);
-    match start_service_if_needed("camsvc") {
-        ServiceStart::Started => log_entries.push((
+    if repair_hklm {
+        // 1. camsvc — доступ к микрофону и камере.
+        let _ = set_service_start_type("camsvc", win32::SERVICE_DEMAND_START);
+        match start_service_if_needed("camsvc") {
+            ServiceStart::Started => log_entries.push((
+                "info".into(),
+                tr(
+                    lang,
+                    "Service 'camsvc' started (microphone access unblocked).",
+                    "Служба 'camsvc' запущена (доступ к микрофону разблокирован).",
+                )
+                .to_string(),
+            )),
+            ServiceStart::Failed => log_entries.push((
+                "warn".into(),
+                tr(
+                    lang,
+                    "Could not start service 'camsvc'.",
+                    "Не удалось запустить службу 'camsvc'.",
+                )
+                .to_string(),
+            )),
+            _ => {}
+        }
+
+        // 2. Steam Client Service — ручной тип запуска для чистого первого запуска.
+        let _ = set_service_start_type("Steam Client Service", win32::SERVICE_DEMAND_START);
+        log_entries.push((
             "info".into(),
             tr(
                 lang,
-                "Service 'camsvc' started (microphone access unblocked).",
-                "Служба 'camsvc' запущена (доступ к микрофону разблокирован).",
+                "Service 'Steam Client Service' set to Manual for clean first launch.",
+                "Служба 'Steam Client Service' переведена в ручной тип запуска для чистого первого запуска.",
             )
             .to_string(),
-        )),
-        ServiceStart::Failed => log_entries.push((
-            "warn".into(),
-            tr(
-                lang,
-                "Could not start service 'camsvc'.",
-                "Не удалось запустить службу 'camsvc'.",
-            )
-            .to_string(),
-        )),
-        _ => {}
+        ));
+
+        // 3. Windows Search (WSearch) и политики поиска/уведомлений.
+        let _ = set_service_start_type("WSearch", win32::SERVICE_AUTO_START);
+        match start_service_if_needed("WSearch") {
+            ServiceStart::Started => log_entries.push((
+                "info".into(),
+                tr(
+                    lang,
+                    "Service 'WSearch' started (Start menu search unblocked).",
+                    "Служба 'WSearch' запущена (поиск в меню «Пуск» разблокирован).",
+                )
+                .to_string(),
+            )),
+            ServiceStart::Failed => log_entries.push((
+                "warn".into(),
+                tr(
+                    lang,
+                    "Could not start service 'WSearch'.",
+                    "Не удалось запустить службу 'WSearch'.",
+                )
+                .to_string(),
+            )),
+            _ => {}
+        }
     }
 
-    // 2. Steam Client Service — ручной тип запуска для чистого первого запуска.
-    let _ = set_service_start_type("Steam Client Service", win32::SERVICE_DEMAND_START);
-    log_entries.push((
-        "info".into(),
-        tr(
-            lang,
-            "Service 'Steam Client Service' set to Manual for clean first launch.",
-            "Служба 'Steam Client Service' переведена в ручной тип запуска для чистого первого запуска.",
-        )
-        .to_string(),
-    ));
-
-    // 3. Windows Search (WSearch) и политики поиска/уведомлений.
-    let _ = set_service_start_type("WSearch", win32::SERVICE_AUTO_START);
-    match start_service_if_needed("WSearch") {
-        ServiceStart::Started => log_entries.push((
-            "info".into(),
-            tr(
-                lang,
-                "Service 'WSearch' started (Start menu search unblocked).",
-                "Служба 'WSearch' запущена (поиск в меню «Пуск» разблокирован).",
-            )
-            .to_string(),
-        )),
-        ServiceStart::Failed => log_entries.push((
-            "warn".into(),
-            tr(
-                lang,
-                "Could not start service 'WSearch'.",
-                "Не удалось запустить службу 'WSearch'.",
-            )
-            .to_string(),
-        )),
-        _ => {}
-    }
-    for root in [win32::HKEY_LOCAL_MACHINE, if is_system { 0 } else { win32::HKEY_CURRENT_USER }] {
+    for root in [
+        if repair_hklm { win32::HKEY_LOCAL_MACHINE } else { 0 },
+        if repair_hkcu { win32::HKEY_CURRENT_USER } else { 0 },
+    ] {
         if root == 0 {
             continue;
         }
@@ -1046,7 +1076,7 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
         delete_reg_value(root, EXPLORER_POLICY, "DisableNotificationCenter");
     }
 
-    if !is_system {
+    if repair_hkcu {
         if reg_key_exists(
             win32::HKEY_CURRENT_USER,
             r"Software\Microsoft\Windows\CurrentVersion\Search",
@@ -1100,11 +1130,12 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
         }
     }
 
-    if query_reg_dword(
-        win32::HKEY_LOCAL_MACHINE,
-        r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy",
-        "LetAppsRunInBackground",
-    ) == Some(2)
+    if repair_hklm
+        && query_reg_dword(
+            win32::HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy",
+            "LetAppsRunInBackground",
+        ) == Some(2)
     {
         delete_reg_value(
             win32::HKEY_LOCAL_MACHINE,
@@ -1115,8 +1146,10 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
     // ctfmon: автозапуск и активный процесс для маршрутизации ввода Win-клавиши.
     if let Some(binary) = resolve_system32_binary("ctfmon.exe") {
         let ctfmon_path = binary.to_string_lossy();
-        let _ = set_reg_sz(win32::HKEY_LOCAL_MACHINE, RUN_KEY, "ctfmon", &ctfmon_path);
-        if !is_system {
+        if repair_hklm {
+            let _ = set_reg_sz(win32::HKEY_LOCAL_MACHINE, RUN_KEY, "ctfmon", &ctfmon_path);
+        }
+        if repair_hkcu {
             let _ = set_reg_sz(
                 win32::HKEY_CURRENT_USER,
                 r"Software\Microsoft\Windows\CurrentVersion\Run",
@@ -1141,25 +1174,27 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
         }
     }
 
-    // Перезапуск SearchHost / StartMenuExperienceHost: Windows поднимет их заново.
-    let terminated = terminate_processes(&["SearchHost.exe", "StartMenuExperienceHost.exe"]);
-    if terminated > 0 {
-        log_entries.push((
-            "info".into(),
-            if lang.is_en() {
-                format!(
-                    "SearchHost / StartMenuExperienceHost terminated ({terminated} process(es)) for a clean reload."
-                )
-            } else {
-                format!(
-                    "SearchHost / StartMenuExperienceHost завершены ({terminated} проц.) для чистой перезагрузки."
-                )
-            },
-        ));
+    if repair_hklm {
+        // Перезапуск SearchHost / StartMenuExperienceHost: Windows поднимет их заново.
+        let terminated = terminate_processes(&["SearchHost.exe", "StartMenuExperienceHost.exe"]);
+        if terminated > 0 {
+            log_entries.push((
+                "info".into(),
+                if lang.is_en() {
+                    format!(
+                        "SearchHost / StartMenuExperienceHost terminated ({terminated} process(es)) for a clean reload."
+                    )
+                } else {
+                    format!(
+                        "SearchHost / StartMenuExperienceHost завершены ({terminated} проц.) для чистой перезагрузки."
+                    )
+                },
+            ));
+        }
     }
 
     // 4. «Ножницы» (PrtSc / Win+Shift+S) и политики TabletPC.
-    if !is_system {
+    if repair_hkcu {
         let _ = set_reg_dword(
             win32::HKEY_CURRENT_USER,
             r"Control Panel\Keyboard",
@@ -1167,77 +1202,98 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
             1,
         );
     }
-    delete_reg_value(
-        win32::HKEY_LOCAL_MACHINE,
-        r"SOFTWARE\Policies\Microsoft\Windows\TabletPC",
-        "DisableSnippingTool",
-    );
-    if !is_system {
+    if repair_hklm {
+        delete_reg_value(
+            win32::HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Policies\Microsoft\Windows\TabletPC",
+            "DisableSnippingTool",
+        );
+    }
+    if repair_hkcu {
         delete_reg_value(
             win32::HKEY_CURRENT_USER,
             r"Software\Policies\Microsoft\TabletPC",
             "DisableSnippingTool",
         );
     }
-    // Per-user службы: тип запуска в SCM + ветки `Start` в реестре
-    // (базовая служба и все инстансы `<base>_<suffix>`).
-    let service_subkeys: Vec<String> = if let Some(handle) = open_reg_key(
-        win32::HKEY_LOCAL_MACHINE,
-        r"SYSTEM\CurrentControlSet\Services",
-        win32::KEY_ENUMERATE_SUB_KEYS,
-    ) {
-        let names = enum_subkeys(handle);
-        unsafe {
-            win32::RegCloseKey(handle);
+    if repair_hklm {
+        // Per-user службы: тип запуска в SCM + ветки `Start` в реестре
+        // (базовая служба и все инстансы `<base>_<suffix>`).
+        let service_subkeys: Vec<String> = if let Some(handle) = open_reg_key(
+            win32::HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Services",
+            win32::KEY_ENUMERATE_SUB_KEYS,
+        ) {
+            let names = enum_subkeys(handle);
+            unsafe {
+                win32::RegCloseKey(handle);
+            }
+            names
+        } else {
+            Vec::new()
+        };
+        let service_subkey_refs: Vec<&str> = service_subkeys.iter().map(String::as_str).collect();
+        for svc in ["NgcSvc", "NgcCtnrSvc", "WbioSrvc", "wlidsvc"] {
+            let _ = set_service_start_type(svc, 3);
         }
-        names
-    } else {
-        Vec::new()
-    };
-    let service_subkey_refs: Vec<&str> = service_subkeys.iter().map(String::as_str).collect();
-    for svc in ["NgcSvc", "NgcCtnrSvc", "WbioSrvc", "wlidsvc"] {
-        let _ = set_service_start_type(svc, 3);
-    }
-    for (base, start_val, start_now) in PER_USER_SERVICE_REPAIRS {
-        let _ = set_service_start_type(base, *start_val);
+        for (base, start_val, start_now) in PER_USER_SERVICE_REPAIRS {
+            let _ = set_service_start_type(base, *start_val);
 
-        let base_reg = format!(r"SYSTEM\CurrentControlSet\Services\{base}");
-        let _ = set_reg_dword_if_exists(win32::HKEY_LOCAL_MACHINE, &base_reg, "Start", *start_val);
-
-        let instances = match_per_user_service_instances(&service_subkey_refs, base);
-        for instance in &instances {
-            let inst_reg = format!(r"SYSTEM\CurrentControlSet\Services\{instance}");
+            let base_reg = format!(r"SYSTEM\CurrentControlSet\Services\{base}");
             let _ =
-                set_reg_dword_if_exists(win32::HKEY_LOCAL_MACHINE, &inst_reg, "Start", *start_val);
-        }
+                set_reg_dword_if_exists(win32::HKEY_LOCAL_MACHINE, &base_reg, "Start", *start_val);
 
-        if *start_now {
-            let _ = start_service_if_needed(base);
+            let instances = match_per_user_service_instances(&service_subkey_refs, base);
             for instance in &instances {
-                let _ = start_service_if_needed(instance);
+                let inst_reg = format!(r"SYSTEM\CurrentControlSet\Services\{instance}");
+                let _ = set_reg_dword_if_exists(
+                    win32::HKEY_LOCAL_MACHINE,
+                    &inst_reg,
+                    "Start",
+                    *start_val,
+                );
+            }
+
+            if *start_now {
+                let _ = start_service_if_needed(base);
+                for instance in &instances {
+                    let _ = start_service_if_needed(instance);
+                }
             }
         }
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "Per-user services (CaptureService, cbdhsvc, CDPUserSvc, ConsentUxUserSvc, UdkUserSvc) start types repaired.",
+                "Типы запуска per-user служб (CaptureService, cbdhsvc, CDPUserSvc, ConsentUxUserSvc, UdkUserSvc) восстановлены.",
+            )
+            .to_string(),
+        ));
     }
-    log_entries.push((
-        "info".into(),
-        tr(
-            lang,
-            "Per-user services (CaptureService, cbdhsvc, CDPUserSvc, ConsentUxUserSvc, UdkUserSvc) start types repaired.",
-            "Типы запуска per-user служб (CaptureService, cbdhsvc, CDPUserSvc, ConsentUxUserSvc, UdkUserSvc) восстановлены.",
-        )
-        .to_string(),
-    ));
-    log_entries.push((
-        "info".into(),
-        tr(
-            lang,
-            "PrintScreenKeyForSnippingEnabled = 1 written; snipping policies cleared.",
-            "PrintScreenKeyForSnippingEnabled = 1 записано; политики «Ножниц» очищены.",
-        )
-        .to_string(),
-    ));
+    if repair_hkcu {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "PrintScreenKeyForSnippingEnabled = 1 written; snipping policies cleared.",
+                "PrintScreenKeyForSnippingEnabled = 1 записано; политики «Ножниц» очищены.",
+            )
+            .to_string(),
+        ));
+    } else if repair_hklm {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "HKLM snipping policy cleared; HKCU repair skipped for System scope.",
+                "Политика «Ножниц» HKLM очищена; восстановление HKCU пропущено для контура System.",
+            )
+            .to_string(),
+        ));
+    }
     // AppContainer ACL на %LOCALAPPDATA%\Packages (S-1-15-2-1 и S-1-15-2-2) для UWP / «Ножниц».
-    if !is_system {
+    if repair_hkcu {
         if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
             let pkg_dir = std::path::PathBuf::from(local_app_data).join("Packages");
             if pkg_dir.is_dir() {
@@ -1268,10 +1324,12 @@ pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, St
         }
     }
 
-    // 5. Базовые системные службы (SysMain, Spooler).
-    for svc in ["SysMain", "Spooler"] {
-        let _ = set_service_start_type(svc, win32::SERVICE_AUTO_START);
-        let _ = start_service_if_needed(svc);
+    if repair_hklm {
+        // 5. Базовые системные службы (SysMain, Spooler).
+        for svc in ["SysMain", "Spooler"] {
+            let _ = set_service_start_type(svc, win32::SERVICE_AUTO_START);
+            let _ = start_service_if_needed(svc);
+        }
     }
 
     let message = tr(
@@ -1299,13 +1357,21 @@ pub fn repair_display_pipeline_native(lang: AppLanguage) -> Result<ActionResult,
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, String> {
+pub fn repair_core_services_scoped_native(
+    _scope: RestoreScope,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
     Err(tr(
         lang,
         "Core services repair is only available on Windows.",
         "Восстановление базовых служб доступно только в Windows.",
     )
     .to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn repair_core_services_native(lang: AppLanguage) -> Result<ActionResult, String> {
+    repair_core_services_scoped_native(RestoreScope::All, lang)
 }
 
 #[cfg(test)]
@@ -1357,5 +1423,19 @@ mod tests {
                 assert_eq!((*start_val, *start_now), (3, false));
             }
         }
+    }
+
+    #[test]
+    fn test_repair_scope_isolation_rules() {
+        assert!(should_repair_hkcu_in_scope(RestoreScope::All, false));
+        assert!(!should_repair_hkcu_in_scope(RestoreScope::All, true));
+        assert!(!should_repair_hkcu_in_scope(RestoreScope::System, false));
+        assert!(!should_repair_hkcu_in_scope(RestoreScope::System, true));
+        assert!(should_repair_hkcu_in_scope(RestoreScope::User, false));
+        assert!(!should_repair_hkcu_in_scope(RestoreScope::User, true));
+
+        assert!(should_repair_hklm_in_scope(RestoreScope::All));
+        assert!(should_repair_hklm_in_scope(RestoreScope::System));
+        assert!(!should_repair_hklm_in_scope(RestoreScope::User));
     }
 }

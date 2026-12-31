@@ -8,6 +8,9 @@ const REG_SZ: u32 = 1;
 const REG_EXPAND_SZ: u32 = 2;
 const REG_BINARY: u32 = 3;
 const REG_DWORD: u32 = 4;
+const ERROR_SUCCESS: i32 = 0;
+const ERROR_MORE_DATA: i32 = 234;
+const REG_ENUM_MAX_NAME_CHARS: usize = 16384;
 
 #[repr(C)]
 struct MEMORYSTATUSEX {
@@ -1238,10 +1241,13 @@ pub fn is_wifi_connected() -> bool {
             if wlan_enum(client, std::ptr::null_mut(), &mut list_ptr) == 0
                 && !list_ptr.is_null()
             {
-                let count = ((*list_ptr).number_of_items as usize).min(64);
-                let base = (*list_ptr).interface_info.as_ptr();
+                let count = (std::ptr::addr_of!((*list_ptr).number_of_items)
+                    .read_unaligned() as usize)
+                    .min(64);
+                let base = std::ptr::addr_of!((*list_ptr).interface_info)
+                    .cast::<WLAN_INTERFACE_INFO>();
                 for i in 0..count {
-                    let iface = &*base.add(i);
+                    let iface = std::ptr::read_unaligned(base.add(i));
                     if iface.is_state == 1 {
                         connected = true;
                         break;
@@ -1256,6 +1262,138 @@ pub fn is_wifi_connected() -> bool {
     }
 }
 
+fn enum_reg_values_with<F>(
+    initial_data_bytes: usize,
+    max_data_bytes: usize,
+    mut call: F,
+) -> Vec<(String, u32, Vec<u8>)>
+where
+    F: FnMut(u32, &mut [u16], &mut u32, &mut u32, &mut [u8], &mut u32) -> i32,
+{
+    let mut out = Vec::new();
+    let mut index: u32 = 0;
+    let mut name_buf = vec![0u16; 260];
+    let mut data_buf = vec![0u8; initial_data_bytes.max(32)];
+    loop {
+        let mut name_len: u32 = name_buf.len() as u32;
+        let mut reg_type: u32 = 0;
+        let mut data_len: u32 = data_buf.len() as u32;
+        let res = call(
+            index,
+            &mut name_buf,
+            &mut name_len,
+            &mut reg_type,
+            &mut data_buf,
+            &mut data_len,
+        );
+        if res == ERROR_MORE_DATA {
+            let needed = data_len as usize;
+            if needed > max_data_bytes {
+                index += 1;
+                continue;
+            }
+            let mut grew = false;
+            if needed > data_buf.len() {
+                data_buf.resize(needed, 0);
+                grew = true;
+            }
+            if !grew && name_buf.len() < REG_ENUM_MAX_NAME_CHARS {
+                name_buf.resize((name_buf.len() * 2).min(REG_ENUM_MAX_NAME_CHARS), 0);
+                grew = true;
+            }
+            if !grew && data_buf.len() < max_data_bytes {
+                data_buf.resize((data_buf.len() * 2).min(max_data_bytes), 0);
+                grew = true;
+            }
+            if grew {
+                continue;
+            }
+            index += 1;
+            continue;
+        }
+        if res != ERROR_SUCCESS {
+            break;
+        }
+        index += 1;
+        let used_name = (name_len as usize).min(name_buf.len());
+        let name = String::from_utf16_lossy(&name_buf[..used_name]);
+        let used_data = (data_len as usize).min(data_buf.len());
+        out.push((name, reg_type, data_buf[..used_data].to_vec()));
+    }
+    out
+}
+
+fn enum_reg_subkeys_with<F>(mut call: F) -> Vec<String>
+where
+    F: FnMut(u32, &mut [u16], &mut u32) -> i32,
+{
+    let mut out = Vec::new();
+    let mut index: u32 = 0;
+    let mut name_buf = vec![0u16; 260];
+    loop {
+        let mut name_len: u32 = name_buf.len() as u32;
+        let res = call(index, &mut name_buf, &mut name_len);
+        if res == ERROR_MORE_DATA {
+            if name_buf.len() < REG_ENUM_MAX_NAME_CHARS {
+                name_buf.resize((name_buf.len() * 2).min(REG_ENUM_MAX_NAME_CHARS), 0);
+                continue;
+            }
+            index += 1;
+            continue;
+        }
+        if res != ERROR_SUCCESS {
+            break;
+        }
+        index += 1;
+        let used = (name_len as usize).min(name_buf.len());
+        let name = String::from_utf16_lossy(&name_buf[..used])
+            .trim()
+            .to_string();
+        if !name.is_empty() {
+            out.push(name);
+        }
+    }
+    out
+}
+
+unsafe fn enum_reg_values(
+    hkey: usize,
+    initial_data_bytes: usize,
+    max_data_bytes: usize,
+) -> Vec<(String, u32, Vec<u8>)> {
+    enum_reg_values_with(
+        initial_data_bytes,
+        max_data_bytes,
+        |index, name_buf, name_len, reg_type, data_buf, data_len| {
+            RegEnumValueW(
+                hkey,
+                index,
+                name_buf.as_mut_ptr(),
+                name_len,
+                std::ptr::null(),
+                reg_type,
+                data_buf.as_mut_ptr(),
+                data_len,
+            )
+        },
+    )
+}
+
+unsafe fn enum_reg_subkeys(hkey: usize) -> Vec<String> {
+    enum_reg_subkeys_with(|index, name_buf, name_len| {
+        RegEnumKeyExW(
+            hkey,
+            index,
+            name_buf.as_mut_ptr(),
+            name_len,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    })
+}
+
 fn read_startup_approved_map(
     hkey_root: usize,
     subkey: &str,
@@ -1267,31 +1405,9 @@ fn read_startup_approved_map(
         if RegOpenKeyExW(hkey_root, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
             return out;
         }
-        let mut index: u32 = 0;
-        loop {
-            let mut name_buf = [0u16; 260];
-            let mut name_len: u32 = name_buf.len() as u32;
-            let mut reg_type: u32 = 0;
-            let mut data = [0u8; 32];
-            let mut data_len: u32 = data.len() as u32;
-            let res = RegEnumValueW(
-                hkey,
-                index,
-                name_buf.as_mut_ptr(),
-                &mut name_len,
-                std::ptr::null(),
-                &mut reg_type,
-                data.as_mut_ptr(),
-                &mut data_len,
-            );
-            if res != 0 {
-                break;
-            }
-            index += 1;
-            if reg_type == REG_BINARY && data_len >= 1 {
-                let val_name = String::from_utf16_lossy(&name_buf[..(name_len as usize)])
-                    .trim()
-                    .to_lowercase();
+        for (raw_name, reg_type, data) in enum_reg_values(hkey, 32, 4096) {
+            if reg_type == REG_BINARY && !data.is_empty() {
+                let val_name = raw_name.trim().to_lowercase();
                 if !val_name.is_empty() {
                     let enabled = (data[0] & 1) == 0;
                     out.insert(val_name, enabled);
@@ -1359,45 +1475,20 @@ pub fn enumerate_windows_startup_raw(
             if RegOpenKeyExW(hive, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
                 continue;
             }
-            let mut index: u32 = 0;
-            loop {
-                let mut name_buf = [0u16; 260];
-                let mut name_len: u32 = name_buf.len() as u32;
-                let mut reg_type: u32 = 0;
-                let mut data_buf = [0u16; 1024];
-                let mut data_len: u32 = (data_buf.len() * 2) as u32;
-                let res = RegEnumValueW(
-                    hkey,
-                    index,
-                    name_buf.as_mut_ptr(),
-                    &mut name_len,
-                    std::ptr::null(),
-                    &mut reg_type,
-                    data_buf.as_mut_ptr() as *mut u8,
-                    &mut data_len,
-                );
-                if res != 0 {
-                    break;
-                }
-                index += 1;
+            for (raw_name, reg_type, data_bytes) in enum_reg_values(hkey, 2048, 32768) {
                 if reg_type != REG_SZ && reg_type != REG_EXPAND_SZ {
                     continue;
                 }
-                let name = String::from_utf16_lossy(&name_buf[..(name_len as usize)])
-                    .trim()
-                    .to_string();
+                let name = raw_name.trim().to_string();
                 if name.is_empty() {
                     continue;
                 }
-                let u16_count = ((data_len as usize) / 2).min(data_buf.len());
-                let wide_slice = &data_buf[..u16_count];
-                let end = wide_slice
-                    .iter()
-                    .position(|&c| c == 0)
-                    .unwrap_or(wide_slice.len());
-                let target = String::from_utf16_lossy(&wide_slice[..end])
-                    .trim()
-                    .to_string();
+                let units: Vec<u16> = data_bytes
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+                let target = String::from_utf16_lossy(&units[..end]).trim().to_string();
                 let enabled = *approved.get(&name.to_lowercase()).unwrap_or(&true);
                 out.push((
                     format!("{}:{}", source, name),
@@ -1491,30 +1582,7 @@ pub fn enumerate_windows_startup_raw(
             &mut h_root,
         ) == 0
         {
-            let mut pkg_idx: u32 = 0;
-            loop {
-                let mut pkg_buf = [0u16; 260];
-                let mut pkg_len: u32 = pkg_buf.len() as u32;
-                if RegEnumKeyExW(
-                    h_root,
-                    pkg_idx,
-                    pkg_buf.as_mut_ptr(),
-                    &mut pkg_len,
-                    std::ptr::null(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                ) != 0
-                {
-                    break;
-                }
-                pkg_idx += 1;
-                let pkg_name = String::from_utf16_lossy(&pkg_buf[..(pkg_len as usize)])
-                    .trim()
-                    .to_string();
-                if pkg_name.is_empty() {
-                    continue;
-                }
+            for pkg_name in enum_reg_subkeys(h_root) {
                 let pkg_sub = format!(r"{}\{}", uwp_root, pkg_name);
                 let pkg_sub_w = to_wide(&pkg_sub);
                 let mut h_pkg: usize = 0;
@@ -1528,30 +1596,7 @@ pub fn enumerate_windows_startup_raw(
                 {
                     continue;
                 }
-                let mut task_idx: u32 = 0;
-                loop {
-                    let mut task_buf = [0u16; 260];
-                    let mut task_len: u32 = task_buf.len() as u32;
-                    if RegEnumKeyExW(
-                        h_pkg,
-                        task_idx,
-                        task_buf.as_mut_ptr(),
-                        &mut task_len,
-                        std::ptr::null(),
-                        std::ptr::null_mut(),
-                        std::ptr::null_mut(),
-                        std::ptr::null_mut(),
-                    ) != 0
-                    {
-                        break;
-                    }
-                    task_idx += 1;
-                    let task_name = String::from_utf16_lossy(&task_buf[..(task_len as usize)])
-                        .trim()
-                        .to_string();
-                    if task_name.is_empty() {
-                        continue;
-                    }
+                for task_name in enum_reg_subkeys(h_pkg) {
                     let task_sub = format!(r"{}\{}", pkg_sub, task_name);
                     if let Some(state) =
                         read_reg_dword_root(HKEY_CURRENT_USER, &task_sub, "State")
@@ -2259,5 +2304,94 @@ pub fn terminate_blacklisted_processes_win32(
         }
         let _ = CloseHandle(snap);
         terminated
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{enum_reg_subkeys_with, enum_reg_values_with, ERROR_MORE_DATA, ERROR_SUCCESS};
+
+    #[test]
+    fn enum_reg_subkeys_retries_same_index_on_error_more_data_and_skips_oversized() {
+        const ERROR_NO_MORE_ITEMS: i32 = 259;
+        let long_name: String = "K".repeat(320);
+        let entries = [long_name.as_str(), "ValidAfterLong", "OversizedSentinel", "TailKey"];
+        let mut seen_calls = Vec::new();
+
+        let keys = enum_reg_subkeys_with(|index, name_buf, name_len| {
+            seen_calls.push((index, name_buf.len()));
+            let Some(&entry) = entries.get(index as usize) else {
+                return ERROR_NO_MORE_ITEMS;
+            };
+            if entry == "OversizedSentinel" {
+                return ERROR_MORE_DATA;
+            }
+            let units: Vec<u16> = entry.encode_utf16().collect();
+            if name_buf.len() <= units.len() {
+                return ERROR_MORE_DATA;
+            }
+            name_buf[..units.len()].copy_from_slice(&units);
+            name_buf[units.len()] = 0;
+            *name_len = units.len() as u32;
+            ERROR_SUCCESS
+        });
+
+        assert_eq!(keys, vec![long_name, "ValidAfterLong".to_string(), "TailKey".to_string()]);
+        assert!(seen_calls.iter().any(|&(idx, len)| idx == 0 && len == 260));
+        assert!(seen_calls.iter().any(|&(idx, len)| idx == 0 && len == 520));
+    }
+
+    #[test]
+    fn enum_reg_values_retries_same_index_on_error_more_data_for_name_and_data() {
+        const ERROR_NO_MORE_ITEMS: i32 = 259;
+        let long_name = "Val_".to_string() + &"N".repeat(300);
+        let long_data = vec![0xAAu8; 900];
+        let mut retries_idx0 = 0usize;
+
+        let vals = enum_reg_values_with(32, 2048, |index, name_buf, name_len, reg_type, data_buf, data_len| {
+            match index {
+                0 => {
+                    retries_idx0 += 1;
+                    let name_u16: Vec<u16> = long_name.encode_utf16().collect();
+                    if data_buf.len() < long_data.len() {
+                        *data_len = long_data.len() as u32;
+                        return ERROR_MORE_DATA;
+                    }
+                    if name_buf.len() <= name_u16.len() {
+                        *data_len = data_buf.len() as u32;
+                        return ERROR_MORE_DATA;
+                    }
+                    name_buf[..name_u16.len()].copy_from_slice(&name_u16);
+                    name_buf[name_u16.len()] = 0;
+                    *name_len = name_u16.len() as u32;
+                    data_buf[..long_data.len()].copy_from_slice(&long_data);
+                    *data_len = long_data.len() as u32;
+                    *reg_type = 3;
+                    ERROR_SUCCESS
+                }
+                1 => {
+                    // Exceeds max_data_bytes (2048): skipped without blocking index 2.
+                    *data_len = 8192;
+                    ERROR_MORE_DATA
+                }
+                2 => {
+                    let ok_u16: Vec<u16> = "Trailing".encode_utf16().collect();
+                    name_buf[..ok_u16.len()].copy_from_slice(&ok_u16);
+                    *name_len = ok_u16.len() as u32;
+                    data_buf[0] = 0;
+                    *data_len = 1;
+                    *reg_type = 3;
+                    ERROR_SUCCESS
+                }
+                _ => ERROR_NO_MORE_ITEMS,
+            }
+        });
+
+        assert_eq!(retries_idx0, 3);
+        assert_eq!(vals.len(), 2);
+        assert_eq!(vals[0].0, long_name);
+        assert_eq!(vals[0].2, long_data);
+        assert_eq!(vals[1].0, "Trailing");
+        assert_eq!(vals[1].2, vec![0]);
     }
 }

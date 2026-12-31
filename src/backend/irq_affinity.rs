@@ -95,6 +95,77 @@ pub struct IrqAffinitySnapshotEntry {
     pub prev_assignment_set_override: Option<Vec<u8>>,
 }
 
+/// Вычисляет запись снимка `Affinity Policy` для целевого PCI-устройства,
+/// строго сохраняя предзахваченный baseline (`had_affinity_policy_key`, `prev_device_policy`,
+/// `prev_assignment_set_override`), если устройство уже есть в `baseline`.
+pub fn resolve_irq_entry_with_baseline(
+    baseline: &[IrqAffinitySnapshotEntry],
+    live_entry: IrqAffinitySnapshotEntry,
+) -> IrqAffinitySnapshotEntry {
+    if let Some(existing) = baseline.iter().find(|entry| {
+        entry
+            .device_instance_path
+            .eq_ignore_ascii_case(&live_entry.device_instance_path)
+    }) {
+        let mut preserved = existing.clone();
+        if !live_entry.assigned_mask_hex.is_empty() {
+            preserved.assigned_mask_hex = live_entry.assigned_mask_hex;
+        }
+        if preserved.device_desc.is_empty() {
+            preserved.device_desc = live_entry.device_desc;
+        }
+        if preserved.role.is_empty() {
+            preserved.role = live_entry.role;
+        }
+        preserved
+    } else {
+        live_entry
+    }
+}
+
+/// Объединяет предзахваченный `baseline` с записями, применёнными в текущей сессии:
+/// все существующие записи `baseline` сохраняют свои исходные `prev_*` / `had_*` поля
+/// и никогда не перезаписываются пост-мутационными значениями.
+pub fn merge_irq_affinity_with_baseline(
+    baseline: &[IrqAffinitySnapshotEntry],
+    live_entries: Vec<IrqAffinitySnapshotEntry>,
+) -> Vec<IrqAffinitySnapshotEntry> {
+    if baseline.is_empty() {
+        return live_entries;
+    }
+    let mut merged: Vec<IrqAffinitySnapshotEntry> = baseline
+        .iter()
+        .map(|base| {
+            let mut out = base.clone();
+            if let Some(live) = live_entries.iter().find(|l| {
+                l.device_instance_path
+                    .eq_ignore_ascii_case(&base.device_instance_path)
+            }) {
+                if !live.assigned_mask_hex.is_empty() {
+                    out.assigned_mask_hex = live.assigned_mask_hex.clone();
+                }
+                if out.device_desc.is_empty() {
+                    out.device_desc = live.device_desc.clone();
+                }
+                if out.role.is_empty() {
+                    out.role = live.role.clone();
+                }
+            }
+            out
+        })
+        .collect();
+
+    for live in live_entries {
+        if !merged.iter().any(|m| {
+            m.device_instance_path
+                .eq_ignore_ascii_case(&live.device_instance_path)
+        }) {
+            merged.push(live);
+        }
+    }
+    merged
+}
+
 /// Рассчитанный план масок первичных (без SMT-сиблингов) потоков физических ядер вне Ядра 0.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IrqCorePlan {
@@ -1160,6 +1231,18 @@ pub fn snapshot_irq_affinity_native() -> Vec<IrqAffinitySnapshotEntry> {
 pub fn apply_irq_affinity_gaming_native(
     lang: AppLanguage,
 ) -> (Vec<IrqAffinitySnapshotEntry>, ActionResult) {
+    apply_irq_affinity_with_baseline_native(&[], lang)
+}
+
+/// Применяет `DevicePolicy = 4` + `AssignmentSetOverride` к целевым PCI-устройствам,
+/// строго сохраняя предзахваченный `baseline` (`had_affinity_policy_key`, `prev_device_policy`,
+/// `prev_assignment_set_override`), чтобы промежуточные мутации (`kernel_power_gpu` и др.)
+/// или повторный вызов `Enable` не отравляли исходный снимок отката.
+#[cfg(target_os = "windows")]
+pub fn apply_irq_affinity_with_baseline_native(
+    baseline: &[IrqAffinitySnapshotEntry],
+    lang: AppLanguage,
+) -> (Vec<IrqAffinitySnapshotEntry>, ActionResult) {
     let core_masks = match detect_group0_physical_core_masks_native() {
         Ok(masks) => masks,
         Err(reason) if reason == "multi_group" => {
@@ -1170,7 +1253,7 @@ pub fn apply_irq_affinity_gaming_native(
             )
             .to_string();
             return (
-                Vec::new(),
+                baseline.to_vec(),
                 ActionResult {
                     success: true,
                     message: msg.clone(),
@@ -1184,7 +1267,7 @@ pub fn apply_irq_affinity_gaming_native(
                 AppLanguage::Ru => format!("Не удалось определить топологию ядер CPU для IRQ Affinity ({err})."),
             };
             return (
-                Vec::new(),
+                baseline.to_vec(),
                 ActionResult {
                     success: false,
                     message: msg.clone(),
@@ -1202,7 +1285,7 @@ pub fn apply_irq_affinity_gaming_native(
         )
         .to_string();
         return (
-            Vec::new(),
+            baseline.to_vec(),
             ActionResult {
                 success: true,
                 message: msg.clone(),
@@ -1225,7 +1308,7 @@ pub fn apply_irq_affinity_gaming_native(
         )
         .to_string();
         return (
-            Vec::new(),
+            baseline.to_vec(),
             ActionResult {
                 success: true,
                 message: msg.clone(),
@@ -1243,8 +1326,28 @@ pub fn apply_irq_affinity_gaming_native(
         if !is_safe_pci_instance_path(&dev.device_instance_path) {
             continue;
         }
-        // Снимок строго ДО открытия/создания подключей на запись.
-        let snap_entry = snapshot_single_device_affinity(dev, *mask);
+        // Если устройство уже есть в предзахваченном baseline, строго сохраняем его исходные поля;
+        // снимок с живого реестра снимается только для новых устройств и строго ДО записи.
+        let snap_entry = if let Some(existing) = baseline.iter().find(|entry| {
+            entry
+                .device_instance_path
+                .eq_ignore_ascii_case(&dev.device_instance_path)
+        }) {
+            resolve_irq_entry_with_baseline(
+                baseline,
+                IrqAffinitySnapshotEntry {
+                    device_instance_path: dev.device_instance_path.clone(),
+                    device_desc: dev.device_desc.clone(),
+                    role: dev.role.as_str().to_string(),
+                    assigned_mask_hex: format_mask_hex(*mask),
+                    had_affinity_policy_key: existing.had_affinity_policy_key,
+                    prev_device_policy: existing.prev_device_policy,
+                    prev_assignment_set_override: existing.prev_assignment_set_override.clone(),
+                },
+            )
+        } else {
+            snapshot_single_device_affinity(dev, *mask)
+        };
         let ap_rel = affinity_policy_subkey(&dev.device_instance_path);
 
         let hap = match create_hklm_key(&ap_rel, win32::KEY_SET_VALUE | win32::KEY_QUERY_VALUE) {
@@ -1313,6 +1416,8 @@ pub fn apply_irq_affinity_gaming_native(
         }
     }
 
+    let merged_snapshots = merge_irq_affinity_with_baseline(baseline, snapshots);
+
     if applied_count == 0 && failed_count > 0 {
         let msg = tr(
             lang,
@@ -1322,7 +1427,7 @@ pub fn apply_irq_affinity_gaming_native(
         .to_string();
         logs.push(("error".to_string(), msg.clone()));
         return (
-            snapshots,
+            merged_snapshots,
             ActionResult {
                 success: false,
                 message: msg,
@@ -1341,7 +1446,7 @@ pub fn apply_irq_affinity_gaming_native(
     };
     logs.push(("success".to_string(), summary.clone()));
     (
-        snapshots,
+        merged_snapshots,
         ActionResult {
             success: true,
             message: summary,
@@ -1589,7 +1694,8 @@ pub fn snapshot_irq_affinity_native() -> Vec<IrqAffinitySnapshotEntry> {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn apply_irq_affinity_gaming_native(
+pub fn apply_irq_affinity_with_baseline_native(
+    baseline: &[IrqAffinitySnapshotEntry],
     lang: AppLanguage,
 ) -> (Vec<IrqAffinitySnapshotEntry>, ActionResult) {
     let msg = tr(
@@ -1599,13 +1705,20 @@ pub fn apply_irq_affinity_gaming_native(
     )
     .to_string();
     (
-        Vec::new(),
+        baseline.to_vec(),
         ActionResult {
             success: false,
             message: msg,
             log_entries: Vec::new(),
         },
     )
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn apply_irq_affinity_gaming_native(
+    lang: AppLanguage,
+) -> (Vec<IrqAffinitySnapshotEntry>, ActionResult) {
+    apply_irq_affinity_with_baseline_native(&[], lang)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1942,5 +2055,94 @@ mod tests {
                 assert!(IrqDeviceRole::from_role_str(&snap.role).is_some());
             }
         }
+    }
+
+    #[test]
+    fn test_irq_baseline_preservation_temp_dir() {
+        let gpu_path = r"SYSTEM\CurrentControlSet\Enum\PCI\VEN_10DE&DEV_2782\4&1a2b&0&0008";
+        let usb_path = r"SYSTEM\CurrentControlSet\Enum\PCI\VEN_1022&DEV_149C\0001";
+        let nic_path = r"SYSTEM\CurrentControlSet\Enum\PCI\VEN_8086&DEV_15F3\0002";
+
+        // Pre-mutation baseline captured before kernel_power_gpu set GPU DevicePriority=3.
+        let pre_baseline = vec![
+            IrqAffinitySnapshotEntry {
+                device_instance_path: gpu_path.to_string(),
+                device_desc: "NVIDIA GeForce RTX 4070".to_string(),
+                role: IrqDeviceRole::Gpu.as_str().to_string(),
+                assigned_mask_hex: "0x4".to_string(),
+                had_affinity_policy_key: false,
+                prev_device_policy: None,
+                prev_assignment_set_override: None,
+            },
+            IrqAffinitySnapshotEntry {
+                device_instance_path: usb_path.to_string(),
+                device_desc: "AMD USB 3.10 eXtensible Host Controller".to_string(),
+                role: IrqDeviceRole::UsbXhci.as_str().to_string(),
+                assigned_mask_hex: "0x10".to_string(),
+                had_affinity_policy_key: true,
+                prev_device_policy: Some(2),
+                prev_assignment_set_override: Some(vec![0x01, 0, 0, 0, 0, 0, 0, 0]),
+            },
+        ];
+
+        // Poisoned post-mutation live snapshot (kernel_power_gpu created key & wrote DevicePriority=3;
+        // double-Enable also sees DevicePolicy=4 on USB).
+        let poisoned_live = vec![
+            IrqAffinitySnapshotEntry {
+                device_instance_path: gpu_path.to_string(),
+                device_desc: "NVIDIA GeForce RTX 4070".to_string(),
+                role: IrqDeviceRole::Gpu.as_str().to_string(),
+                assigned_mask_hex: "0x4".to_string(),
+                had_affinity_policy_key: true,
+                prev_device_policy: Some(3),
+                prev_assignment_set_override: None,
+            },
+            IrqAffinitySnapshotEntry {
+                device_instance_path: usb_path.to_string(),
+                device_desc: "AMD USB 3.10 eXtensible Host Controller".to_string(),
+                role: IrqDeviceRole::UsbXhci.as_str().to_string(),
+                assigned_mask_hex: "0x10".to_string(),
+                had_affinity_policy_key: true,
+                prev_device_policy: Some(4),
+                prev_assignment_set_override: Some(vec![0x10, 0, 0, 0, 0, 0, 0, 0]),
+            },
+            IrqAffinitySnapshotEntry {
+                device_instance_path: nic_path.to_string(),
+                device_desc: "Intel Ethernet Controller I225-V".to_string(),
+                role: IrqDeviceRole::NetworkNic.as_str().to_string(),
+                assigned_mask_hex: "0x40".to_string(),
+                had_affinity_policy_key: false,
+                prev_device_policy: None,
+                prev_assignment_set_override: None,
+            },
+        ];
+
+        let merged = merge_irq_affinity_with_baseline(&pre_baseline, poisoned_live);
+        assert_eq!(merged.len(), 3);
+        assert!(!merged[0].had_affinity_policy_key);
+        assert_eq!(merged[0].prev_device_policy, None);
+        assert_eq!(merged[0].prev_assignment_set_override, None);
+        assert_eq!(merged[1].prev_device_policy, Some(2));
+        assert_eq!(
+            merged[1].prev_assignment_set_override.as_deref(),
+            Some(&[0x01u8, 0, 0, 0, 0, 0, 0, 0][..])
+        );
+        assert_eq!(merged[2].device_instance_path, nic_path);
+
+        // Temp-dir persistence roundtrip preserves clean baseline fields.
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_irq_baseline_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir created");
+        let snap_file = dir.join("irq_baseline.json");
+        crate::backend::types::write_json_no_bom(&snap_file, &merged).expect("write json");
+        let reloaded: Vec<IrqAffinitySnapshotEntry> =
+            serde_json::from_str(&std::fs::read_to_string(&snap_file).expect("read json"))
+                .expect("parse json");
+        assert_eq!(reloaded, merged);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,15 +1,15 @@
 //! Native storage, USB 8000 Hz power, memory compression (>= 32 GB), shader cache,
-//! per-game AppCompatFlags (FSE / High-DPI), and instant Esports Raw Mouse 1:1 engine.
+//! and gaming state-engine input tuning.
 //!
 //! Pure Rust + Win32 FFI (`advapi32` with `HKEY = usize`, dynamic `user32`/`kernel32`
 //! symbol loading, and System32 `powercfg.exe` with `CREATE_NO_WINDOW`). Zero PowerShell/WMI.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::backend::startup_quarantine::RestoreScope;
-use crate::backend::types::{tr, write_json_no_bom, ActionResult};
+use crate::backend::types::{tr, ActionResult};
 use crate::themes::AppLanguage;
 
 /// Minimum physical RAM threshold (30 GiB) for safely disabling Memory Compression.
@@ -61,9 +61,6 @@ pub const USB_POWER_REG_VALUES: &[&str] = &[
     "SelectiveSuspendOn",
 ];
 
-pub const APPCOMPAT_FSE_TOKEN: &str = "DISABLEDXMAXIMIZEDWINDOWEDMODE";
-pub const APPCOMPAT_HIGHDPI_TOKEN: &str = "HIGHDPIAWARE";
-
 const USB_ENUM_ROOT_HUB30_PREFIX: &str = r"SYSTEM\CurrentControlSet\Enum\USB\ROOT_HUB30\";
 const USB_CLASS_PREFIX: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{36fc9e60-c465-11cf-8056-444553540000}\";
@@ -75,57 +72,6 @@ const PREFETCH_PARAMS_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters";
 const SYSMAIN_SERVICE_KEY: &str = r"SYSTEM\CurrentControlSet\Services\SysMain";
 const HKCU_MOUSE_KEY: &str = r"Control Panel\Mouse";
-const HKCU_APPCOMPAT_LAYERS_KEY: &str =
-    r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
-
-const PROTECTED_SYSTEM_EXES: &[&str] = &[
-    "system",
-    "ntoskrnl.exe",
-    "smss.exe",
-    "csrss.exe",
-    "wininit.exe",
-    "winlogon.exe",
-    "services.exe",
-    "lsass.exe",
-    "lsm.exe",
-    "svchost.exe",
-    "fontdrvhost.exe",
-    "dwm.exe",
-    "explorer.exe",
-    "sihost.exe",
-    "taskhostw.exe",
-    "logonui.exe",
-    "shellexperiencehost.exe",
-    "startmenuexperiencehost.exe",
-    "searchhost.exe",
-    "textinputhost.exe",
-    "lockapp.exe",
-    "runtimebroker.exe",
-    "applicationframehost.exe",
-    "dllhost.exe",
-    "conhost.exe",
-    "openconsole.exe",
-    "windowsterminal.exe",
-    "ctfmon.exe",
-    "audiodg.exe",
-    "spoolsv.exe",
-    "msmpeng.exe",
-    "nissrv.exe",
-    "securityhealthservice.exe",
-    "securityhealthsystray.exe",
-    "sgrmbroker.exe",
-    "wmiprvse.exe",
-    "trustedinstaller.exe",
-    "tiworker.exe",
-    "msiexec.exe",
-    "cmd.exe",
-    "powershell.exe",
-    "pwsh.exe",
-    "regedit.exe",
-    "rundll32.exe",
-    "taskmgr.exe",
-    "ultragamingmode.exe",
-];
 
 fn default_true() -> bool {
     true
@@ -254,32 +200,107 @@ impl Default for StorageInputApplyOptions {
     }
 }
 
-/// Live telemetry snapshot for Memory Compression eligibility and kernel state.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
-pub struct MemoryCompressionStatus {
-    #[serde(default)]
-    pub total_ram_bytes: u64,
-    #[serde(default)]
-    pub eligible_32gb: bool,
-    #[serde(default)]
-    pub mem_compression_process_active: bool,
-    #[serde(default)]
-    pub enable_superfetch_reg: Option<u32>,
-    #[serde(default)]
-    pub sysmain_start_reg: Option<u32>,
-}
+/// Pure baseline merger: strictly preserves pre-mutation `prev_*` / `power_scheme_guid`
+/// fields captured in `baseline`, while merging in newly observed entries or applied flags.
+pub fn merge_storage_input_with_baseline(
+    baseline: Option<&StorageInputSnapshot>,
+    live: StorageInputSnapshot,
+) -> StorageInputSnapshot {
+    let Some(base) = baseline else {
+        return live;
+    };
 
-/// Per-game `HKCU\...\AppCompatFlags\Layers` rule entry.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
-pub struct AppCompatGameRule {
-    #[serde(default)]
-    pub exe_path: String,
-    #[serde(default)]
-    pub exe_name: String,
-    #[serde(default)]
-    pub disable_fse: bool,
-    #[serde(default)]
-    pub high_dpi: bool,
+    let mut out = StorageInputSnapshot::default();
+    out.power_scheme_guid = base
+        .power_scheme_guid
+        .clone()
+        .or_else(|| live.power_scheme_guid.clone());
+
+    let base_has_usb_cfg = base.usb_power_applied
+        || base.usb_power_ac_prev.is_some()
+        || base.usb_power_dc_prev.is_some()
+        || base.usb3_link_pm_ac_prev.is_some()
+        || base.usb3_link_pm_dc_prev.is_some()
+        || !base.usb_reg_entries.is_empty();
+
+    if base_has_usb_cfg {
+        out.usb_power_ac_prev = base.usb_power_ac_prev;
+        out.usb_power_dc_prev = base.usb_power_dc_prev;
+        out.usb3_link_pm_ac_prev = base.usb3_link_pm_ac_prev;
+        out.usb3_link_pm_dc_prev = base.usb3_link_pm_dc_prev;
+        out.usb_power_applied = base.usb_power_applied || live.usb_power_applied;
+    } else {
+        out.usb_power_ac_prev = live.usb_power_ac_prev;
+        out.usb_power_dc_prev = live.usb_power_dc_prev;
+        out.usb3_link_pm_ac_prev = live.usb3_link_pm_ac_prev;
+        out.usb3_link_pm_dc_prev = live.usb3_link_pm_dc_prev;
+        out.usb_power_applied = live.usb_power_applied;
+    }
+
+    out.usb_reg_entries = base.usb_reg_entries.clone();
+    for entry in live.usb_reg_entries {
+        if !out.usb_reg_entries.iter().any(|existing| {
+            existing.subkey.eq_ignore_ascii_case(&entry.subkey)
+                && existing.value_name.eq_ignore_ascii_case(&entry.value_name)
+        }) {
+            out.usb_reg_entries.push(entry);
+        }
+    }
+
+    if base.nvme_power_entries.is_empty() {
+        out.nvme_power_entries = live.nvme_power_entries;
+    } else {
+        out.nvme_power_entries = base.nvme_power_entries.clone();
+        for entry in live.nvme_power_entries {
+            if !out.nvme_power_entries.iter().any(|existing| {
+                existing
+                    .setting_guid
+                    .eq_ignore_ascii_case(&entry.setting_guid)
+            }) {
+                out.nvme_power_entries.push(entry);
+            }
+        }
+    }
+
+    out.nvidia_shader_cache_prev = match (&base.nvidia_shader_cache_prev, live.nvidia_shader_cache_prev)
+    {
+        (Some(base_nv), live_nv_opt) => {
+            let mut merged_nv = base_nv.clone();
+            if let Some(live_nv) = live_nv_opt {
+                merged_nv.applied = base_nv.applied || live_nv.applied;
+                if merged_nv.note.is_empty() {
+                    merged_nv.note = live_nv.note;
+                }
+            }
+            Some(merged_nv)
+        }
+        (None, live_nv_opt) => live_nv_opt,
+    };
+
+    let base_has_mem_cfg = base.memory_compression_applied
+        || base.memory_compression_prev_sysmain_start.is_some()
+        || base.mm_prefetch_prev.is_some();
+    if base_has_mem_cfg {
+        out.memory_compression_applied =
+            base.memory_compression_applied || live.memory_compression_applied;
+        out.memory_compression_prev_sysmain_start = base.memory_compression_prev_sysmain_start;
+        out.mm_prefetch_prev = base.mm_prefetch_prev;
+    } else {
+        out.memory_compression_applied = live.memory_compression_applied;
+        out.memory_compression_prev_sysmain_start = live.memory_compression_prev_sysmain_start;
+        out.mm_prefetch_prev = live.mm_prefetch_prev;
+    }
+
+    let base_has_mouse_cfg = base.raw_mouse_applied || base.raw_mouse_prev.is_some();
+    if base_has_mouse_cfg {
+        out.raw_mouse_applied = base.raw_mouse_applied || live.raw_mouse_applied;
+        out.raw_mouse_prev = base.raw_mouse_prev.clone();
+    } else {
+        out.raw_mouse_applied = live.raw_mouse_applied;
+        out.raw_mouse_prev = live.raw_mouse_prev;
+    }
+
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -416,193 +437,6 @@ pub fn resolve_raw_mouse_restore_values(
     ((speed_str, t1_str, t2_str), [t1_i, t2_i, speed_i])
 }
 
-/// Parses an `AppCompatFlags\Layers` string (e.g. `"~ DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE RUNASADMIN"`).
-/// Returns `(disable_fse, high_dpi, other_preserved_tokens)`.
-pub fn parse_appcompat_layer_flags(raw: &str) -> (bool, bool, Vec<String>) {
-    let mut disable_fse = false;
-    let mut high_dpi = false;
-    let mut others: Vec<String> = Vec::new();
-
-    for token in raw.split_ascii_whitespace() {
-        let t = token.trim();
-        if t.is_empty() || t == "~" {
-            continue;
-        }
-        if t.eq_ignore_ascii_case(APPCOMPAT_FSE_TOKEN) {
-            disable_fse = true;
-        } else if t.eq_ignore_ascii_case(APPCOMPAT_HIGHDPI_TOKEN) {
-            high_dpi = true;
-        } else if !others.iter().any(|existing| existing.eq_ignore_ascii_case(t)) {
-            others.push(t.to_string());
-        }
-    }
-    (disable_fse, high_dpi, others)
-}
-
-/// Composes an updated `AppCompatFlags\Layers` flag string while preserving unrelated tokens.
-/// Returns `None` when no tokens remain (indicating the registry value should be deleted).
-pub fn compose_appcompat_layer_flags(
-    existing: Option<&str>,
-    disable_fse: bool,
-    high_dpi: bool,
-) -> Option<String> {
-    let (_, _, others) = existing
-        .map(parse_appcompat_layer_flags)
-        .unwrap_or((false, false, Vec::new()));
-
-    let mut tokens: Vec<String> = Vec::new();
-    if disable_fse {
-        tokens.push(APPCOMPAT_FSE_TOKEN.to_string());
-    }
-    if high_dpi {
-        tokens.push(APPCOMPAT_HIGHDPI_TOKEN.to_string());
-    }
-    for tok in others {
-        tokens.push(tok);
-    }
-
-    if tokens.is_empty() {
-        None
-    } else {
-        Some(format!("~ {}", tokens.join(" ")))
-    }
-}
-
-/// Validates a user-provided game executable path for `AppCompatFlags\Layers`.
-/// Requires an absolute Windows drive path `X:\...` ending with `.exe`, rejects
-/// path traversal, invalid characters, and Windows OS core binaries (`explorer.exe`,
-/// `dwm.exe`, `csrss.exe`, `\Windows\System32\...`, etc.).
-/// Returns `Ok((normalized_path, exe_name))`.
-pub fn validate_game_exe_path(raw: &str) -> Result<(String, String), &'static str> {
-    if raw.chars().any(|c| c.is_control() && c != '\t') {
-        return Err("invalid_chars");
-    }
-    let trimmed = raw.trim().trim_matches('"').trim();
-    if trimmed.is_empty() {
-        return Err("empty_path");
-    }
-    if trimmed.len() > 320 {
-        return Err("path_too_long");
-    }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '*' | '?' | '<' | '>' | '|' | '"'))
-    {
-        return Err("invalid_chars");
-    }
-    let bytes = trimmed.as_bytes();
-    if bytes.len() < 8
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || bytes[2] != b'\\'
-    {
-        return Err("not_absolute_drive_path");
-    }
-    if trimmed.contains('/') {
-        return Err("forward_slash_not_allowed");
-    }
-
-    let rest = &trimmed[3..];
-    if rest.contains(':') {
-        return Err("unexpected_colon");
-    }
-    let segments: Vec<&str> = rest.split('\\').collect();
-    if segments.is_empty()
-        || segments
-            .iter()
-            .any(|seg| seg.is_empty() || *seg == "." || *seg == "..")
-    {
-        return Err("invalid_path_segment");
-    }
-
-    let exe_name = *segments.last().unwrap_or(&"");
-    let exe_lower = exe_name.to_ascii_lowercase();
-    if !exe_lower.ends_with(".exe") || exe_lower.len() <= 4 {
-        return Err("not_exe_file");
-    }
-
-    if PROTECTED_SYSTEM_EXES
-        .iter()
-        .any(|blocked| blocked.eq_ignore_ascii_case(&exe_lower))
-    {
-        return Err("protected_system_binary");
-    }
-
-    let lower_full = trimmed.to_ascii_lowercase();
-    if lower_full.contains(r"\windows\system32\")
-        || lower_full.contains(r"\windows\syswow64\")
-        || lower_full.contains(r"\windows\winsxs\")
-        || lower_full.contains(r"\windows\servicing\")
-    {
-        return Err("protected_windows_directory");
-    }
-
-    Ok((trimmed.to_string(), exe_name.to_string()))
-}
-
-/// Builds realistic demo `AppCompatFlags\Layers` rules for `--demo-mode` and UI previews.
-pub fn build_demo_appcompat_rules() -> Vec<AppCompatGameRule> {
-    vec![
-        AppCompatGameRule {
-            exe_path: r"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe".to_string(),
-            exe_name: "cs2.exe".to_string(),
-            disable_fse: true,
-            high_dpi: true,
-        },
-        AppCompatGameRule {
-            exe_path: r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe".to_string(),
-            exe_name: "VALORANT-Win64-Shipping.exe".to_string(),
-            disable_fse: true,
-            high_dpi: true,
-        },
-        AppCompatGameRule {
-            exe_path: r"C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe".to_string(),
-            exe_name: "dota2.exe".to_string(),
-            disable_fse: true,
-            high_dpi: false,
-        },
-    ]
-}
-
-fn raw_mouse_backup_path(root: &Path) -> PathBuf {
-    root.join("Backups").join("raw_mouse_backup.json")
-}
-
-fn format_path_validation_error(code: &str, lang: AppLanguage) -> String {
-    match code {
-        "empty_path" => tr(
-            lang,
-            "Specify a full path to the game .exe file.",
-            "Укажите полный путь к .exe файлу игры.",
-        )
-        .to_string(),
-        "not_absolute_drive_path" | "forward_slash_not_allowed" => tr(
-            lang,
-            "Path must be an absolute Windows drive path (e.g. C:\\Games\\cs2.exe).",
-            "Путь должен быть абсолютным путём Windows с буквой диска (например, C:\\Games\\cs2.exe).",
-        )
-        .to_string(),
-        "not_exe_file" => tr(
-            lang,
-            "Target file must end with .exe.",
-            "Целевой файл должен иметь расширение .exe.",
-        )
-        .to_string(),
-        "protected_system_binary" | "protected_windows_directory" => tr(
-            lang,
-            "Windows system binaries cannot be added to per-game AppCompatFlags.",
-            "Системные файлы Windows защищены и не могут быть добавлены в AppCompatFlags.",
-        )
-        .to_string(),
-        _ => tr(
-            lang,
-            "Invalid executable path format.",
-            "Некорректный формат пути к исполняемому файлу.",
-        )
-        .to_string(),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Native Windows implementation (Win32 FFI + System32 powercfg.exe)
 // ---------------------------------------------------------------------------
@@ -621,7 +455,6 @@ mod native {
     const KEY_QUERY_VALUE: u32 = 0x0001;
     const KEY_SET_VALUE: u32 = 0x0002;
     const KEY_ENUMERATE_SUB_KEYS: u32 = 0x0008;
-    const KEY_READ: u32 = 0x20019;
     const KEY_WOW64_64KEY: u32 = 0x0100;
     const REG_SZ: u32 = 1;
     const REG_EXPAND_SZ: u32 = 2;
@@ -671,16 +504,6 @@ mod native {
             cbData: u32,
         ) -> i32;
         fn RegDeleteValueW(hKey: usize, lpValueName: *const u16) -> i32;
-        fn RegEnumValueW(
-            hKey: usize,
-            dwIndex: u32,
-            lpValueName: *mut u16,
-            lpcchValueName: *mut u32,
-            lpReserved: *const u32,
-            lpType: *mut u32,
-            lpData: *mut u8,
-            lpcbData: *mut u32,
-        ) -> i32;
         fn RegEnumKeyExW(
             hKey: usize,
             dwIndex: u32,
@@ -1178,17 +1001,6 @@ mod native {
         }
     }
 
-    pub fn query_memory_compression_status_native() -> MemoryCompressionStatus {
-        let total_ram_bytes = win_hw::total_ram_bytes().unwrap_or(0);
-        MemoryCompressionStatus {
-            total_ram_bytes,
-            eligible_32gb: should_disable_memory_compression(total_ram_bytes),
-            mem_compression_process_active: is_mem_compression_process_active(),
-            enable_superfetch_reg: read_dword(true, PREFETCH_PARAMS_KEY, "EnableSuperfetch"),
-            sysmain_start_reg: read_dword(true, SYSMAIN_SERVICE_KEY, "Start"),
-        }
-    }
-
     fn discover_usb_power_target_subkeys() -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
 
@@ -1407,313 +1219,8 @@ mod native {
         (r1 && r2 && r3) || spi_ok
     }
 
-    /// Returns `true` iff `MouseSpeed`, `MouseThreshold1`, and `MouseThreshold2` are all `"0"`.
-    pub fn query_raw_mouse_1to1_active() -> bool {
-        let cur = read_live_raw_mouse_backup();
-        is_raw_mouse_backup_zero(&cur)
-    }
-
-    /// Instant standalone Esports Raw Mouse 1:1 toggle (no reboot / no logout required).
-    pub fn set_raw_mouse_1to1_live_native(
-        root: &Path,
-        enable: bool,
-        lang: AppLanguage,
-    ) -> ActionResult {
-        let backup_file = raw_mouse_backup_path(root);
-
-        if enable {
-            let current = read_live_raw_mouse_backup();
-            // Save original non-zero user mouse settings without overwriting an existing valid backup.
-            if !is_raw_mouse_backup_zero(&current) {
-                let existing_valid = std::fs::read_to_string(&backup_file)
-                    .ok()
-                    .and_then(|raw| {
-                        serde_json::from_str::<RawMouseBackup>(raw.trim_start_matches('\u{feff}'))
-                            .ok()
-                    })
-                    .map(|b| !is_raw_mouse_backup_zero(&b))
-                    .unwrap_or(false);
-                if !existing_valid {
-                    if let Err(err) = write_json_no_bom(&backup_file, &current) {
-                        return ActionResult {
-                            success: false,
-                            message: match lang {
-                                AppLanguage::En => {
-                                    format!("Failed to save raw mouse backup: {err}")
-                                }
-                                AppLanguage::Ru => {
-                                    format!("Не удалось сохранить резервную копию мыши: {err}")
-                                }
-                            },
-                            log_entries: Vec::new(),
-                        };
-                    }
-                }
-            }
-
-            let ok = apply_mouse_registry_and_spi("0", "0", "0", [0, 0, 0]);
-            ActionResult {
-                success: ok,
-                message: if ok {
-                    tr(
-                        lang,
-                        "Esports Raw Mouse 1:1 enabled instantly (pointer acceleration off).",
-                        "Киберспорт Raw Mouse 1:1 включён мгновенно (ускорение указателя отключено).",
-                    )
-                    .to_string()
-                } else {
-                    tr(
-                        lang,
-                        "Failed to apply Raw Mouse 1:1 settings.",
-                        "Не удалось применить настройки Raw Mouse 1:1.",
-                    )
-                    .to_string()
-                },
-                log_entries: Vec::new(),
-            }
-        } else {
-            let loaded_backup = std::fs::read_to_string(&backup_file).ok().and_then(|raw| {
-                serde_json::from_str::<RawMouseBackup>(raw.trim_start_matches('\u{feff}')).ok()
-            });
-            let ((speed, t1, t2), spi_params) =
-                resolve_raw_mouse_restore_values(loaded_backup.as_ref(), true);
-            let ok = apply_mouse_registry_and_spi(&speed, &t1, &t2, spi_params);
-            if ok {
-                let _ = std::fs::remove_file(&backup_file);
-            }
-            ActionResult {
-                success: ok,
-                message: if ok {
-                    tr(
-                        lang,
-                        "Original Windows mouse pointer settings restored instantly.",
-                        "Исходные параметры указателя мыши Windows восстановлены мгновенно.",
-                    )
-                    .to_string()
-                } else {
-                    tr(
-                        lang,
-                        "Failed to restore mouse pointer settings.",
-                        "Не удалось восстановить параметры указателя мыши.",
-                    )
-                    .to_string()
-                },
-                log_entries: Vec::new(),
-            }
-        }
-    }
-
-    /// Lists per-game rules from `HKCU\...\AppCompatFlags\Layers` that contain
-    /// `DISABLEDXMAXIMIZEDWINDOWEDMODE` or `HIGHDPIAWARE`.
-    pub fn list_per_game_appcompat_rules_native() -> Vec<AppCompatGameRule> {
-        const MAX_NAME_CAP: u32 = 4096;
-        const MAX_DATA_CAP: u32 = 32768;
-
-        let Some(hkey) = open_key(false, HKCU_APPCOMPAT_LAYERS_KEY, KEY_READ) else {
-            return Vec::new();
-        };
-
-        let mut rules = Vec::new();
-        let mut idx = 0u32;
-        let mut name_cap = 512u32;
-        let mut data_cap = 2048u32;
-        let mut name_buf = vec![0u16; name_cap as usize];
-        let mut data_buf = vec![0u8; data_cap as usize];
-
-        loop {
-            let mut name_len = name_cap;
-            let mut data_len = data_cap;
-            let mut rtype = 0u32;
-            let rc = unsafe {
-                RegEnumValueW(
-                    hkey,
-                    idx,
-                    name_buf.as_mut_ptr(),
-                    &mut name_len,
-                    std::ptr::null(),
-                    &mut rtype,
-                    data_buf.as_mut_ptr(),
-                    &mut data_len,
-                )
-            };
-            if rc == ERROR_MORE_DATA {
-                let mut grew = false;
-                if name_cap < MAX_NAME_CAP {
-                    name_cap = name_cap.saturating_mul(2).min(MAX_NAME_CAP);
-                    name_buf.resize(name_cap as usize, 0);
-                    grew = true;
-                }
-                if data_cap < MAX_DATA_CAP {
-                    data_cap = data_cap.saturating_mul(2).min(MAX_DATA_CAP);
-                    data_buf.resize(data_cap as usize, 0);
-                    grew = true;
-                }
-                if !grew {
-                    idx += 1;
-                }
-                continue;
-            }
-            if rc != ERROR_SUCCESS {
-                break;
-            }
-            idx += 1;
-            if rtype != REG_SZ && rtype != REG_EXPAND_SZ {
-                continue;
-            }
-
-            let exe_path = String::from_utf16_lossy(&name_buf[..(name_len as usize).min(name_buf.len())])
-                .trim()
-                .to_string();
-            if exe_path.is_empty() {
-                continue;
-            }
-
-            let byte_slice = &data_buf[..(data_len as usize).min(data_buf.len())];
-            let units: Vec<u16> = byte_slice
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
-            let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
-            let flags_str = String::from_utf16_lossy(&units[..end]);
-
-            let (disable_fse, high_dpi, _) = parse_appcompat_layer_flags(&flags_str);
-            if disable_fse || high_dpi {
-                let exe_name = exe_path
-                    .rsplit('\\')
-                    .next()
-                    .unwrap_or(&exe_path)
-                    .to_string();
-                rules.push(AppCompatGameRule {
-                    exe_path,
-                    exe_name,
-                    disable_fse,
-                    high_dpi,
-                });
-            }
-        }
-        unsafe { RegCloseKey(hkey) };
-
-        rules.sort_by(|a, b| {
-            a.exe_name
-                .to_ascii_lowercase()
-                .cmp(&b.exe_name.to_ascii_lowercase())
-                .then_with(|| {
-                    a.exe_path
-                        .to_ascii_lowercase()
-                        .cmp(&b.exe_path.to_ascii_lowercase())
-                })
-        });
-        rules
-    }
-
-    /// Sets or updates per-game `DISABLEDXMAXIMIZEDWINDOWEDMODE` and `HIGHDPIAWARE`
-    /// flags in `HKCU\...\AppCompatFlags\Layers`, preserving unrelated compatibility tokens.
-    pub fn set_per_game_fse_rule_native(
-        exe_path: &str,
-        disable_fse: bool,
-        high_dpi: bool,
-        lang: AppLanguage,
-    ) -> ActionResult {
-        let (normalized_path, exe_name) = match validate_game_exe_path(exe_path) {
-            Ok(v) => v,
-            Err(code) => {
-                return ActionResult {
-                    success: false,
-                    message: format_path_validation_error(code, lang),
-                    log_entries: Vec::new(),
-                };
-            }
-        };
-
-        let existing = read_sz(false, HKCU_APPCOMPAT_LAYERS_KEY, &normalized_path);
-        match compose_appcompat_layer_flags(existing.as_deref(), disable_fse, high_dpi) {
-            Some(composed) => {
-                let ok = write_sz_create(
-                    false,
-                    HKCU_APPCOMPAT_LAYERS_KEY,
-                    &normalized_path,
-                    &composed,
-                );
-                ActionResult {
-                    success: ok,
-                    message: if ok {
-                        match lang {
-                            AppLanguage::En => {
-                                format!("AppCompatFlags rule saved for {exe_name} ({composed}).")
-                            }
-                            AppLanguage::Ru => {
-                                format!("Правило AppCompatFlags сохранено для {exe_name} ({composed}).")
-                            }
-                        }
-                    } else {
-                        tr(
-                            lang,
-                            "Failed to write HKCU AppCompatFlags\\Layers.",
-                            "Не удалось записать HKCU AppCompatFlags\\Layers.",
-                        )
-                        .to_string()
-                    },
-                    log_entries: Vec::new(),
-                }
-            }
-            None => {
-                let _ = delete_value(false, HKCU_APPCOMPAT_LAYERS_KEY, &normalized_path);
-                ActionResult {
-                    success: true,
-                    message: match lang {
-                        AppLanguage::En => format!("AppCompatFlags rule cleared for {exe_name}."),
-                        AppLanguage::Ru => format!("Правило AppCompatFlags удалено для {exe_name}."),
-                    },
-                    log_entries: Vec::new(),
-                }
-            }
-        }
-    }
-
-    /// Removes `DISABLEDXMAXIMIZEDWINDOWEDMODE` and `HIGHDPIAWARE` for `exe_path`,
-    /// deleting the registry value completely when no other compatibility tokens remain.
-    pub fn remove_per_game_fse_rule_native(exe_path: &str, lang: AppLanguage) -> ActionResult {
-        let trimmed = exe_path.trim().trim_matches('"').trim();
-        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
-            return ActionResult {
-                success: false,
-                message: format_path_validation_error("empty_path", lang),
-                log_entries: Vec::new(),
-            };
-        }
-        let exe_name = trimmed.rsplit('\\').next().unwrap_or(trimmed);
-        let existing = read_sz(false, HKCU_APPCOMPAT_LAYERS_KEY, trimmed);
-        match compose_appcompat_layer_flags(existing.as_deref(), false, false) {
-            Some(remaining) => {
-                let ok = write_sz_create(false, HKCU_APPCOMPAT_LAYERS_KEY, trimmed, &remaining);
-                ActionResult {
-                    success: ok,
-                    message: match lang {
-                        AppLanguage::En => format!(
-                            "Removed FSE/DPI flags for {exe_name} (kept other tokens: {remaining})."
-                        ),
-                        AppLanguage::Ru => format!(
-                            "Флаги FSE/DPI сняты для {exe_name} (сохранены прочие флаги: {remaining})."
-                        ),
-                    },
-                    log_entries: Vec::new(),
-                }
-            }
-            None => {
-                let _ = delete_value(false, HKCU_APPCOMPAT_LAYERS_KEY, trimmed);
-                ActionResult {
-                    success: true,
-                    message: match lang {
-                        AppLanguage::En => format!("Removed AppCompatFlags rule for {exe_name}."),
-                        AppLanguage::Ru => format!("Правило AppCompatFlags для {exe_name} удалено."),
-                    },
-                    log_entries: Vec::new(),
-                }
-            }
-        }
-    }
-
-    /// Captures a read-only snapshot of current storage/USB/memory/mouse settings before mutation.
+    /// Captures a read-only snapshot of current storage/USB/memory/mouse settings before mutation,
+    /// including clean scope flags before `save_active_state`.
     pub fn snapshot_storage_input_native(
         opts: &StorageInputApplyOptions,
         is_system: bool,
@@ -1747,6 +1254,7 @@ mod native {
                     unsafe { RegCloseKey(hkey) };
                 }
             }
+            snap.usb_power_applied = scheme.is_some() || !snap.usb_reg_entries.is_empty();
         }
 
         if opts.nvme_latency_off {
@@ -1776,11 +1284,13 @@ mod native {
                 snap.mm_prefetch_prev = read_dword(true, PREFETCH_PARAMS_KEY, "EnableSuperfetch");
                 snap.memory_compression_prev_sysmain_start =
                     read_dword(true, SYSMAIN_SERVICE_KEY, "Start");
+                snap.memory_compression_applied = true;
             }
         }
 
         if opts.raw_mouse_1to1 && !is_system {
             snap.raw_mouse_prev = Some(read_live_raw_mouse_backup());
+            snap.raw_mouse_applied = true;
         }
 
         snap
@@ -1793,12 +1303,24 @@ mod native {
         is_system: bool,
         lang: AppLanguage,
     ) -> (StorageInputSnapshot, ActionResult) {
-        let mut snap = StorageInputSnapshot::default();
+        apply_storage_input_with_baseline_native(opts, None, is_system, lang)
+    }
+
+    /// Applies enabled Gaming Mode storage, USB 8000 Hz, NVMe APST, `>= 32 GB` Memory Compression,
+    /// NVIDIA shader cache, and Raw Mouse 1:1 settings while strictly preserving pre-captured `baseline`
+    /// `prev_*` fields against intermediate mutations (`kernel_power_gpu` / `registry_tweaks` / re-enable).
+    pub fn apply_storage_input_with_baseline_native(
+        opts: &StorageInputApplyOptions,
+        baseline: Option<&StorageInputSnapshot>,
+        is_system: bool,
+        lang: AppLanguage,
+    ) -> (StorageInputSnapshot, ActionResult) {
+        let mut live_snap = StorageInputSnapshot::default();
         let mut logs: Vec<(String, String)> = Vec::new();
         let mut need_powercfg_refresh = false;
 
         let scheme = read_active_power_scheme_guid();
-        snap.power_scheme_guid = scheme.clone();
+        live_snap.power_scheme_guid = scheme.clone();
 
         // 1. USB 8000 Hz Selective Suspend & Root Hub / xHCI power management off.
         if opts.usb_selective_suspend_off {
@@ -1806,13 +1328,13 @@ mod native {
             if let Some(ref sg) = scheme {
                 let (ac, dc) =
                     read_scheme_override_ac_dc(sg, SUB_USB_GUID, USB_SELECTIVE_SUSPEND_GUID);
-                snap.usb_power_ac_prev = ac;
-                snap.usb_power_dc_prev = dc;
+                live_snap.usb_power_ac_prev = ac;
+                live_snap.usb_power_dc_prev = dc;
 
                 let (lpm_ac, lpm_dc) =
                     read_scheme_override_ac_dc(sg, SUB_USB_GUID, USB3_LINK_PM_GUID);
-                snap.usb3_link_pm_ac_prev = lpm_ac;
-                snap.usb3_link_pm_dc_prev = lpm_dc;
+                live_snap.usb3_link_pm_ac_prev = lpm_ac;
+                live_snap.usb3_link_pm_dc_prev = lpm_dc;
 
                 let ok1 = apply_powercfg_ac_dc(sg, SUB_USB_GUID, USB_SELECTIVE_SUSPEND_GUID, 0);
                 let ok2 = apply_powercfg_ac_dc(sg, SUB_USB_GUID, USB3_LINK_PM_GUID, 0);
@@ -1837,7 +1359,7 @@ mod native {
 
                 for (val_name, prev_value) in prior_vals {
                     if write_dword_existing(true, &subkey, val_name, 0) {
-                        snap.usb_reg_entries.push(UsbPowerRegBackup {
+                        live_snap.usb_reg_entries.push(UsbPowerRegBackup {
                             subkey: subkey.clone(),
                             value_name: val_name.to_string(),
                             prev_value,
@@ -1847,7 +1369,7 @@ mod native {
                 }
             }
 
-            snap.usb_power_applied = usb_scheme_ok || usb_reg_applied > 0;
+            live_snap.usb_power_applied = usb_scheme_ok || usb_reg_applied > 0;
             logs.push((
                 "info".to_string(),
                 match lang {
@@ -1868,7 +1390,7 @@ mod native {
                 for &(label, set_guid, target_val) in NVME_POWER_SETTINGS {
                     let (prev_ac, prev_dc) = read_scheme_override_ac_dc(sg, SUB_DISK_GUID, set_guid);
                     if apply_powercfg_ac_dc(sg, SUB_DISK_GUID, set_guid, target_val) {
-                        snap.nvme_power_entries.push(PowerSettingPairBackup {
+                        live_snap.nvme_power_entries.push(PowerSettingPairBackup {
                             label: label.to_string(),
                             scheme_guid: sg.clone(),
                             subgroup_guid: SUB_DISK_GUID.to_string(),
@@ -1902,7 +1424,7 @@ mod native {
         if opts.nvidia_shader_cache_10gb {
             let nv = inspect_and_apply_nvidia_shader_cache(true, lang);
             logs.push(("info".to_string(), nv.note.clone()));
-            snap.nvidia_shader_cache_prev = Some(nv);
+            live_snap.nvidia_shader_cache_prev = Some(nv);
         }
 
         // 4. Memory Compression / Superfetch off strictly on >= 32 GB class RAM.
@@ -1912,8 +1434,8 @@ mod native {
             if should_disable_memory_compression(total_ram) {
                 let prev_prefetch = read_dword(true, PREFETCH_PARAMS_KEY, "EnableSuperfetch");
                 let prev_sysmain = read_dword(true, SYSMAIN_SERVICE_KEY, "Start");
-                snap.mm_prefetch_prev = prev_prefetch;
-                snap.memory_compression_prev_sysmain_start = prev_sysmain;
+                live_snap.mm_prefetch_prev = prev_prefetch;
+                live_snap.memory_compression_prev_sysmain_start = prev_sysmain;
 
                 let pref_ok = write_dword_create(true, PREFETCH_PARAMS_KEY, "EnableSuperfetch", 0);
                 let sysmain_ok = if prev_sysmain.is_some() && prev_sysmain != Some(4) {
@@ -1921,7 +1443,7 @@ mod native {
                 } else {
                     false
                 };
-                snap.memory_compression_applied = pref_ok || sysmain_ok;
+                live_snap.memory_compression_applied = pref_ok || sysmain_ok;
                 logs.push((
                     "info".to_string(),
                     match lang {
@@ -1954,9 +1476,9 @@ mod native {
         // 5. Esports Raw Mouse 1:1 (HKCU only when not running as SYSTEM).
         if opts.raw_mouse_1to1 && !is_system {
             let prev = read_live_raw_mouse_backup();
-            snap.raw_mouse_prev = Some(prev);
+            live_snap.raw_mouse_prev = Some(prev);
             let ok = apply_mouse_registry_and_spi("0", "0", "0", [0, 0, 0]);
-            snap.raw_mouse_applied = ok;
+            live_snap.raw_mouse_applied = ok;
             logs.push((
                 if ok { "info" } else { "warn" }.to_string(),
                 if ok {
@@ -1977,6 +1499,8 @@ mod native {
             ));
         }
 
+        let merged_snap = merge_storage_input_with_baseline(baseline, live_snap);
+
         let summary = tr(
             lang,
             "Storage, USB 8000 Hz, and input gaming optimizations applied.",
@@ -1985,7 +1509,7 @@ mod native {
         .to_string();
 
         (
-            snap,
+            merged_snap,
             ActionResult {
                 success: true,
                 message: summary,
@@ -2210,10 +1734,9 @@ mod native {
 
 #[cfg(target_os = "windows")]
 pub use native::{
-    apply_storage_input_gaming_native, is_mem_compression_process_active,
-    list_per_game_appcompat_rules_native, query_memory_compression_status_native,
-    query_raw_mouse_1to1_active, remove_per_game_fse_rule_native, restore_storage_input_native,
-    set_per_game_fse_rule_native, set_raw_mouse_1to1_live_native, snapshot_storage_input_native,
+    apply_storage_input_gaming_native, apply_storage_input_with_baseline_native,
+    is_mem_compression_process_active, restore_storage_input_native,
+    snapshot_storage_input_native,
 };
 
 // ---------------------------------------------------------------------------
@@ -2226,79 +1749,6 @@ pub fn is_mem_compression_process_active() -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn query_memory_compression_status_native() -> MemoryCompressionStatus {
-    MemoryCompressionStatus::default()
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn query_raw_mouse_1to1_active() -> bool {
-    false
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn set_raw_mouse_1to1_live_native(
-    _root: &Path,
-    _enable: bool,
-    lang: AppLanguage,
-) -> ActionResult {
-    ActionResult {
-        success: false,
-        message: tr(
-            lang,
-            "Raw Mouse 1:1 is only available on Windows.",
-            "Режим Raw Mouse 1:1 доступен только в Windows.",
-        )
-        .to_string(),
-        log_entries: Vec::new(),
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn list_per_game_appcompat_rules_native() -> Vec<AppCompatGameRule> {
-    Vec::new()
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn set_per_game_fse_rule_native(
-    exe_path: &str,
-    _disable_fse: bool,
-    _high_dpi: bool,
-    lang: AppLanguage,
-) -> ActionResult {
-    if let Err(code) = validate_game_exe_path(exe_path) {
-        return ActionResult {
-            success: false,
-            message: format_path_validation_error(code, lang),
-            log_entries: Vec::new(),
-        };
-    }
-    ActionResult {
-        success: false,
-        message: tr(
-            lang,
-            "Per-game AppCompatFlags are only available on Windows.",
-            "Параметры AppCompatFlags доступны только в Windows.",
-        )
-        .to_string(),
-        log_entries: Vec::new(),
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn remove_per_game_fse_rule_native(_exe_path: &str, lang: AppLanguage) -> ActionResult {
-    ActionResult {
-        success: false,
-        message: tr(
-            lang,
-            "Per-game AppCompatFlags are only available on Windows.",
-            "Параметры AppCompatFlags доступны только в Windows.",
-        )
-        .to_string(),
-        log_entries: Vec::new(),
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
 pub fn snapshot_storage_input_native(
     _opts: &StorageInputApplyOptions,
     _is_system: bool,
@@ -2307,13 +1757,14 @@ pub fn snapshot_storage_input_native(
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn apply_storage_input_gaming_native(
+pub fn apply_storage_input_with_baseline_native(
     _opts: &StorageInputApplyOptions,
+    baseline: Option<&StorageInputSnapshot>,
     _is_system: bool,
     lang: AppLanguage,
 ) -> (StorageInputSnapshot, ActionResult) {
     (
-        StorageInputSnapshot::default(),
+        baseline.cloned().unwrap_or_default(),
         ActionResult {
             success: true,
             message: tr(
@@ -2325,6 +1776,15 @@ pub fn apply_storage_input_gaming_native(
             log_entries: Vec::new(),
         },
     )
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn apply_storage_input_gaming_native(
+    opts: &StorageInputApplyOptions,
+    is_system: bool,
+    lang: AppLanguage,
+) -> (StorageInputSnapshot, ActionResult) {
+    apply_storage_input_with_baseline_native(opts, None, is_system, lang)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -2371,102 +1831,6 @@ mod tests {
         assert!(should_disable_memory_compression(gib_31_9));
         assert!(should_disable_memory_compression(32 * GIB));
         assert!(should_disable_memory_compression(64 * GIB));
-    }
-
-    #[test]
-    fn test_appcompat_flags_parser_and_composer() {
-        assert_eq!(parse_appcompat_layer_flags(""), (false, false, Vec::new()));
-        assert_eq!(
-            parse_appcompat_layer_flags("~ DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE"),
-            (true, true, Vec::new())
-        );
-        assert_eq!(
-            parse_appcompat_layer_flags(
-                "~ RUNASADMIN disabledxmaximizedwindowedmode GDIDPISCALING"
-            ),
-            (
-                true,
-                false,
-                vec!["RUNASADMIN".to_string(), "GDIDPISCALING".to_string()]
-            )
-        );
-
-        // Fresh composition
-        assert_eq!(
-            compose_appcompat_layer_flags(None, true, true).as_deref(),
-            Some("~ DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE")
-        );
-        assert_eq!(
-            compose_appcompat_layer_flags(None, true, false).as_deref(),
-            Some("~ DISABLEDXMAXIMIZEDWINDOWEDMODE")
-        );
-        assert_eq!(compose_appcompat_layer_flags(None, false, false), None);
-
-        // Preserves unrelated tokens on update and on removal of FSE/DPI
-        assert_eq!(
-            compose_appcompat_layer_flags(Some("~ RUNASADMIN WIN8RTM"), true, true).as_deref(),
-            Some("~ DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE RUNASADMIN WIN8RTM")
-        );
-        assert_eq!(
-            compose_appcompat_layer_flags(
-                Some("~ DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE RUNASADMIN"),
-                false,
-                false
-            )
-            .as_deref(),
-            Some("~ RUNASADMIN")
-        );
-        // Deletes value completely when no tokens remain
-        assert_eq!(
-            compose_appcompat_layer_flags(
-                Some("~ DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE"),
-                false,
-                false
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn test_game_exe_path_validator() {
-        let (norm, name) = validate_game_exe_path(
-            r#" "D:\SteamLibrary\steamapps\common\CS2\game\bin\win64\cs2.exe" "#,
-        )
-        .expect("valid game path");
-        assert_eq!(
-            norm,
-            r"D:\SteamLibrary\steamapps\common\CS2\game\bin\win64\cs2.exe"
-        );
-        assert_eq!(name, "cs2.exe");
-
-        // Reject invalid / non-absolute / non-exe / traversal paths
-        assert!(validate_game_exe_path("").is_err());
-        assert!(validate_game_exe_path("cs2.exe").is_err());
-        assert!(validate_game_exe_path(r"\\server\share\cs2.exe").is_err());
-        assert!(validate_game_exe_path(r"C:/Games/cs2.exe").is_err());
-        assert!(validate_game_exe_path(r"C:\Games\..\cs2.exe").is_err());
-        assert!(validate_game_exe_path(r"C:\Games\cs2.dll").is_err());
-        assert!(validate_game_exe_path(r"C:\Games\.exe").is_err());
-        assert!(validate_game_exe_path("C:\\Games\\cs2.exe\n").is_err());
-
-        // Reject Windows system binaries and protected directories
-        for forbidden in [
-            r"C:\Windows\explorer.exe",
-            r"C:\Windows\System32\dwm.exe",
-            r"C:\Windows\System32\csrss.exe",
-            r"C:\Windows\System32\lsass.exe",
-            r"C:\Windows\SysWOW64\svchost.exe",
-            r"C:\Games\explorer.exe",
-            r"C:\Games\dwm.exe",
-            r"C:\Games\csrss.exe",
-            r"C:\Windows\System32\custom_game.exe",
-            r"C:\Program Files\UltraGamingMode\UltraGamingMode.exe",
-        ] {
-            assert!(
-                validate_game_exe_path(forbidden).is_err(),
-                "must reject protected path: {forbidden}"
-            );
-        }
     }
 
     #[test]
@@ -2522,10 +1886,144 @@ mod tests {
         let roundtrip: StorageInputSnapshot =
             serde_json::from_str(&json).expect("deserialize snapshot");
         assert_eq!(roundtrip, populated);
+    }
 
-        let demo = build_demo_appcompat_rules();
-        assert!(demo.len() >= 3);
-        assert!(demo.iter().all(|r| validate_game_exe_path(&r.exe_path).is_ok()));
+    #[test]
+    fn test_storage_input_baseline_preservation_temp_dir() {
+        let balanced = "381b4222-f694-41f0-9685-ff5bb260df2e";
+        let ultimate = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+        let usb_subkey =
+            r"SYSTEM\CurrentControlSet\Enum\USB\ROOT_HUB30\5&3b7c3fc6&0&0\Device Parameters";
+
+        let pre_baseline = StorageInputSnapshot {
+            power_scheme_guid: Some(balanced.to_string()),
+            usb_power_applied: true,
+            usb_power_ac_prev: Some(1),
+            usb_power_dc_prev: Some(1),
+            usb3_link_pm_ac_prev: Some(2),
+            usb3_link_pm_dc_prev: Some(2),
+            usb_reg_entries: vec![UsbPowerRegBackup {
+                subkey: usb_subkey.to_string(),
+                value_name: "EnhancedPowerManagementEnabled".to_string(),
+                prev_value: Some(1),
+            }],
+            nvme_power_entries: vec![PowerSettingPairBackup {
+                label: "Primary NVMe Idle Timeout".to_string(),
+                scheme_guid: balanced.to_string(),
+                subgroup_guid: SUB_DISK_GUID.to_string(),
+                setting_guid: "d639518a-e56d-4345-8af2-b9f32fb26109".to_string(),
+                prev_ac: Some(100),
+                prev_dc: Some(200),
+            }],
+            nvidia_shader_cache_prev: Some(NvidiaShaderRegBackup {
+                is_nvidia: true,
+                applied: false,
+                is_hklm: true,
+                subkey: NVIDIA_NVTWEAK_SERVICES_KEY.to_string(),
+                value_name: "ShaderCacheMaxSize".to_string(),
+                prev_value: Some(4096),
+                cache_dir_path: None,
+                cache_size_mb: None,
+                note: "pre".to_string(),
+            }),
+            memory_compression_applied: true,
+            memory_compression_prev_sysmain_start: Some(2),
+            mm_prefetch_prev: Some(3),
+            raw_mouse_applied: true,
+            raw_mouse_prev: Some(RawMouseBackup {
+                mouse_speed: Some("1".to_string()),
+                mouse_threshold1: Some("6".to_string()),
+                mouse_threshold2: Some("10".to_string()),
+            }),
+        };
+
+        // Poisoned post-kernel_power_gpu / post-registry_tweaks / double-Enable snapshot.
+        let poisoned_live = StorageInputSnapshot {
+            power_scheme_guid: Some(ultimate.to_string()),
+            usb_power_applied: true,
+            usb_power_ac_prev: Some(0),
+            usb_power_dc_prev: Some(0),
+            usb3_link_pm_ac_prev: Some(0),
+            usb3_link_pm_dc_prev: Some(0),
+            usb_reg_entries: vec![
+                UsbPowerRegBackup {
+                    subkey: usb_subkey.to_string(),
+                    value_name: "EnhancedPowerManagementEnabled".to_string(),
+                    prev_value: Some(0),
+                },
+                UsbPowerRegBackup {
+                    subkey: usb_subkey.to_string(),
+                    value_name: "AllowIdleIrpInD3".to_string(),
+                    prev_value: Some(0),
+                },
+            ],
+            nvme_power_entries: vec![PowerSettingPairBackup {
+                label: "Primary NVMe Idle Timeout".to_string(),
+                scheme_guid: ultimate.to_string(),
+                subgroup_guid: SUB_DISK_GUID.to_string(),
+                setting_guid: "d639518a-e56d-4345-8af2-b9f32fb26109".to_string(),
+                prev_ac: Some(0),
+                prev_dc: Some(0),
+            }],
+            nvidia_shader_cache_prev: Some(NvidiaShaderRegBackup {
+                is_nvidia: true,
+                applied: true,
+                is_hklm: true,
+                subkey: NVIDIA_NVTWEAK_SERVICES_KEY.to_string(),
+                value_name: "ShaderCacheMaxSize".to_string(),
+                prev_value: Some(10240),
+                cache_dir_path: None,
+                cache_size_mb: None,
+                note: "post".to_string(),
+            }),
+            memory_compression_applied: true,
+            memory_compression_prev_sysmain_start: Some(4),
+            mm_prefetch_prev: Some(0),
+            raw_mouse_applied: true,
+            raw_mouse_prev: Some(RawMouseBackup {
+                mouse_speed: Some("0".to_string()),
+                mouse_threshold1: Some("0".to_string()),
+                mouse_threshold2: Some("0".to_string()),
+            }),
+        };
+
+        let merged = merge_storage_input_with_baseline(Some(&pre_baseline), poisoned_live);
+        assert_eq!(merged.power_scheme_guid.as_deref(), Some(balanced));
+        assert_eq!(merged.usb_power_ac_prev, Some(1));
+        assert_eq!(merged.usb_power_dc_prev, Some(1));
+        assert_eq!(merged.usb3_link_pm_ac_prev, Some(2));
+        assert_eq!(merged.usb_reg_entries[0].prev_value, Some(1));
+        assert_eq!(merged.usb_reg_entries.len(), 2);
+        assert_eq!(merged.nvme_power_entries.len(), 1);
+        assert_eq!(merged.nvme_power_entries[0].scheme_guid, balanced);
+        assert_eq!(merged.nvme_power_entries[0].prev_ac, Some(100));
+        assert_eq!(merged.nvme_power_entries[0].prev_dc, Some(200));
+        assert_eq!(
+            merged.nvidia_shader_cache_prev.as_ref().and_then(|n| n.prev_value),
+            Some(4096)
+        );
+        assert!(merged.nvidia_shader_cache_prev.as_ref().unwrap().applied);
+        assert_eq!(merged.memory_compression_prev_sysmain_start, Some(2));
+        assert_eq!(merged.mm_prefetch_prev, Some(3));
+        assert_eq!(
+            merged.raw_mouse_prev.as_ref().and_then(|m| m.mouse_speed.as_deref()),
+            Some("1")
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_storage_baseline_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir created");
+        let snap_file = dir.join("storage_baseline.json");
+        crate::backend::types::write_json_no_bom(&snap_file, &merged).expect("write json");
+        let reloaded: StorageInputSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(&snap_file).expect("read json"))
+                .expect("parse json");
+        assert_eq!(reloaded, merged);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

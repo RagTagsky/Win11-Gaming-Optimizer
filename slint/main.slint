@@ -119,7 +119,7 @@ export component MainWindow inherits Window {
     }
     in-out property <string> toast-text: "";
     in-out property <bool> toast-is-error: false;
-    in-out property <string> app-version: "4.3.1";
+    in-out property <string> app-version: "5.2.0";
 
     // Dashboard & Hardware State
     in-out property <string> mode: "Normal";
@@ -140,14 +140,14 @@ export component MainWindow inherits Window {
     in-out property <string> dpc-latency: ThemeTokens.is-en ? "Threaded DPC (optimal)" : "Потоковый DPC (оптимально)";
     in-out property <string> mpo-status: ThemeTokens.is-en ? "Native DWM pipeline (flicker-free)" : "Штатный конвейер DWM (без мерцания)";
     in-out property <string> timer-resolution: ThemeTokens.is-en ? "1.000 ms (default)" : "1.000 мс (штатный)";
-    in-out property <string> latest-version: "4.3.1";
+    in-out property <string> latest-version: "5.2.0";
     in-out property <bool> has-update: false;
     in-out property <bool> is-checking-updates: false;
     in-out property <bool> is-installing-update: false;
     in-out property <bool> update-is-error: false;
     in-out property <string> update-status-text: ThemeTokens.is-en ? ("Up to date: v" + root.app-version + ".") : ("Установлена актуальная версия v" + root.app-version + ".");
     in-out property <string> update-release-notes: "";
-    in-out property <int> disabled-services-count: 205;
+    in-out property <int> disabled-services-count: 200;
     in-out property <int> disabled-processes-count: 40;
 
     // Processes State
@@ -243,7 +243,7 @@ export component MainWindow inherits Window {
     callback toggle-language();
     callback select-language(string);
 
-    // Dashboard, Dry-Run, Links & Community Callbacks
+    // Dashboard, Links & Community Callbacks
     callback toggle-mode();
     callback finish-pending-restore();
     callback toggle-timer-lock();

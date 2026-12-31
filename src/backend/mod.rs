@@ -249,6 +249,23 @@ mod tests {
             assert!(preview.protection_items.len() >= 3);
             assert!(preview.rollback_items.len() >= 3);
 
+            let tweak_blob = preview
+                .tweak_items
+                .iter()
+                .map(|t| format!("{} {} {}", t.title, t.detail, t.badge))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(tweak_blob.contains(&DEBLOAT_TARGETS.len().to_string()));
+            assert!(tweak_blob.contains(&ETW_TELEMETRY_AUTOLOGGERS.len().to_string()));
+            assert!(tweak_blob.contains("30"));
+            assert!(!tweak_blob.contains("29 reversible"));
+            assert!(!tweak_blob.contains("29 обратимых"));
+            assert!(!tweak_blob.contains("Defender RT"));
+            assert!(!tweak_blob.contains("tscsyncpolicy Enhanced"));
+            assert!(tweak_blob.contains("disabledynamictick"));
+            assert!(tweak_blob.contains("tscsyncpolicy"));
+            assert!(tweak_blob.contains("Invariant TSC"));
+
             let prot_blob = preview
                 .protection_items
                 .iter()
@@ -327,7 +344,7 @@ mod tests {
             "emerald-ops",
             "--hud",
             "--mini-hud",
-            "--tab=5",
+            "--tab=4",
         ]);
         assert!(parsed.demo_mode);
         assert!(!parsed.start_in_tray);
@@ -335,14 +352,17 @@ mod tests {
         assert_eq!(parsed.theme_override.as_deref(), Some("emerald-ops"));
         assert_eq!(parsed.hud_override, Some(true));
         assert!(parsed.mini_hud);
-        assert_eq!(parsed.tab_override, Some(5));
+        assert_eq!(parsed.tab_override, Some(4));
 
         let alt = parse_launch_args(["--demo", "--tray", "--no-hud", "--lang", "ru", "--tab=99"]);
         assert!(alt.demo_mode);
         assert!(alt.start_in_tray);
         assert_eq!(alt.lang_override, Some(AppLanguage::Ru));
         assert_eq!(alt.hud_override, Some(false));
-        assert_eq!(alt.tab_override, Some(5));
+        assert_eq!(alt.tab_override, Some(4));
+
+        assert_eq!(parse_launch_args(["--tab=5"]).tab_override, Some(4));
+        assert_eq!(parse_launch_args(["--tab=-2"]).tab_override, Some(0));
     }
 
     #[test]

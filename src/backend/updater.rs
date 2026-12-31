@@ -970,6 +970,23 @@ pub fn http_download_file_github(url: &str, dest_path: &Path) -> Result<(), Stri
     )
 }
 
+pub(crate) fn parse_curl_redirect_metadata(raw_stdout: &str) -> Option<(u16, String)> {
+    let lines: Vec<&str> = raw_stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.len() < 2 {
+        return None;
+    }
+    let status = lines[lines.len() - 2].parse::<u16>().ok()?;
+    let effective_url = lines[lines.len() - 1];
+    if effective_url.is_empty() {
+        return None;
+    }
+    Some((status, effective_url.to_string()))
+}
+
 pub fn resolve_latest_release_via_redirect_lang(
     current_version: &str,
     lang: crate::themes::AppLanguage,
@@ -979,7 +996,7 @@ pub fn resolve_latest_release_via_redirect_lang(
         "-sSLI",
         "5",
         "12",
-        &["-o", "NUL", "-w", "%{url_effective}"],
+        &["-o", "NUL", "-w", "%{http_code}\n%{url_effective}"],
         &url,
         lang,
         |_, _| {},
@@ -997,13 +1014,40 @@ pub fn resolve_latest_release_via_redirect_lang(
             )
         }
     })?;
-    let effective = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !is_allowed_github_url(&effective) {
-        return Err(if lang.is_en() {
-            "GitHub API and Releases page are temporarily unreachable.".to_string()
+    let stdout_str = decode_powershell_output(&output.stdout);
+    let stderr_str = decode_powershell_output(&output.stderr).trim().to_string();
+    let format_redirect_diag = |status_opt: Option<u16>, eff: &str| -> String {
+        let status_txt = status_opt
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        let eff_txt = if eff.trim().is_empty() {
+            "<empty>"
         } else {
-            "GitHub API и страница релизов временно недоступны.".to_string()
-        });
+            eff.trim()
+        };
+        let stderr_txt = if stderr_str.is_empty() {
+            "<empty>"
+        } else {
+            stderr_str.as_str()
+        };
+        if lang.is_en() {
+            format!(
+                "GitHub Releases redirect check failed (HTTP {}, effective URL: {}, curl stderr: {}).",
+                status_txt, eff_txt, stderr_txt
+            )
+        } else {
+            format!(
+                "Сбой проверки редиректа GitHub Releases (HTTP {}, итоговый URL: {}, stderr curl: {}).",
+                status_txt, eff_txt, stderr_txt
+            )
+        }
+    };
+
+    let Some((http_status, effective)) = parse_curl_redirect_metadata(&stdout_str) else {
+        return Err(format_redirect_diag(None, &stdout_str));
+    };
+    if !(200..300).contains(&http_status) || !is_allowed_github_url(&effective) {
+        return Err(format_redirect_diag(Some(http_status), &effective));
     }
     let tag = effective
         .split("/releases/tag/")
@@ -1011,13 +1055,7 @@ pub fn resolve_latest_release_via_redirect_lang(
         .and_then(|s| s.split(['?', '#']).next())
         .map(|s| s.trim())
         .filter(|s| !s.is_empty() && parse_semver_tuple(s).is_some())
-        .ok_or_else(|| {
-            if lang.is_en() {
-                "Could not determine the latest release tag on GitHub.".to_string()
-            } else {
-                "Не удалось определить тег последнего релиза на GitHub.".to_string()
-            }
-        })?;
+        .ok_or_else(|| format_redirect_diag(Some(http_status), &effective))?;
     let clean_ver = tag.trim_start_matches(['v', 'V']).to_string();
     let dl_base = format!(
         "https://github.com/{}/releases/download/{}",
@@ -1232,6 +1270,23 @@ pub fn cleanup_stale_update_artifacts() {
     }
 }
 
+pub(crate) fn update_applier_error_log_path(root: &Path) -> PathBuf {
+    root.join("Backups").join("last_update_error.log")
+}
+
+pub fn take_last_update_applier_error(root: &Path) -> Option<String> {
+    let log_path = update_applier_error_log_path(root);
+    let bytes = std::fs::read(&log_path).ok()?;
+    let _ = std::fs::remove_file(&log_path);
+    let decoded = decode_powershell_output(&bytes);
+    let trimmed = decoded.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 pub fn build_update_applier_script() -> &'static str {
     concat!(
         "$ErrorActionPreference = 'Stop'\n",
@@ -1243,6 +1298,35 @@ pub fn build_update_applier_script() -> &'static str {
         "$stageDir  = $env:UGM_UPD_STAGE_DIR\n",
         "$noRelaunch = ($env:UGM_UPD_NO_RELAUNCH -eq '1')\n",
         "$targetDir = Split-Path -Parent $targetExe\n",
+        "$errLog    = if ($env:UGM_UPD_ERR_LOG) { $env:UGM_UPD_ERR_LOG } else { Join-Path $env:TEMP 'ugm_apply_update_error.log' }\n",
+        "$script:lastExitCode = ''\n",
+        "\n",
+        "function Write-UpdateErrorLog {\n",
+        "    param(\n",
+        "        [string]$Message,\n",
+        "        [string]$Stack = '',\n",
+        "        [string]$ExitCode = ''\n",
+        "    )\n",
+        "    try {\n",
+        "        $ts = (Get-Date).ToString('o')\n",
+        "        $parts = @(\"[$ts] mode=$mode $Message\")\n",
+        "        if (-not [string]::IsNullOrWhiteSpace($ExitCode)) {\n",
+        "            $parts += \"ExitCode=$ExitCode\"\n",
+        "        }\n",
+        "        if (-not [string]::IsNullOrWhiteSpace($Stack)) {\n",
+        "            $parts += \"StackTrace: $Stack\"\n",
+        "        }\n",
+        "        $line = ($parts -join ' | ') + [Environment]::NewLine\n",
+        "        $errDir = Split-Path -Parent $errLog\n",
+        "        if (-not [string]::IsNullOrWhiteSpace($errDir) -and -not (Test-Path -LiteralPath $errDir)) {\n",
+        "            [void](New-Item -ItemType Directory -Path $errDir -Force)\n",
+        "        }\n",
+        "        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)\n",
+        "        [System.IO.File]::AppendAllText($errLog, $line, $utf8NoBom)\n",
+        "    } catch {\n",
+        "        [Console]::Error.WriteLine(\"ugm_update_error_log_failed: $($_.Exception.Message)\")\n",
+        "    }\n",
+        "}\n",
         "\n",
         "if ($waitPid -gt 0) {\n",
         "    for ($i = 0; $i -lt 60; $i++) {\n",
@@ -1266,37 +1350,57 @@ pub fn build_update_applier_script() -> &'static str {
         "        }\n",
         "        try {\n",
         "            Copy-Item -LiteralPath $pkg -Destination $targetExe -Force\n",
+        "            $srcLen = (Get-Item -LiteralPath $pkg).Length\n",
+        "            $dstLen = (Get-Item -LiteralPath $targetExe).Length\n",
+        "            if ($srcLen -le 0 -or $dstLen -ne $srcLen) {\n",
+        "                throw \"Portable copy size mismatch (staged=$srcLen bytes, target=$dstLen bytes).\"\n",
+        "            }\n",
         "            if (Test-Path -LiteralPath $bak) {\n",
         "                Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue\n",
         "            }\n",
         "        } catch {\n",
-        "            if ((-not (Test-Path -LiteralPath $targetExe)) -and (Test-Path -LiteralPath $bak)) {\n",
+        "            if (Test-Path -LiteralPath $bak) {\n",
         "                Move-Item -LiteralPath $bak -Destination $targetExe -Force -ErrorAction SilentlyContinue\n",
         "            }\n",
         "            throw\n",
         "        }\n",
         "    } elseif ($mode -eq 'nsis') {\n",
         "        $argStr = \"/S /D=$targetDir\"\n",
-        "        if ($isAdmin) {\n",
-        "            [void](Start-Process -FilePath $pkg -ArgumentList $argStr -Wait -PassThru)\n",
+        "        $proc = if ($isAdmin) {\n",
+        "            Start-Process -FilePath $pkg -ArgumentList $argStr -Wait -PassThru\n",
         "        } else {\n",
-        "            [void](Start-Process -FilePath $pkg -ArgumentList $argStr -Verb RunAs -Wait -PassThru)\n",
+        "            Start-Process -FilePath $pkg -ArgumentList $argStr -Verb RunAs -Wait -PassThru\n",
+        "        }\n",
+        "        if ($null -eq $proc -or $proc.ExitCode -ne 0) {\n",
+        "            $code = if ($null -eq $proc) { 'null' } else { [string]$proc.ExitCode }\n",
+        "            $script:lastExitCode = $code\n",
+        "            throw \"NSIS installer failed with exit code $code.\"\n",
         "        }\n",
         "    } elseif ($mode -eq 'msi') {\n",
         "        $msiExe = Join-Path $env:SystemRoot 'System32\\msiexec.exe'\n",
-        "        if ($isAdmin) {\n",
-        "            [void](Start-Process -FilePath $msiExe -ArgumentList @('/i', \"`\"$pkg`\"\", '/qn', 'REBOOT=ReallySuppress') -Wait -PassThru)\n",
+        "        $proc = if ($isAdmin) {\n",
+        "            Start-Process -FilePath $msiExe -ArgumentList @('/i', \"`\"$pkg`\"\", '/qn', 'REBOOT=ReallySuppress') -Wait -PassThru\n",
         "        } else {\n",
-        "            [void](Start-Process -FilePath $msiExe -ArgumentList @('/i', \"`\"$pkg`\"\", '/passive', 'REBOOT=ReallySuppress') -Verb RunAs -Wait -PassThru)\n",
+        "            Start-Process -FilePath $msiExe -ArgumentList @('/i', \"`\"$pkg`\"\", '/passive', 'REBOOT=ReallySuppress') -Verb RunAs -Wait -PassThru\n",
         "        }\n",
+        "        if ($null -eq $proc -or ($proc.ExitCode -notin @(0, 1641, 3010))) {\n",
+        "            $code = if ($null -eq $proc) { 'null' } else { [string]$proc.ExitCode }\n",
+        "            $script:lastExitCode = $code\n",
+        "            throw \"MSI installer failed with exit code $code.\"\n",
+        "        }\n",
+        "    } else {\n",
+        "        throw \"Unknown update mode: $mode\"\n",
         "    }\n",
         "} catch {\n",
+        "    Write-UpdateErrorLog -Message $_.Exception.Message -Stack $_.ScriptStackTrace -ExitCode $script:lastExitCode\n",
         "}\n",
         "\n",
         "if ((-not $noRelaunch) -and (Test-Path -LiteralPath $targetExe)) {\n",
         "    try {\n",
         "        [void](Start-Process -FilePath $targetExe -WorkingDirectory $targetDir)\n",
-        "    } catch {}\n",
+        "    } catch {\n",
+        "        Write-UpdateErrorLog -Message \"Relaunch failed: $($_.Exception.Message)\" -Stack $_.ScriptStackTrace\n",
+        "    }\n",
         "}\n",
         "\n",
         "if (-not [string]::IsNullOrWhiteSpace($pkg) -and (Test-Path -LiteralPath $pkg)) {\n",
@@ -1580,6 +1684,11 @@ pub fn spawn_detached_update_applier_lang(
         InstallKind::WixMsi => "msi",
     };
 
+    let root = get_workspace_root();
+    let _ = std::fs::create_dir_all(root.join("Backups"));
+    let err_log = update_applier_error_log_path(&root);
+    let _ = std::fs::remove_file(&err_log);
+
     let ps_exe = resolve_powershell_exe();
     let mut cmd = Command::new(&ps_exe);
     cmd.args([
@@ -1596,7 +1705,8 @@ pub fn spawn_detached_update_applier_lang(
     .env("UGM_UPD_MODE", mode_str)
     .env("UGM_UPD_PKG", &prepared.package_path)
     .env("UGM_UPD_TARGET_EXE", &prepared.target_exe)
-    .env("UGM_UPD_STAGE_DIR", &prepared.stage_dir);
+    .env("UGM_UPD_STAGE_DIR", &prepared.stage_dir)
+    .env("UGM_UPD_ERR_LOG", &err_log);
 
     #[cfg(target_os = "windows")]
     {
@@ -1697,5 +1807,105 @@ mod tests {
         assert_eq!(len, payload.len() as u64);
         assert_eq!(&magic, b"MZtest12");
         assert_eq!(digest, sha256_hex(&payload));
+    }
+
+    #[test]
+    fn update_applier_script_has_diagnostics_exit_checks_and_no_empty_catches() {
+        let script = super::build_update_applier_script();
+        assert!(!script.contains("catch {}"));
+        // Reject any empty catch { } regardless of inner whitespace/newlines.
+        let compact: String = script.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(!compact.contains("catch{}"), "empty catch block found in applier script");
+
+        assert!(script.contains("$errLog"));
+        assert!(script.contains("$env:UGM_UPD_ERR_LOG"));
+        assert!(script.contains("ugm_apply_update_error.log"));
+        assert!(script.contains("ScriptStackTrace"));
+        assert!(script.contains("UTF8Encoding($false)"));
+
+        assert!(script.contains("$null -eq $proc -or $proc.ExitCode -ne 0"));
+        assert!(script.contains("$null -eq $proc -or ($proc.ExitCode -notin @(0, 1641, 3010))"));
+        assert!(script.contains("$dstLen -ne $srcLen"));
+
+        for forbidden in ["-k", "--insecure", "--ssl-no-revoke"] {
+            assert!(!script.contains(forbidden));
+        }
+        for profile in [
+            super::CurlTlsProfile::ModernBestEffort,
+            super::CurlTlsProfile::ModernLegacyNoFlag,
+            super::CurlTlsProfile::Tls12Http11BestEffort,
+            super::CurlTlsProfile::Tls12Http11LegacyNoFlag,
+        ] {
+            let args = super::build_curl_github_args(
+                "-sSLI",
+                profile,
+                "5",
+                "12",
+                &["-o", "NUL", "-w", "%{http_code}\\n%{url_effective}"],
+                "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest",
+            );
+            for forbidden in ["-k", "--insecure", "--ssl-no-revoke"] {
+                assert!(!args.iter().any(|a| a == forbidden));
+            }
+        }
+    }
+
+    #[test]
+    fn take_last_update_applier_error_reads_once_and_deletes() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_upd_err_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let backups = dir.join("Backups");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&backups).unwrap();
+
+        assert_eq!(super::take_last_update_applier_error(&dir), None);
+
+        let log_path = super::update_applier_error_log_path(&dir);
+        std::fs::write(&log_path, "   \r\n\t  ").unwrap();
+        assert_eq!(super::take_last_update_applier_error(&dir), None);
+        assert!(!log_path.exists());
+
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(b"[2026-12-31T12:00:00Z] mode=msi ExitCode=1603\r\n");
+        std::fs::write(&log_path, with_bom).unwrap();
+        let taken = super::take_last_update_applier_error(&dir);
+        assert_eq!(
+            taken.as_deref(),
+            Some("[2026-12-31T12:00:00Z] mode=msi ExitCode=1603")
+        );
+        assert!(!log_path.exists());
+        assert_eq!(super::take_last_update_applier_error(&dir), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_curl_redirect_metadata_handles_status_and_effective_url() {
+        assert_eq!(
+            super::parse_curl_redirect_metadata(
+                "200\nhttps://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/tag/v5.2.0\n"
+            ),
+            Some((
+                200,
+                "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/tag/v5.2.0"
+                    .to_string()
+            ))
+        );
+        assert_eq!(
+            super::parse_curl_redirect_metadata(
+                "404\r\nhttps://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest\r\n"
+            ),
+            Some((
+                404,
+                "https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest"
+                    .to_string()
+            ))
+        );
+        assert_eq!(super::parse_curl_redirect_metadata("https://github.com/only-url"), None);
+        assert_eq!(super::parse_curl_redirect_metadata("abc\nhttps://github.com/bad-status"), None);
+        assert_eq!(super::parse_curl_redirect_metadata(""), None);
     }
 }

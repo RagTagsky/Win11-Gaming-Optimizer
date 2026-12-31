@@ -605,12 +605,128 @@ fn is_running_as_system() -> bool {
             .unwrap_or(false)
 }
 
+/// Итог попытки изменить тип запуска службы `WSAIFabricSvc`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WsaiServiceOutcome {
+    Changed,
+    NotInstalled,
+}
+
+/// Разбор Win32-кода при открытии службы: `ERROR_SERVICE_DOES_NOT_EXIST` (1060)
+/// означает, что служба не установлена в данной сборке Windows.
+pub fn wsai_outcome_from_win32_open_error(raw_err: Option<i32>) -> Result<WsaiServiceOutcome, i32> {
+    if raw_err == Some(1060) {
+        Ok(WsaiServiceOutcome::NotInstalled)
+    } else {
+        Err(raw_err.unwrap_or(1))
+    }
+}
+
+/// Формирование честной записи журнала для отключения `WSAIFabricSvc` при применении деблоата.
+pub fn wsai_apply_log_entry(
+    outcome: Result<WsaiServiceOutcome, i32>,
+    lang: AppLanguage,
+) -> ((String, String), bool) {
+    match outcome {
+        Ok(WsaiServiceOutcome::Changed) => (
+            (
+                "info".to_string(),
+                tr(
+                    lang,
+                    "WSAIFabricSvc stopped and set to Disabled.",
+                    "WSAIFabricSvc остановлена и переведена в Disabled.",
+                )
+                .to_string(),
+            ),
+            false,
+        ),
+        Ok(WsaiServiceOutcome::NotInstalled) => (
+            (
+                "info".to_string(),
+                tr(
+                    lang,
+                    "WSAIFabricSvc is not installed on this Windows build; skipped.",
+                    "Служба WSAIFabricSvc не установлена в этой сборке Windows; пропущено.",
+                )
+                .to_string(),
+            ),
+            false,
+        ),
+        Err(code) => (
+            (
+                "warn".to_string(),
+                match lang {
+                    AppLanguage::En => {
+                        format!("WSAIFabricSvc not changed (Win32 error {code}).")
+                    }
+                    AppLanguage::Ru => {
+                        format!("WSAIFabricSvc не изменена (ошибка Win32 {code}).")
+                    }
+                },
+            ),
+            true,
+        ),
+    }
+}
+
+/// Формирование честной записи журнала для отката `WSAIFabricSvc`.
+pub fn wsai_restore_log_entry(
+    outcome: Result<WsaiServiceOutcome, i32>,
+    from_snapshot: bool,
+    lang: AppLanguage,
+) -> ((String, String), bool) {
+    match outcome {
+        Ok(WsaiServiceOutcome::Changed) => {
+            let msg = if from_snapshot {
+                tr(
+                    lang,
+                    "WSAIFabricSvc start type restored from snapshot.",
+                    "Тип запуска WSAIFabricSvc восстановлен из снимка.",
+                )
+            } else {
+                tr(
+                    lang,
+                    "WSAIFabricSvc set to Manual.",
+                    "WSAIFabricSvc переведена в Manual.",
+                )
+            };
+            (("info".to_string(), msg.to_string()), false)
+        }
+        Ok(WsaiServiceOutcome::NotInstalled) => (
+            (
+                "info".to_string(),
+                tr(
+                    lang,
+                    "WSAIFabricSvc is not installed on this Windows build; restore skipped.",
+                    "Служба WSAIFabricSvc не установлена в этой сборке Windows; восстановление пропущено.",
+                )
+                .to_string(),
+            ),
+            false,
+        ),
+        Err(code) => (
+            (
+                "warn".to_string(),
+                match lang {
+                    AppLanguage::En => {
+                        format!("WSAIFabricSvc start type not restored (Win32 error {code}).")
+                    }
+                    AppLanguage::Ru => {
+                        format!("Тип запуска WSAIFabricSvc не восстановлен (ошибка Win32 {code}).")
+                    }
+                },
+            ),
+            true,
+        ),
+    }
+}
+
 /// Останов службы и перевод её в указанный тип запуска.
 ///
-/// Отсутствующая служба (`ERROR_SERVICE_DOES_NOT_EXIST` = 1060) не является
-/// ошибкой: на сборках Windows до 24H2 подсистема просто не установлена.
+/// Отсутствующая служба (`ERROR_SERVICE_DOES_NOT_EXIST` = 1060) возвращает
+/// `Ok(WsaiServiceOutcome::NotInstalled)` вместо ошибки или ложного `Changed`.
 #[cfg(target_os = "windows")]
-fn set_service_start_type(service_name: &str, start_type: u32) -> Result<(), i32> {
+fn set_service_start_type(service_name: &str, start_type: u32) -> Result<WsaiServiceOutcome, i32> {
     let name = win32::to_wide(service_name);
     let scm = unsafe {
         win32::OpenSCManagerW(
@@ -632,10 +748,7 @@ fn set_service_start_type(service_name: &str, start_type: u32) -> Result<(), i32
         unsafe {
             win32::CloseServiceHandle(scm);
         }
-        if err.raw_os_error() == Some(1060) {
-            return Ok(());
-        }
-        return Err(err.raw_os_error().unwrap_or(1));
+        return wsai_outcome_from_win32_open_error(err.raw_os_error());
     }
 
     if start_type == win32::SERVICE_DISABLED {
@@ -673,7 +786,7 @@ fn set_service_start_type(service_name: &str, start_type: u32) -> Result<(), i32
     if ok == 0 {
         Err(err_code)
     } else {
-        Ok(())
+        Ok(WsaiServiceOutcome::Changed)
     }
 }
 
@@ -762,22 +875,20 @@ pub fn parse_debloat_snapshot(raw_json: &str) -> Result<BTreeMap<String, Option<
     Ok(map)
 }
 
-/// План отката: `(цель, значение)`, где `None` означает удаление параметра.
-///
-/// Значения из снимка приоритетнее `default_restore`; снимок может отсутствовать
-/// целиком, если пользователь запускал откат без предварительного сохранения.
-pub fn compute_restore_plan(
+/// План отката с раздельным управлением системным (`HKLM`) и пользовательским (`HKCU`) контурами.
+pub fn compute_converged_restore_plan(
     snapshot: Option<&BTreeMap<String, Option<u32>>>,
-    user_only: bool,
+    restore_system: bool,
+    restore_user: bool,
     is_system: bool,
 ) -> Vec<(&'static DebloatTarget, Option<u32>)> {
     let mut plan: Vec<(&'static DebloatTarget, Option<u32>)> = Vec::new();
 
     for target in DEBLOAT_TARGETS {
-        if is_system && target.scope == RegScope::Hkcu {
+        if !restore_system && target.scope == RegScope::Hklm {
             continue;
         }
-        if user_only && target.scope == RegScope::Hklm {
+        if (!restore_user || is_system) && target.scope == RegScope::Hkcu {
             continue;
         }
 
@@ -790,6 +901,82 @@ pub fn compute_restore_plan(
     }
 
     plan
+}
+
+/// План отката: `(цель, значение)`, где `None` означает удаление параметра.
+///
+/// Значения из снимка приоритетнее `default_restore`; снимок может отсутствовать
+/// целиком, если пользователь запускал откат без предварительного сохранения.
+pub fn compute_restore_plan(
+    snapshot: Option<&BTreeMap<String, Option<u32>>>,
+    user_only: bool,
+    is_system: bool,
+) -> Vec<(&'static DebloatTarget, Option<u32>)> {
+    compute_converged_restore_plan(snapshot, !user_only, true, is_system)
+}
+
+/// Удаляет `Backups\debloat_snapshot.json` ТОЛЬКО если:
+/// - использовался автономный файл снимка (`used_standalone_snap`),
+/// - текущий процесс не работает от имени `SYSTEM` (`!is_system`),
+/// - откат сошёлся к полностью восстановленному состоянию (`allow_delete_snapshot`),
+/// - и не было ни одной ошибки восстановления (`failed == 0`).
+pub fn finalize_debloat_snapshot_file(
+    snap_path: &Path,
+    used_standalone_snap: bool,
+    is_system: bool,
+    allow_delete_snapshot: bool,
+    failed: usize,
+    lang: AppLanguage,
+    log_entries: &mut Vec<(String, String)>,
+) {
+    if !used_standalone_snap || is_system {
+        return;
+    }
+    if failed > 0 {
+        log_entries.push((
+            "warn".into(),
+            tr(
+                lang,
+                "Debloat snapshot kept because some values failed to restore.",
+                "Файл снимка деблоата сохранён, так как не все значения удалось восстановить.",
+            )
+            .to_string(),
+        ));
+        return;
+    }
+    if !allow_delete_snapshot {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "Debloat snapshot preserved because full restore is still pending.",
+                "Файл снимка деблоата сохранён, так как полное восстановление ещё не завершено.",
+            )
+            .to_string(),
+        ));
+        return;
+    }
+    if let Err(e) = std::fs::remove_file(snap_path) {
+        let detail = match lang {
+            AppLanguage::En => {
+                format!("Snapshot file not deleted '{}': {e}", snap_path.display())
+            }
+            AppLanguage::Ru => {
+                format!("Файл снимка не удалён '{}': {e}", snap_path.display())
+            }
+        };
+        log_entries.push(("warn".into(), detail));
+    } else {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "Debloat snapshot file deleted.",
+                "Файл снимка деблоата удалён.",
+            )
+            .to_string(),
+        ));
+    }
 }
 
 /// Чтение `services_whitelist.json` -> `ProtectedServices`.
@@ -1046,29 +1233,13 @@ pub fn apply_windows11_debloat_native(
 
     // Служба подсистемы: отключение только при явном разрешении конфигурации.
     if service_allowed_to_disable(root, WSAI_SERVICE_NAME) {
-        let detail = match set_service_start_type(WSAI_SERVICE_NAME, win32::SERVICE_DISABLED) {
-            Ok(()) => (
-                "info".to_string(),
-                tr(
-                    lang,
-                    "WSAIFabricSvc stopped and set to Disabled.",
-                    "WSAIFabricSvc остановлена и переведена в Disabled.",
-                )
-                .to_string(),
-            ),
-            Err(code) => {
-                failed += 1;
-                let detail = match lang {
-                    AppLanguage::En => {
-                        format!("WSAIFabricSvc not changed (Win32 error {code}).")
-                    }
-                    AppLanguage::Ru => {
-                        format!("WSAIFabricSvc не изменена (ошибка Win32 {code}).")
-                    }
-                };
-                ("warn".to_string(), detail)
-            }
-        };
+        let (detail, svc_failed) = wsai_apply_log_entry(
+            set_service_start_type(WSAI_SERVICE_NAME, win32::SERVICE_DISABLED),
+            lang,
+        );
+        if svc_failed {
+            failed += 1;
+        }
         log_entries.push(detail);
     } else {
         log_entries.push((
@@ -1125,30 +1296,60 @@ pub fn apply_windows11_debloat_native(
     })
 }
 
-/// Откат глубокого деблоата Windows 11
-/// (аналог `Restore-Windows11DebloatOptimizations` в PowerShell).
-///
-/// Читает `Backups\debloat_snapshot.json`, восстанавливает исходные DWORD
-/// (или удаляет параметры, которых не было), снимает политики Edge,
-/// возвращает `WSAIFabricSvc` в исходный тип запуска и включает аудит входов.
-#[cfg(target_os = "windows")]
-pub fn restore_windows11_debloat_native(
-    root: &Path,
-    lang: AppLanguage,
-) -> Result<ActionResult, String> {
-    restore_windows11_debloat_scoped_native(root, false, lang)
+#[cfg(any(target_os = "windows", test))]
+trait DebloatRestoreOps {
+    fn write_reg_dword(&self, scope: RegScope, subkey: &str, name: &str, val: u32) -> Result<(), i32>;
+    fn delete_reg_value(&self, scope: RegScope, subkey: &str, name: &str) -> Result<(), i32>;
+    fn service_is_installed(&self, service_name: &str) -> bool;
+    fn set_service_start_type(
+        &self,
+        service_name: &str,
+        start_type: u32,
+    ) -> Result<WsaiServiceOutcome, i32>;
+    fn restore_logon_audit(&self);
 }
 
-/// Откат глубокого деблоата Windows 11 с выбором области:
-/// при `user_only == true` восстанавливаются только параметры `HKCU` и
-/// пропускаются операции уровня администратора (`HKLM` Edge, `WSAIFabricSvc`, `auditpol`).
 #[cfg(target_os = "windows")]
-pub fn restore_windows11_debloat_scoped_native(
+struct RealDebloatRestoreOps;
+
+#[cfg(target_os = "windows")]
+impl DebloatRestoreOps for RealDebloatRestoreOps {
+    fn write_reg_dword(&self, scope: RegScope, subkey: &str, name: &str, val: u32) -> Result<(), i32> {
+        write_reg_dword(scope, subkey, name, val)
+    }
+
+    fn delete_reg_value(&self, scope: RegScope, subkey: &str, name: &str) -> Result<(), i32> {
+        delete_reg_value(scope, subkey, name)
+    }
+
+    fn service_is_installed(&self, service_name: &str) -> bool {
+        service_is_installed(service_name)
+    }
+
+    fn set_service_start_type(
+        &self,
+        service_name: &str,
+        start_type: u32,
+    ) -> Result<WsaiServiceOutcome, i32> {
+        set_service_start_type(service_name, start_type)
+    }
+
+    fn restore_logon_audit(&self) {
+        run_auditpol(&["/set", "/subcategory:Logon", "/success:enable", "/failure:enable"]);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn restore_windows11_debloat_converged_inner(
     root: &Path,
-    user_only: bool,
+    restore_system: bool,
+    restore_user: bool,
+    allow_delete_snapshot: bool,
+    is_system: bool,
     lang: AppLanguage,
+    ops: &dyn DebloatRestoreOps,
 ) -> Result<ActionResult, String> {
-    let is_system = is_running_as_system();
+    const DEMAND_START_CODE: u32 = 3;
     let snap_path = debloat_snapshot_path(root);
 
     let mut log_entries: Vec<(String, String)> = Vec::new();
@@ -1188,13 +1389,18 @@ pub fn restore_windows11_debloat_scoped_native(
     }
 
     // Реестр: восстановление значений из снимка или удаление параметров.
-    let plan = compute_restore_plan(snapshot.as_ref(), user_only, is_system);
+    let plan = compute_converged_restore_plan(
+        snapshot.as_ref(),
+        restore_system,
+        restore_user,
+        is_system,
+    );
     let mut restored = 0usize;
     let mut removed = 0usize;
     let mut failed = 0usize;
     for (target, value) in plan {
         match value {
-            Some(dword) => match write_reg_dword(target.scope, target.subkey, target.value_name, dword) {
+            Some(dword) => match ops.write_reg_dword(target.scope, target.subkey, target.value_name, dword) {
                 Ok(()) => restored += 1,
                 Err(code) => {
                     failed += 1;
@@ -1211,7 +1417,7 @@ pub fn restore_windows11_debloat_scoped_native(
                     log_entries.push(("warn".into(), detail));
                 }
             },
-            None => match delete_reg_value(target.scope, target.subkey, target.value_name) {
+            None => match ops.delete_reg_value(target.scope, target.subkey, target.value_name) {
                 Ok(()) => removed += 1,
                 Err(code) => {
                     failed += 1;
@@ -1240,11 +1446,23 @@ pub fn restore_windows11_debloat_scoped_native(
     };
     log_entries.push(("info".into(), registry_summary));
 
-    if !user_only {
+    if !restore_user || is_system {
+        log_entries.push((
+            "info".into(),
+            tr(
+                lang,
+                "HKCU debloat targets skipped (System-only scope or SYSTEM account).",
+                "Цели HKCU деблоата пропущены (контур System или учётная запись SYSTEM).",
+            )
+            .to_string(),
+        ));
+    }
+
+    if restore_system {
         // Политики Microsoft Edge снимаются полностью.
         for value_name in [EDGE_STARTUP_BOOST_VALUE, EDGE_BACKGROUND_MODE_VALUE] {
             if let Err(code) =
-                delete_reg_value(RegScope::Hklm, EDGE_RECOMMENDED_SUBKEY, value_name)
+                ops.delete_reg_value(RegScope::Hklm, EDGE_RECOMMENDED_SUBKEY, value_name)
             {
                 failed += 1;
                 let detail = match lang {
@@ -1273,38 +1491,20 @@ pub fn restore_windows11_debloat_scoped_native(
             .as_ref()
             .and_then(|map| map.get(WSAI_SNAPSHOT_KEY))
             .and_then(|value| *value);
-        let (desired_start, ok_en, ok_ru) = match wsai_start {
-            Some(start) => (
-                start,
-                "WSAIFabricSvc start type restored from snapshot.",
-                "Тип запуска WSAIFabricSvc восстановлен из снимка.",
-            ),
-            None => (
-                win32::SERVICE_DEMAND_START,
-                "WSAIFabricSvc set to Manual.",
-                "WSAIFabricSvc переведена в Manual.",
-            ),
+        let desired_start = wsai_start.unwrap_or(DEMAND_START_CODE);
+        let outcome = if wsai_start.is_some() || ops.service_is_installed(WSAI_SERVICE_NAME) {
+            ops.set_service_start_type(WSAI_SERVICE_NAME, desired_start)
+        } else {
+            Ok(WsaiServiceOutcome::NotInstalled)
         };
-        if wsai_start.is_some() || service_is_installed(WSAI_SERVICE_NAME) {
-            match set_service_start_type(WSAI_SERVICE_NAME, desired_start) {
-                Ok(()) => log_entries.push(("info".into(), tr(lang, ok_en, ok_ru).to_string())),
-                Err(code) => {
-                    failed += 1;
-                    let detail = match lang {
-                        AppLanguage::En => {
-                            format!("WSAIFabricSvc start type not restored (Win32 error {code}).")
-                        }
-                        AppLanguage::Ru => format!(
-                            "Тип запуска WSAIFabricSvc не восстановлен (ошибка Win32 {code})."
-                        ),
-                    };
-                    log_entries.push(("warn".into(), detail));
-                }
-            }
+        let (entry, svc_failed) = wsai_restore_log_entry(outcome, wsai_start.is_some(), lang);
+        if svc_failed {
+            failed += 1;
         }
+        log_entries.push(entry);
 
         // Аудит входов в систему возвращается в исходное состояние.
-        run_auditpol(&["/set", "/subcategory:Logon", "/success:enable", "/failure:enable"]);
+        ops.restore_logon_audit();
         log_entries.push((
             "info".into(),
             tr(
@@ -1326,40 +1526,15 @@ pub fn restore_windows11_debloat_scoped_native(
         ));
     }
 
-    // Самоснимаемый файл удаляется, только вне SYSTEM и при отсутствии ошибок восстановления.
-    if used_standalone_snap && !is_system {
-        if failed > 0 {
-            log_entries.push((
-                "warn".into(),
-                tr(
-                    lang,
-                    "Debloat snapshot kept because some values failed to restore.",
-                    "Файл снимка деблоата сохранён, так как не все значения удалось восстановить.",
-                )
-                .to_string(),
-            ));
-        } else if let Err(e) = std::fs::remove_file(&snap_path) {
-            let detail = match lang {
-                AppLanguage::En => {
-                    format!("Snapshot file not deleted '{}': {e}", snap_path.display())
-                }
-                AppLanguage::Ru => {
-                    format!("Файл снимка не удалён '{}': {e}", snap_path.display())
-                }
-            };
-            log_entries.push(("warn".into(), detail));
-        } else {
-            log_entries.push((
-                "info".into(),
-                tr(
-                    lang,
-                    "Debloat snapshot file deleted.",
-                    "Файл снимка деблоата удалён.",
-                )
-                .to_string(),
-            ));
-        }
-    }
+    finalize_debloat_snapshot_file(
+        &snap_path,
+        used_standalone_snap,
+        is_system,
+        allow_delete_snapshot,
+        failed,
+        lang,
+        &mut log_entries,
+    );
 
     let success = failed == 0;
     let (level, message) = if success {
@@ -1393,6 +1568,56 @@ pub fn restore_windows11_debloat_scoped_native(
     })
 }
 
+/// Откат глубокого деблоата Windows 11
+/// (аналог `Restore-Windows11DebloatOptimizations` в PowerShell).
+///
+/// Читает `Backups\debloat_snapshot.json`, восстанавливает исходные DWORD
+/// (или удаляет параметры, которых не было), снимает политики Edge,
+/// возвращает `WSAIFabricSvc` в исходный тип запуска и включает аудит входов.
+#[cfg(target_os = "windows")]
+pub fn restore_windows11_debloat_native(
+    root: &Path,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    restore_windows11_debloat_scoped_native(root, false, lang)
+}
+
+/// Конвергентный откат глубокого деблоата Windows 11 с раздельным управлением
+/// системным и пользовательским контурами и удалением `debloat_snapshot.json`
+/// строго при `allow_delete_snapshot && !is_system && failed == 0`.
+#[cfg(target_os = "windows")]
+pub fn restore_windows11_debloat_converged_native(
+    root: &Path,
+    restore_system: bool,
+    restore_user: bool,
+    allow_delete_snapshot: bool,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    let is_system = is_running_as_system();
+    restore_windows11_debloat_converged_inner(
+        root,
+        restore_system,
+        restore_user,
+        allow_delete_snapshot,
+        is_system,
+        lang,
+        &RealDebloatRestoreOps,
+    )
+}
+
+/// Откат глубокого деблоата Windows 11 с выбором области:
+/// при `user_only == true` восстанавливаются только параметры `HKCU`,
+/// пропускаются операции уровня администратора (`HKLM` Edge, `WSAIFabricSvc`, `auditpol`),
+/// а файл снимка `debloat_snapshot.json` сохраняется до системного отката.
+#[cfg(target_os = "windows")]
+pub fn restore_windows11_debloat_scoped_native(
+    root: &Path,
+    user_only: bool,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    restore_windows11_debloat_converged_native(root, !user_only, true, !user_only, lang)
+}
+
 /// Кросс-платформенная заглушка: реестр и SCM доступны только в Windows.
 #[cfg(not(target_os = "windows"))]
 pub fn apply_windows11_debloat_native(
@@ -1409,9 +1634,11 @@ pub fn apply_windows11_debloat_native(
 
 /// Кросс-платформенная заглушка: реестр и SCM доступны только в Windows.
 #[cfg(not(target_os = "windows"))]
-pub fn restore_windows11_debloat_scoped_native(
+pub fn restore_windows11_debloat_converged_native(
     _root: &Path,
-    _user_only: bool,
+    _restore_system: bool,
+    _restore_user: bool,
+    _allow_delete_snapshot: bool,
     lang: AppLanguage,
 ) -> Result<ActionResult, String> {
     Err(tr(
@@ -1420,6 +1647,16 @@ pub fn restore_windows11_debloat_scoped_native(
         "Откат деблоата Windows 11 доступен только в Windows.",
     )
     .to_string())
+}
+
+/// Кросс-платформенная заглушка: реестр и SCM доступны только в Windows.
+#[cfg(not(target_os = "windows"))]
+pub fn restore_windows11_debloat_scoped_native(
+    root: &Path,
+    user_only: bool,
+    lang: AppLanguage,
+) -> Result<ActionResult, String> {
+    restore_windows11_debloat_converged_native(root, !user_only, true, !user_only, lang)
 }
 
 /// Кросс-платформенная заглушка: реестр и SCM доступны только в Windows.
@@ -1695,5 +1932,244 @@ mod tests {
         assert!(!service_allowed_to_disable(&dir, "RpcSs"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct MockDebloatOps {
+        fail_hklm: bool,
+        wsai_installed: bool,
+        wsai_outcome: Result<WsaiServiceOutcome, i32>,
+        written: std::sync::Mutex<Vec<(RegScope, &'static str, u32)>>,
+        deleted: std::sync::Mutex<Vec<(RegScope, &'static str)>>,
+        audit_restored: std::sync::atomic::AtomicBool,
+    }
+
+    impl MockDebloatOps {
+        fn new() -> Self {
+            Self {
+                fail_hklm: false,
+                wsai_installed: false,
+                wsai_outcome: Ok(WsaiServiceOutcome::NotInstalled),
+                written: std::sync::Mutex::new(Vec::new()),
+                deleted: std::sync::Mutex::new(Vec::new()),
+                audit_restored: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl DebloatRestoreOps for MockDebloatOps {
+        fn write_reg_dword(
+            &self,
+            scope: RegScope,
+            _subkey: &str,
+            name: &str,
+            val: u32,
+        ) -> Result<(), i32> {
+            if self.fail_hklm && scope == RegScope::Hklm {
+                return Err(5);
+            }
+            let static_name = DEBLOAT_TARGETS
+                .iter()
+                .find(|t| t.value_name == name)
+                .map(|t| t.value_name)
+                .unwrap_or("unknown");
+            self.written.lock().unwrap().push((scope, static_name, val));
+            Ok(())
+        }
+
+        fn delete_reg_value(&self, scope: RegScope, _subkey: &str, name: &str) -> Result<(), i32> {
+            if self.fail_hklm && scope == RegScope::Hklm {
+                return Err(5);
+            }
+            let static_name = match name {
+                EDGE_STARTUP_BOOST_VALUE => EDGE_STARTUP_BOOST_VALUE,
+                EDGE_BACKGROUND_MODE_VALUE => EDGE_BACKGROUND_MODE_VALUE,
+                other => DEBLOAT_TARGETS
+                    .iter()
+                    .find(|t| t.value_name == other)
+                    .map(|t| t.value_name)
+                    .unwrap_or("unknown"),
+            };
+            self.deleted.lock().unwrap().push((scope, static_name));
+            Ok(())
+        }
+
+        fn service_is_installed(&self, _service_name: &str) -> bool {
+            self.wsai_installed
+        }
+
+        fn set_service_start_type(
+            &self,
+            _service_name: &str,
+            _start_type: u32,
+        ) -> Result<WsaiServiceOutcome, i32> {
+            self.wsai_outcome
+        }
+
+        fn restore_logon_audit(&self) {
+            self.audit_restored
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn test_converged_debloat_snapshot_preservation_and_deletion_temp_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_debloat_converged_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let snap_path = debloat_snapshot_path(&dir);
+
+        let mut snapshot: BTreeMap<String, Option<u32>> = BTreeMap::new();
+        snapshot.insert("GameDVR_Enabled".to_string(), Some(1));
+        snapshot.insert("AllowGameDVR".to_string(), Some(1));
+        write_json_no_bom(&snap_path, &snapshot).expect("write test snapshot");
+
+        // 1. user_only / pending system (allow_delete_snapshot = false) MUST preserve snapshot.
+        let mock_user = MockDebloatOps::new();
+        let res_user = restore_windows11_debloat_converged_inner(
+            &dir,
+            false,
+            true,
+            false,
+            false,
+            AppLanguage::En,
+            &mock_user,
+        )
+        .expect("user-only restore succeeds");
+        assert!(res_user.success);
+        assert!(
+            snap_path.exists(),
+            "debloat_snapshot.json must be preserved when system restore is pending"
+        );
+        assert!(mock_user
+            .written
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(s, _, _)| *s == RegScope::Hkcu));
+        assert!(!mock_user
+            .audit_restored
+            .load(std::sync::atomic::Ordering::SeqCst));
+
+        // 2. System-only with pending user (allow_delete_snapshot = false) MUST preserve snapshot & skip HKCU.
+        let mock_sys_pending = MockDebloatOps::new();
+        let res_sys_pending = restore_windows11_debloat_converged_inner(
+            &dir,
+            true,
+            false,
+            false,
+            false,
+            AppLanguage::En,
+            &mock_sys_pending,
+        )
+        .expect("system-only restore succeeds");
+        assert!(res_sys_pending.success);
+        assert!(
+            snap_path.exists(),
+            "debloat_snapshot.json must be preserved while user restore is pending"
+        );
+        assert!(mock_sys_pending
+            .written
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(s, _, _)| *s == RegScope::Hklm));
+
+        // 3. failed > 0 even when allow_delete_snapshot = true MUST preserve snapshot.
+        let mut mock_fail = MockDebloatOps::new();
+        mock_fail.fail_hklm = true;
+        let res_fail = restore_windows11_debloat_converged_inner(
+            &dir,
+            true,
+            true,
+            true,
+            false,
+            AppLanguage::En,
+            &mock_fail,
+        )
+        .expect("failing restore returns Ok(ActionResult)");
+        assert!(!res_fail.success);
+        assert!(
+            snap_path.exists(),
+            "debloat_snapshot.json must be preserved when failed > 0"
+        );
+
+        // 4. SYSTEM account with allow_delete_snapshot = true MUST preserve snapshot.
+        let mock_system_acct = MockDebloatOps::new();
+        let res_sys_acct = restore_windows11_debloat_converged_inner(
+            &dir,
+            true,
+            true,
+            true,
+            true,
+            AppLanguage::En,
+            &mock_system_acct,
+        )
+        .expect("SYSTEM restore succeeds");
+        assert!(res_sys_acct.success);
+        assert!(
+            snap_path.exists(),
+            "debloat_snapshot.json must be preserved under SYSTEM account"
+        );
+
+        // 5. Converged Restored (allow_delete_snapshot = true, !is_system, failed == 0) MUST delete snapshot.
+        let mock_done = MockDebloatOps::new();
+        let res_done = restore_windows11_debloat_converged_inner(
+            &dir,
+            true,
+            true,
+            true,
+            false,
+            AppLanguage::En,
+            &mock_done,
+        )
+        .expect("converged restore succeeds");
+        assert!(res_done.success);
+        assert!(
+            !snap_path.exists(),
+            "debloat_snapshot.json must be deleted once converged to Restored with failed == 0"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wsai_service_outcome_and_honest_logs() {
+        assert_eq!(
+            wsai_outcome_from_win32_open_error(Some(1060)),
+            Ok(WsaiServiceOutcome::NotInstalled)
+        );
+        assert_eq!(wsai_outcome_from_win32_open_error(Some(5)), Err(5));
+
+        for lang in [AppLanguage::En, AppLanguage::Ru] {
+            let ((lvl_apply, msg_apply), failed_apply) =
+                wsai_apply_log_entry(Ok(WsaiServiceOutcome::NotInstalled), lang);
+            assert_eq!(lvl_apply, "info");
+            assert!(!failed_apply);
+            assert!(!msg_apply.contains("Disabled"));
+            assert!(!msg_apply.contains("остановлена"));
+
+            let ((lvl_restore, msg_restore), failed_restore) =
+                wsai_restore_log_entry(Ok(WsaiServiceOutcome::NotInstalled), true, lang);
+            assert_eq!(lvl_restore, "info");
+            assert!(!failed_restore);
+            assert!(!msg_restore.contains("restored from snapshot"));
+            assert!(!msg_restore.contains("восстановлен из снимка"));
+
+            let ((lvl_chg, msg_chg), failed_chg) =
+                wsai_restore_log_entry(Ok(WsaiServiceOutcome::Changed), true, lang);
+            assert_eq!(lvl_chg, "info");
+            assert!(!failed_chg);
+            assert!(
+                msg_chg.contains("restored from snapshot")
+                    || msg_chg.contains("восстановлен из снимка")
+            );
+
+            let ((lvl_err, _), failed_err) = wsai_apply_log_entry(Err(5), lang);
+            assert_eq!(lvl_err, "warn");
+            assert!(failed_err);
+        }
     }
 }

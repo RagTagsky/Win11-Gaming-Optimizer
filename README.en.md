@@ -4,8 +4,9 @@
 
 # Ultra Gaming Mode
 
-**Native Rust + Slint frame-pacing, DPC latency, and kernel scheduler optimizer for Windows 11 & 10.**  
-Zero WebView2, zero DWM glass/blur overhead, `0%` background polling in tray, bilingual **RU / EN** UI, transparent **Dry-Run Change Preview**, 100% reversible via JSON snapshots and a crash-proof `HKLM\RunOnce` + `SYSTEM` watchdog, with built-in **Zapret / WinDivert** DPI protection and full **FACEIT, Vanguard, EAC & VAC** safety.
+**Pure native Rust + Slint 1.19.0 frame-pacing, DPC latency, and kernel scheduler optimizer for Windows 11 & 10.**  
+One button → reboot → maximum FPS, flat 1% lows & minimal input lag. One button → reboot → Windows back to stock.  
+Zero WebView2, zero DWM glass/blur, zero runtime PowerShell/WMI, `0%` idle background polling in tray, bilingual **RU / EN** UI, 100% reversible via `Backups\active_state.json` and an elevated `UltraGamingMode_Watchdog` (`HighestAvailable`), protecting **Windows Hello PIN**, **Zapret / WinDivert**, and **FACEIT, Vanguard, EAC & BattlEye**.
 
 [![Release](https://img.shields.io/github/v/release/RagTagsky/Win11-Gaming-Optimizer?style=flat-square&label=Release&color=2563eb&labelColor=0c0f14)](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/RagTagsky/Win11-Gaming-Optimizer/ci.yml?branch=main&style=flat-square&label=CI%20Build&color=10b981&labelColor=0c0f14)](https://github.com/RagTagsky/Win11-Gaming-Optimizer/actions/workflows/ci.yml)
@@ -41,23 +42,21 @@ if ($actual -eq $expected.ToLower()) { Start-Process "$env:TEMP\UltraGamingMode.
 ```
 
 Or download directly from [**GitHub Releases**](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest):
-- **`UltraGamingMode.exe`** — single-file portable executable (100% pure native Rust + Win32 FFI engine; zero PowerShell or WMI runtime dependency).
+- **`UltraGamingMode.exe`** — single-file portable executable (100% pure native Rust + Win32/NTAPI engine; zero PowerShell or WMI runtime dependency).
 - **`UltraGamingMode-Setup.exe`** / **`UltraGamingMode.msi`** — native NSIS and WiX installers.
-- **Zero-Elevation Preview (`--demo-mode`):** Run `UltraGamingMode.exe --demo-mode` (or `--demo-mode --lang=en`) to explore the full UI, Dry-Run tab, and themes safely without UAC prompts or touching host settings.
+- **Zero-Elevation Preview (`--demo-mode`):** Run `UltraGamingMode.exe --demo-mode` (or `--demo-mode --lang=en`) to explore the 5-tab UI, Mini HUD, and themes safely without UAC prompts or touching host settings.
 - **Winget / Scoop (`TODO`):** Manifest templates live in [`packaging/`](packaging/README.md); upstream submissions to `ScoopInstaller/Extras` and `microsoft/winget-pkgs` are queued pending upstream PR review.
 
 ---
 
 ## ⚡ Why Ultra Gaming Mode?
 
-- **Pure Native Rust + Slint 1.19 (Zero WebView2, Zero Glass Overhead):** ~15 MB standalone binary rendered with strictly opaque surfaces (no `Mica` / `Acrylic` DWM blur) and `0.0%` background CPU polling when minimized to the system tray.
-- **Bilingual `RU / EN` UI with Auto-Detection:** Defaults to Russian on RU/CIS Windows locales and English everywhere else, with an instant `RU / EN` titlebar toggle, Settings selector, and `--lang=ru|en` CLI override.
-- **Dry-Run Preview Tab & About / Integrity Modal:** Inspect every service, background process, registry tweak, protection boundary, and rollback mechanism tailored to your hardware *before* applying Gaming Mode.
-- **100% Reversible & Crash-Proof (`HKLM\RunOnce` + `SYSTEM` Watchdog):** Captures a complete JSON state snapshot (`Backups\active_state.json`) before touching a single service or registry value. Even after a power outage or BSOD, Windows automatically restores stock settings on next boot/logon.
-- **Tactical `Mini HUD` (`388×248`) & Live `RAM / Standby` Bar:** Instant `F10` compact mode, `0.500 ms` system timer lock (`NtSetTimerResolution`), and 1-click kernel `Standby List` purge (`NtSetSystemInformation`).
-- **One-Click `Copy Report` for Discord & Reddit:** Copies a clean anonymized Markdown session summary (OS, CPU, GPU, cleared Standby RAM, timer resolution, duration, and Watchdog status — automatically redacting usernames and user paths).
-- **Ironclad 95-Service Whitelist & DPI Bypass Protection:** Protects **Zapret / WinDivert / `winws` / `winws2`** (preserving `RFC 1323 TCP Timestamps`), anti-cheat services, microphone permissions (`camsvc`), `PrtSc` Snipping Tool (`CaptureService`, `cbdhsvc`), `1000–8000 Hz` mice, and iPhone USB tethering.
-- **Hardware-Aware Auto-Adaptation:** Detects CPU topology (core unparking + `Low-Core Guard`), discrete GPU (`MSI Mode` + AMD `ULPS/DXNAVI` + NVIDIA `Per-Core DPC` + HDR/OBS-safe `Flip Model`), `8 GB Low-RAM Guard`, and mechanical `HDD` thrash protection.
+- **One-Button Philosophy:** One click on **Enable Gaming Mode** → reboot → clean gaming session with max FPS, flat 1% lows, and minimal input lag. One click on **Restore Normal Mode** → reboot → Windows back to stock.
+- **Pure Native Rust + Slint 1.19.0 (`0%` Idle Tray Polling):** Zero WebView2, zero Electron, zero runtime PowerShell/WMI, and strictly opaque rendering (`alpha == 255`, no `Mica`/`Acrylic` DWM blur). Memory polling stops completely (`0.0%` CPU) when hidden in tray, minimized, or off the Overview tab.
+- **Clean 5-Tab UI & `Mini HUD` (`388×248`):** Overview, Processes, Services, Settings, and Maintenance — plus `F10` compact `Mini HUD`, auto-detected **RU / EN** UI, `0.500 ms` timer lock (`NtSetTimerResolution`), 1-click kernel `Standby List` purge (`NtSetSystemInformation`), and **Copy Session Report** in the About & Integrity modal (anonymized Markdown summary for Discord/Reddit).
+- **Silent Reboot Optimizations Inside One Button:** Native **AMD ADLX** (`amdadlx64.dll` via `LOAD_LIBRARY_SEARCH_SYSTEM32`: Anti-Lag ON, Chill/FRTC/MLAA OFF, discrete RDNA Min Clock floor `Max - 150 MHz`), **NVIDIA PowerMizer** (`Prefer Maximum Performance` + `Per-Core DPC` + HAGS), per-game `DirectX\UserGpuPreferences` (`GpuPreference=2;`), `Flip + VRR` with native MPO, DWM transparency & GameBar/GameDVR hook suppression, 14-app VRAM hog startup preset, non-Core-0 **PCIe IRQ Affinity** (`DevicePolicy=4` for GPU, USB xHCI, NIC, NVMe), USB 8K power tuning, NVMe APST `0 ms`, `>= 32 GB` Memory Compression guard, and low-latency NIC tuning.
+- **100% Reversible & Crash-Proof Convergence:** Snapshots original state into `Backups\active_state.json` and `Backups\debloat_snapshot.json` plus a best-effort Windows System Restore Point (`srclient.dll`) before any mutation, then arms the elevated interactive `UltraGamingMode_Watchdog` (`HighestAvailable`, `--watchdog-boot`) with `HKLM\...\RunOnce` fallback (`--boot-gaming`). Converged `System + User` restore and corrupt-state backup/recovery (`active_state.corrupt.bak`) guarantee clean recovery even after power loss.
+- **Unbreakable Safety Guards:** 100 protected services and 54 target processes (+ immutable OS core guards) protect **Windows Hello PIN** (`NgcSvc`, `NgcCtnrSvc`, `WbioSrvc`, `wlidsvc`, `CredentialEnrollmentManagerUserSvc`, `TextInputManagementService`), **Zapret / WinDivert** (`zapret`, `WinDivert`, `WinDivert14`, `winws`, `winws2` + `RFC 1323 TCP Timestamps`), anti-cheats (`FACEIT`, `vgk`/`vgc` with `VBS/HVCI` guard, `EasyAntiCheat`, `BattlEye`), `obs64`, `audiodg`, `steamwebhelper`, `NVDisplay.Container`, and `UltraGamingMode`.
 
 ---
 
@@ -66,25 +65,23 @@ Or download directly from [**GitHub Releases**](https://github.com/RagTagsky/Win
 | Feature | **Ultra Gaming Mode** | **Chris Titus WinUtil** | **AtlasOS / Custom ISOs** | **Electron / WebView2 Tweakers** |
 |:---|:---:|:---:|:---:|:---:|
 | **Fresh Windows Reinstall Needed** | No | No | Requires clean OS install / Playbook | No |
-| **Crash-Proof Auto-Rollback** | **Yes (`JSON` + `HKLM\RunOnce` + `SYSTEM`)** | No (manual restore points) | No (permanent component removal) | Rare / partial |
-| **GUI Footprint & Tray Overhead** | **Native Rust+Slint (`0%` tray CPU)** | PowerShell Runspace GUI | No live controller | `180–450 MB` RAM (Chromium) |
-| **Dry-Run Preview Before Applying** | **Built-in (Hardware-Aware Tab)** | Partial | Manual Playbook review | Rare |
-| **`Zapret` / `WinDivert` Protection** | **Built-in + preserves TCP Timestamps** | No | No | No |
+| **Crash-Proof Auto-Rollback** | **Yes (`active_state.json` + `HighestAvailable` + `RunOnce`)** | No (manual restore points) | No (permanent component removal) | Rare / partial |
+| **Engine & Tray Overhead** | **Native Rust + Slint 1.19 (`0%` tray CPU, zero PS/WMI)** | PowerShell Runspace GUI | No live controller | `180–450 MB` RAM (Chromium) |
+| **Silent Hardware Pipeline (`ADLX`, `IRQ`, `NVMe`, `NIC`)** | **Built into 1 button with full rollback** | Limited | Static one-way tweaks | Often partial / irreversible |
+| **`Zapret` / `WinDivert` & `Windows Hello PIN` Safety** | **Built-in + preserves `RFC 1323 Timestamps`** | No | Risk of breaking OS services | Rare |
 | **Live `0.500 ms` Timer & `Standby RAM` Bar** | **Built-in (Win32 / NTAPI)** | No | External tools required | Often bundles 3rd-party `.exe` |
-| **FACEIT / Vanguard / EAC Compatibility** | **100% (95-service whitelist + IFEO)** | Depends on selected tweaks | Frequent Vanguard / VBS issues | Varies |
+| **FACEIT / Vanguard / EAC Compatibility** | **100% (100-service whitelist + VBS/HVCI + IFEO)** | Depends on selected tweaks | Frequent Vanguard / VBS issues | Varies |
 | **Open Source, SHA-256 & Provenance** | **MIT + GitHub Attestation + SHA-256** | MIT | Open Playbooks | Frequently closed-source |
 
 ---
 
-## 🎨 Tactical HUD, `Mini HUD`, 8 Themes & Dry-Run Preview
+## 🎨 5-Tab Interface, `Mini HUD` & 8 Opaque Themes
 
-Includes **8 opaque themes** (5 dark + 3 light) with instant DWM border synchronization, plus an optional **Tactical HUD** geometry mode (`4px` corners, corner brackets, zero shadow blur, and `Cascadia Code` readouts).
+Includes **8 strictly opaque themes** (`alpha == 255`: 5 dark — *Dark Classic*, *OLED Obsidian*, *Tactical Emerald*, *Calm Graphite*, *Midnight Violet*; and 3 light — *Light Classic*, *Daylight Warm*, *Frost Slate*) with DWM border synchronization, plus optional **Tactical HUD** geometry (`4px` corners, corner brackets, zero shadow blur, and `Cascadia Code` readouts).
 
 | Full Window (`960×680`, Tactical HUD Mode) | Compact `Mini HUD` (`388×248`, `F10`) |
 |:---:|:---:|
-| <img src="assets/screenshots/hero-dashboard.png" width="540" alt="Ultra Gaming Mode Dashboard" /> | <img src="assets/screenshots/mini-hud.png" width="320" alt="Compact Mini HUD 388x248" /> |
-
-<!-- TODO: add v4.3.0 --demo-mode screenshots for English UI, Dry-Run Preview tab, About modal, and additional themes -->
+| <img src="assets/screenshots/hero-dashboard.png" width="540" alt="Ultra Gaming Mode Overview" /> | <img src="assets/screenshots/mini-hud.png" width="320" alt="Compact Mini HUD 388x248" /> |
 
 ---
 
@@ -99,8 +96,6 @@ Captured with the **Source 2** engine profiler across an identical 121-second 5v
 | **`Frame Boundary` (`1s max P95` Sync)** | `5.78 ms` | **`3.67 ms`** | **`-2.11 ms (-36.5%)`** | Eliminates CPU thread synchronization stalls |
 | **`Client Rendering` (`1s max P95`)** | `6.27 ms` | **`4.04 ms`** | **`-2.23 ms (-35.6%)`** | Smoother draw submission in heavy utility/smokes |
 | **`Networking` (`Active P99`)** | `0.57 ms` | **`0.45 ms`** | **`-0.12 ms (-21.1%)`** | Faster packet processing via Winsock AFD & RSS |
-
-<!-- TODO: add CapFrameX / PresentMon / LatencyMon 1% Low and 0.1% Low chart screenshots (or submit yours via the Benchmark Result issue form) -->
 
 <details>
 <summary><b>📈 Expand full 15-metric Source 2 table & Low-End Rig analysis (8 GB RAM + HDD)</b></summary>
@@ -120,9 +115,9 @@ Captured with the **Source 2** engine profiler across an identical 121-second 5v
 | **`Server Simulation` (`1s max P95`)** | `3.53 ms` | `3.33 ms` | `-0.20 ms (-5.7%)` |
 | **`Panorama UI` (`PanoramaTextPango P99`)** | `0.43 ms` | `0.24 ms` | `-0.19 ms (-44.2%)` |
 
-#### Budget Hardware Impact (`Intel Core i3-2100 2C/4T · RX 570 · 8 GB DDR3 · 1 TB HDD`)
+#### Budget Hardware & Low-RAM Guard (`Intel Core i3-2100 2C/4T · RX 570 · 8 GB DDR3 · 1 TB HDD`)
 - **Mechanical HDD 100% Active Time Eliminated:** halting `SysMain`, `WSearch`, `ScheduledDefrag`, and background scans drops idle disk active time from `100%` to **`0–2%`**.
-- **59% Idle RAM Reduction (`Low-RAM Guard`):** idle memory usage drops from **`~5.4 GB` to `~2.2 GB`**, freeing **`~5.8 GB`** of physical RAM for games.
+- **Low-RAM Guard (`<= 8 GB` / `<= 8.5 GiB`):** `LowRamProfile` automatically keeps `MemoryCompression` and `DisablePagingExecutive` safe on 8 GB rigs while halting non-essential services and background hogs (`CPMINCORES 100` + `PROCTHROTTLEMIN 100` `Low-Core Guard` prevents CPU downclocking).
 
 </details>
 
@@ -132,72 +127,69 @@ Captured with the **Source 2** engine profiler across an identical 121-second 5v
 
 1. **100% Safe for Anti-Cheats (FACEIT AC, Riot Vanguard, EasyAntiCheat, BattlEye, VAC):**
    - Never injects DLLs, never reads/writes game process memory, never installs custom kernel drivers, and never intercepts game packets.
-   - Game priorities use standard documented Windows `Image File Execution Options\...\PerfOptions` registry keys, and all anti-cheat services are locked inside the immutable whitelist.
-2. **Zero Telemetry & Zero Silent Network Calls:**
-   - The only network call is checking `api.github.com/repos/RagTagsky/Win11-Gaming-Optimizer/releases/latest` for updates (strictly enforcing `github.com` host validation and `SHA-256` verification before running any update).
-3. **Verify Checksums & GitHub Build Provenance Attestation (`v4.3.0+`):**
+   - Game priorities for 15 titles use documented Windows `Image File Execution Options\...\PerfOptions` keys, anti-cheat services (`FACEIT`, `vgk`, `vgc`, `EasyAntiCheat`, `BEService`) stay locked in the immutable whitelist, and `VBS / HVCI` is automatically preserved whenever `vgk`/`vgc` or `FACEIT` is detected.
+2. **Windows Hello PIN, Zapret DPI & Media App Protection:**
+   - **Windows Hello PIN** services (`NgcSvc`, `NgcCtnrSvc`, `WbioSrvc`, `wlidsvc`, `CredentialEnrollmentManagerUserSvc`, `TextInputManagementService`) are protected at both code and config levels.
+   - **Zapret / WinDivert** (`zapret`, `WinDivert`, `WinDivert14`, `winws`, `winws2`) and `RFC 1323 TCP Timestamps` are automatically preserved; `obs64`, `audiodg`, `steamwebhelper`, `NVDisplay.Container`, `UltraGamingMode`, `camsvc`, `CaptureService`, and `cbdhsvc` are unconditionally protected.
+3. **Verify Checksums & GitHub Build Provenance Attestation:**
+   - The only outbound network request checks `api.github.com/repos/RagTagsky/Win11-Gaming-Optimizer/releases/latest` (enforcing `github.com` host validation, strict TLS, and `SHA-256` verification before launching any update).
    ```powershell
    Get-FileHash .\UltraGamingMode.exe -Algorithm SHA256
    gh attestation verify .\UltraGamingMode.exe --repo RagTagsky/Win11-Gaming-Optimizer
    ```
-   - **VirusTotal (`SHA-256`):** Direct SHA-256 hash lookup links (`https://www.virustotal.com/gui/file/<sha256>`) for `UltraGamingMode.exe`, `UltraGamingMode-Setup.exe`, and `UltraGamingMode.msi` are published automatically in every [GitHub Release](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest). See [SECURITY.md](SECURITY.md) for why unsigned low-level Windows tools can trigger heuristics and how to audit every binary.
+   - **VirusTotal (`SHA-256`):** Direct SHA-256 hash lookup links (`https://www.virustotal.com/gui/file/<sha256>`) for `UltraGamingMode.exe`, `UltraGamingMode-Setup.exe`, and `UltraGamingMode.msi` are published automatically in every [GitHub Release](https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/latest). See [SECURITY.md](SECURITY.md) for details.
 
 ---
 
-## 🧭 Application Overview by Tab
+## 🧭 Application Overview (5 Tabs)
 
 | Tab | What's Inside |
 |:---|:---|
-| **1. Dashboard** | AAA Gaming Mode status, 1-click Enable / Restore, 4-stage pipeline summary, `0.500 ms` timer lock, live `RAM / Standby` breakdown bar with 1-click purge, **Copy Report** button, and quick link to **Preview Changes**. |
-| **2. Processes** | Aggregated running process list with RAM footprint, bilingual **181-entry knowledge base** (`process_descriptions.json`), filter tabs, and locked protection for OS core, anti-cheats, and `Zapret` (`winws`/`winws2`). |
-| **3. Services** | Hardware presets (`Wi-Fi` with active network check, `Bluetooth`, `FACEIT AC`, `Camera`, `Xbox / Store`, `VPN / PPPoE`, `Printer`), bilingual **328-service database** (`service_descriptions.json`), and immutable 95-service protection. |
-| **4. Settings** | Interface language selector (`Русский` / `English`), 4×2 grid of **8 opaque themes**, **Tactical HUD** toggle, `Mini HUD` launcher, UAC-free autostart (`--tray`), `Standby` auto-purge threshold (`1–4 GB`), and **About & Integrity** modal. |
-| **5. Maintenance** | `Standby RAM` purge, engine self-check, 1-click Microphone / `PrtSc` / Service repair, GPU shader cache + stale `DriverStore` cleanup, `DisplayPort / MPO` reset, and reversible **29-Tweak Win11 Debloat**. |
-| **6. Preview (`Dry-Run`)** | Read-only pre-flight inspection before changing anything: hardware-adaptive profile, staged service/process counts, tweak breakdown, active `Zapret` / anti-cheat / OS protections, and rollback lifecycle. |
+| **1. Overview** | AAA Gaming Mode status, single-button **Enable Gaming Mode / Restore Normal Mode**, PC reboot trigger, 4-stage pipeline summary (`Graphics & DWM`, `Kernel & HID Input`, `Memory & Timer`, `Network & DPI Shield`), `0.500 ms` timer lock, live `RAM / Standby` breakdown bar with 1-click purge, and built-in GitHub Releases updater. |
+| **2. Processes** | Aggregated running process list with RAM footprint, **183 bilingual descriptions** (`process_descriptions.json`), **54 target processes** (including the 14-app VRAM hog startup preset), search/filter pills, and locked protection for OS core, anti-cheats, media tools, and `Zapret`. |
+| **3. Services** | Hardware presets (`Wi-Fi` with active link check, `Bluetooth`, `FACEIT AC`, `Webcam`, `Xbox / Store`, `VPN / PPPoE`, `Printer`), **328 bilingual service descriptions** (`service_descriptions.json`), **200 target non-essential services**, and immutable protection for **100 core/audio/network/Windows Hello/anti-cheat services**. |
+| **4. Settings** | Interface language (`Русский` / `English`), 4×2 grid of **8 opaque themes**, **Tactical HUD** toggle, `Mini HUD` launcher, UAC-free elevated autostart (`--tray`), auto-lock `0.500 ms` timer, `Standby` auto-purge threshold (`512–16384 MB`), and **About & Integrity** modal (with **Copy Session Report**). |
+| **5. Maintenance** | `Standby RAM` purge, native engine & config self-diagnostics (`Verify Configs`), service restore from snapshot, GPU shader cache flush (DirectX / NVIDIA / AMD / Intel), `DWM` display stack reset, and reversible **30-Tweak Win11 Debloat**. |
 
 ---
 
-## 🔬 Architecture, 19 Kernel Modules & Building from Source
+## 🔬 Architecture, Silent Gaming Pipeline & Building from Source
 
 <details>
-<summary><b>🛡️ Snapshot & HKLM\RunOnce + SYSTEM Watchdog Lifecycle</b></summary>
+<summary><b>🛡️ Snapshot, System Restore Point & HighestAvailable Watchdog Lifecycle</b></summary>
 
 <br />
 
 ```
-[Stock Windows] ──(Enable)──> [JSON Snapshot Backups\active_state.json] ──(Reboot)──> [AAA Gaming Mode]
-       ▲                                                                                      │
-       └──────────────────(1-Click Manual Restore or RunOnce / SYSTEM Rollback)───────────────┘
+[Stock Windows] ──(1 Button)──> [Restore Point + active_state.json + debloat_snapshot.json] ──(Reboot)──> [AAA Gaming Mode]
+       ▲                                                                                                          │
+       └──────────────(1-Click Restore or HighestAvailable / RunOnce Watchdog, converged System+User)─────────────┘
 ```
 
-Before changing any service or registry key, exact startup types, quarantined startup shortcuts, power schemes, `MSI Mode`, `ULPS`, NIC parameters, `NTFS`, `DPC`, `mouclass`/`kbdclass` queues, `BCDedit`, `TCP/AFD`, and `HAGS` states are saved to `Backups\active_state.json` and guarded by both `*UltraGamingModeRestore` under `HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce` and the `UltraGamingMode_Watchdog` `SYSTEM` scheduled task.
+Before changing any service or registry key, `Backups\active_state.json` and `Backups\debloat_snapshot.json` capture exact service startup types, origin-segregated startup quarantine (`HKCU`/`HKLM`/`WOW6432Node Run`, `.lnk`/`.url`, `UWP AppModel`), power scheme, `IRQ Affinity`, `Storage/USB/NVMe`, `ADLX`, `UserGpuPreferences`, `NTFS`, `DPC`, `HID`, `BCDedit`, and `TCP/AFD` state, alongside a best-effort Windows System Restore Point (`srclient.dll`). Corrupt `active_state.json` files are automatically backed up to `Backups\active_state.corrupt.bak` and recovered via baseline restore. Immediately after saving the snapshot, the elevated interactive Task Scheduler watchdog `UltraGamingMode_Watchdog` (`HighestAvailable`, `--watchdog-boot`) is armed with `HKLM\...\RunOnce` (`--boot-gaming` / `--watchdog-restore`) as fallback; restoring converges both `System` and `User` scopes cleanly back to `Restored`.
 
 </details>
 
 <details>
-<summary><b>⚙️ Full List of 19 Kernel, Hardware & Network Modules</b></summary>
+<summary><b>⚙️ Full Breakdown of Gaming Mode Hardware, Kernel & Network Modules</b></summary>
 
 <br />
 
-1. **205-Service Gaming Blacklist** (`DiagTrack`, `DPS`, Hyper-V/RDP, `WSearch`, `SysMain`, updaters, print, unused UWP templates).
-2. **95-Service Immutable Whitelist** (`GameInputSvc`, `hidserv` `1000–8000 Hz`, `Audiosrv`, `camsvc`, `CaptureService`, `cbdhsvc`, `FACEIT`, `vgk`/`vgc`, `EasyAntiCheat`, `BEService`, `zapret`, `WinDivert`, `WinDivert14`).
-3. **Temporary Defender Real-Time Scan Suspension** with guaranteed restore on exit/reboot.
-4. **Background App Termination & Origin-Segregated Startup Quarantine** (`-LiteralPath` safe).
-5. **Windows 11 Widgets & Bing Search Elimination.**
-6. **Nagle's Algorithm Off (`TCPNoDelay = 1`, `TcpAckFrequency = 1`) & `*EEE` Power-Saving Off.**
-7. **100% CPU Core Unparking (`CPMINCORES 100`), `Low-Core Guard` & 12-Directory GPU Shader Cache Purge.**
-8. **Adaptive Discrete GPU Discovery, PCIe `MSI Mode` (`DevicePriority = 3`) & AMD `ULPS` Off.**
-9. **`VBS / HVCI` Diagnostics & Safe Registry Toggle.**
-10. **NTFS I/O Tuning (`disablelastaccess 1`, `disable8dot3 1`).**
-11. **Physical NIC Driver Tuning** (`*FlowControl`, `*InterruptModeration`, `RSC`, `WoL`, PCIe NIC `MSI Mode`, protecting iPhone USB Ethernet & Wintun).
-12. **Native Win32 / NTAPI Memory Purge** (`EmptyWorkingSet` + `NtSetSystemInformation(MemoryPurgeStandbyList)`).
-13. **1-Click Emergency Repair Toolkit** (`DisplayPort / MPO` reset & microphone / `PrtSc` / services unblock).
-14. **Kernel DPC & Scheduler Tuning** (`DisablePagingExecutive = 1`, `Win32PrioritySeparation = 0x26`, `PowerThrottlingOff = 1`).
-15. **Peripheral Input Queues** (`100` packets, `>= 32` safety floor).
-16. **`BCDedit` Hardware Invariant TSC Preservation.**
-17. **TCP Gaming Stack with Automatic `Zapret` RFC 1323 Timestamp Protection.**
-18. **Hardware-Accelerated GPU Scheduling (`HAGS`)** with AMD Polaris/RDNA2 Source 2 stutter guard.
-19. **AAA Frame Pacing Pipeline (`v4.0+`):** `Winsock AFD Fast-Path (64 KB)`, `DirectX Flip Model + VRR + MPO Safe`, `NVIDIA Per-Core DPC`, `AMD DXNAVI anti-stutter`, `Ring-0 IFEO` priorities for 15 games, `NVMe/SATA` IRQ de-contention, `USB/HID` sleep block, and declarative **29-Tweak Win11 Debloat** (`debloat_snapshot.json`).
+1. **GPU & VRAM (`amd_adlx.rs`, `gpu_preferences.rs`, `registry_tweaks.rs`, `kernel_power_gpu.rs`, `config.rs`):**
+   - **AMD ADLX (`amdadlx64.dll` via `LOAD_LIBRARY_SEARCH_SYSTEM32`):** enables Radeon `Anti-Lag`, disables `Chill` / `FRTC` / `MLAA`, and raises discrete RDNA Min Clock floor to `Max - 150 MHz` without altering max clocks, voltages, or fan curves; enforces the **RDNA2 / Source 2 HAGS guard** (never forces `HwSchMode=2`, resets `2 -> 1`) and turns off `EnableUlps=0`, `EnableAspmL0s/L1=0`, `StutterMode=0`, and `PP_SclkDeepSleepDisable=1`.
+   - **NVIDIA:** `PowerMizerEnable=1`, `PowerMizerLevel=1`, `PowerMizerLevelAC=1`, `PerfLevelSrc=0x2222` (Prefer Maximum Performance), `RmGpsPsEnablePerCpuCoreDpc=1`, `SendTelemetryData=0`, `HwSchMode=2` (HAGS), and 10 GB shader cache check/override.
+   - **DirectX, DWM & Startup:** auto-discovers up to 64 installed games (GameConfigStore, Steam VDF, Riot, known titles) for `DirectX\UserGpuPreferences` (`GpuPreference=2;`), applies `DirectXUserGlobalSettings` (`SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;`), keeps **MPO native** (flicker-free HDR/VRR & OBS compatibility), disables DWM transparency (`EnableTransparency=0`), suppresses `GameBar` / `GameDVR` hooks, and applies the one-time **14-app VRAM hog startup preset** (`VramPresetVersion: 1`).
+2. **Kernel, Timer, RAM & Input (`timer.rs`, `kernel_power_gpu.rs`, `storage_input.rs`, `registry_tweaks.rs`):**
+   - Locks `NtSetTimerResolution` at `0.500 ms` and enforces the **Ryzen Invariant TSC `bcdedit` guard** (deletes `disabledynamictick` and `tscsyncpolicy` overrides; refuses to restore poisoned timer flags).
+   - Activates Ultimate/High Performance power plan (`CPMINCORES=100`, `EPP=0`, `PROCTHROTTLEMAX=100`, `Low-Core Guard` `PROCTHROTTLEMIN=100`).
+   - Tunes `Win32PrioritySeparation=0x26`, `PowerThrottlingOff=1`, `MMCSS` (`Games` + `Audio`), `MouseDataQueueSize=100` / `KeyboardDataQueueSize=100` (8000 Hz buffer without altering pointer curve), and `IFEO PerfOptions` (`CpuPriorityClass=3`, `IoPriority=3`, `PagePriority=5`) for 15 games.
+   - Purges Standby RAM via `NtSetSystemInformation` (`MemoryPurgeStandbyList`) + `EmptyWorkingSet`, disables `EnableSuperfetch=0` / Memory Compression strictly on `>= 32 GB` RAM, and enforces `LowRamProfile` (`<= 8 GB` / `<= 8.5 GiB`) so low-RAM systems keep `MemoryCompression` and `DisablePagingExecutive` intact.
+3. **PCIe IRQ Affinity, USB 8K, NVMe & Network Stack (`irq_affinity.rs`, `storage_input.rs`, `net_stack.rs`):**
+   - Configures PCIe MSI + non-Core-0 **IRQ Affinity** (`DevicePolicy=4` + `AssignmentSetOverride`) across separate physical cores for GPU, USB xHCI, NIC, and NVMe on `>= 4` physical cores (NVMe assigned on `>= 5` physical cores).
+   - Disables USB Selective Suspend, USB 3 Link Power Management, and `ROOT_HUB30` / xHCI power management for `1000–8000 Hz` peripherals; sets **NVMe APST** idle timeout & latency tolerance to `0 ms`.
+   - Applies `TCPNoDelay=1`, `TcpAckFrequency=1`, Winsock **AFD Fast-Path** (`65536`), `MaxNumRssCpus=4` / `rss=enabled` / `ecncapability=disabled`, **11 NIC driver offload/power settings** (`*FlowControl`, `*InterruptModeration`, `*EEE`, `EnableGreenEthernet`, `PowerSavingMode`, `*RscIPv4`, `*RscIPv6`, `*WakeOnMagicPacket`, `*WakeOnPattern`, `*PMARPOffload`, `*PMNSOffload`), PCIe NIC MSI Mode, and automatic `RFC 1323 Timestamps` preservation when `Zapret / WinDivert` is active.
+4. **Config, Quarantine, ETW & Debloat (`scm_manager.rs`, `startup_quarantine.rs`, `debloat.rs`, `config.rs`):**
+   - **200** non-essential services, **100** protected services, **54** processes with origin-segregated startup quarantine, **6** ETW telemetry autologgers (`ETW_TELEMETRY_AUTOLOGGERS`), and **30** reversible Win11 debloat tweaks (`DEBLOAT_TARGETS` + honest `WSAIFabricSvc` handling).
 
 </details>
 
@@ -211,7 +203,7 @@ Native GUI launch flags:
 UltraGamingMode.exe --demo-mode                   # Preview UI without UAC or OS edits
 UltraGamingMode.exe --demo-mode --lang=en --hud   # English UI in Tactical HUD mode
 UltraGamingMode.exe --demo-mode --mini-hud        # Launch directly in Mini HUD (388×248)
-UltraGamingMode.exe --demo-mode --tab=5           # Open Dry-Run Preview tab directly
+UltraGamingMode.exe --demo-mode --tab=0..4        # Open specific tab (0=Overview .. 4=Maintenance)
 UltraGamingMode.exe --tray                        # Start silently in the system tray
 UltraGamingMode.exe --watchdog-boot               # Headless boot session & rollback watchdog
 ```
@@ -220,12 +212,12 @@ Requires **Rust (`stable-x86_64-pc-windows-msvc`)** and **Visual Studio C++ Buil
 
 ```powershell
 $env:RUSTFLAGS = "-D warnings"
-cargo check --all-targets
-cargo test
+cargo check --all-targets --color never
+cargo test --color never
 Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue
 
 # Build release portable binary & installers
-.\Build-Release.ps1 -Tag v5.1.2
+.\Build-Release.ps1 -Tag v5.2.0
 ```
 
 </details>

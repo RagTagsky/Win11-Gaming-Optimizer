@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: RagTagsky.UltraGamingMode
-PackageVersion: 5.1.2
+PackageVersion: 5.2.0
 PackageLocale: en-US
 Publisher: RagTagsky
 PublisherUrl: https://github.com/RagTagsky
@@ -18,7 +18,7 @@ Description: >-
   It reduces frame-time spikes and DPC latency via Win32/NTAPI timer locking (0.500 ms), Standby RAM list purging,
   kernel scheduler tuning, and targeted background service control while protecting Zapret/WinDivert and anti-cheats
   (FACEIT, Riot Vanguard, EAC, BattlEye). Every change is recorded in a JSON snapshot and protected by an HKLM\RunOnce
-  and Task Scheduler SYSTEM watchdog for guaranteed 100% rollback.
+  and Task Scheduler HighestAvailable watchdog for guaranteed 100% rollback.
 Moniker: ultragamingmode
 Tags:
   - gaming
@@ -29,6 +29,6 @@ Tags:
   - rust
   - slint
   - standby-ram
-ReleaseNotesUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/tag/v5.1.2
+ReleaseNotesUrl: https://github.com/RagTagsky/Win11-Gaming-Optimizer/releases/tag/v5.2.0
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0

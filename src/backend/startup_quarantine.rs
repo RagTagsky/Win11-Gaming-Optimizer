@@ -472,6 +472,7 @@ mod win32 {
     pub const REG_SZ: u32 = 1;
     pub const REG_EXPAND_SZ: u32 = 2;
     pub const REG_DWORD: u32 = 4;
+    pub const ERROR_MORE_DATA: i32 = 234;
 
     #[link(name = "advapi32")]
     extern "system" {
@@ -510,16 +511,26 @@ fn enumerate_values(hkey: usize) -> Vec<(String, u32)> {
     let mut out = Vec::new();
     unsafe {
         let mut index = 0u32;
+        let mut name_buf = vec![0u16; 260];
         loop {
-            let mut name_buf = vec![0u16; 16384];
             let mut name_len = name_buf.len() as u32;
             let mut rtype = 0u32;
             let rc = win32::RegEnumValueW(hkey, index, name_buf.as_mut_ptr(), &mut name_len, std::ptr::null(), &mut rtype, std::ptr::null_mut(), std::ptr::null_mut());
+            if rc == win32::ERROR_MORE_DATA {
+                const MAX_NAME_CHARS: usize = 32768;
+                if name_buf.len() < MAX_NAME_CHARS {
+                    name_buf.resize((name_buf.len() * 2).min(MAX_NAME_CHARS), 0);
+                    continue;
+                }
+                index += 1;
+                continue;
+            }
             if rc != 0 {
                 break;
             }
             index += 1;
-            out.push((String::from_utf16_lossy(&name_buf[..name_len as usize]), rtype));
+            let used = (name_len as usize).min(name_buf.len());
+            out.push((String::from_utf16_lossy(&name_buf[..used]), rtype));
         }
     }
     out
@@ -530,15 +541,25 @@ fn enumerate_subkeys(hkey: usize) -> Vec<String> {
     let mut out = Vec::new();
     unsafe {
         let mut index = 0u32;
+        let mut name_buf = vec![0u16; 260];
         loop {
-            let mut name_buf = [0u16; 260];
             let mut name_len = name_buf.len() as u32;
             let rc = win32::RegEnumKeyExW(hkey, index, name_buf.as_mut_ptr(), &mut name_len, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+            if rc == win32::ERROR_MORE_DATA {
+                const MAX_NAME_CHARS: usize = 32768;
+                if name_buf.len() < MAX_NAME_CHARS {
+                    name_buf.resize((name_buf.len() * 2).min(MAX_NAME_CHARS), 0);
+                    continue;
+                }
+                index += 1;
+                continue;
+            }
             if rc != 0 {
                 break;
             }
             index += 1;
-            out.push(String::from_utf16_lossy(&name_buf[..name_len as usize]));
+            let used = (name_len as usize).min(name_buf.len());
+            out.push(String::from_utf16_lossy(&name_buf[..used]));
         }
     }
     out

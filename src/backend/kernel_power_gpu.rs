@@ -732,6 +732,7 @@ mod native {
     const REG_EXPAND_SZ: u32 = 2;
     const REG_DWORD: u32 = 4;
     const ERROR_SUCCESS: i32 = 0;
+    const ERROR_MORE_DATA: i32 = 234;
 
     const POWER_ROOT: &str = r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes";
     const POWER_SETTINGS_ROOT: &str = r"SYSTEM\CurrentControlSet\Control\Power\PowerSettings";
@@ -994,9 +995,9 @@ mod native {
             return out;
         };
         let mut index = 0u32;
+        let mut name = vec![0u16; 260];
         loop {
-            let mut name = vec![0u16; 260];
-            let mut name_len = (name.len() - 1) as u32;
+            let mut name_len = name.len() as u32;
             let status = unsafe {
                 RegEnumKeyExW(
                     hkey,
@@ -1009,6 +1010,15 @@ mod native {
                     std::ptr::null_mut(),
                 )
             };
+            if status == ERROR_MORE_DATA {
+                const MAX_NAME_CHARS: usize = 16384;
+                if name.len() < MAX_NAME_CHARS {
+                    name.resize((name.len() * 2).min(MAX_NAME_CHARS), 0);
+                    continue;
+                }
+                index += 1;
+                continue;
+            }
             if status != ERROR_SUCCESS {
                 break;
             }

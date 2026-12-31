@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -973,6 +973,59 @@ fn default_update_status_text(lang: AppLanguage) -> String {
     }
 }
 
+fn format_update_applier_failure_messages(err: &str, lang: AppLanguage) -> (String, String) {
+    let trimmed = err.trim();
+    let first_line = trimmed.lines().next().unwrap_or(trimmed).trim();
+    let without_stack = first_line
+        .split(" | StackTrace:")
+        .next()
+        .unwrap_or(first_line)
+        .trim();
+    let without_ts = if without_stack.starts_with('[') {
+        without_stack
+            .split_once("] ")
+            .map(|(_, rest)| rest.trim())
+            .unwrap_or(without_stack)
+    } else {
+        without_stack
+    };
+    let summary = if without_ts.chars().count() > 140 {
+        let head: String = without_ts.chars().take(139).collect();
+        format!("{}…", head.trim_end())
+    } else {
+        without_ts.to_string()
+    };
+    let log_msg = match lang {
+        AppLanguage::En => format!("Previous self-update attempt failed: {}", trimmed),
+        AppLanguage::Ru => format!(
+            "Предыдущая попытка автообновления завершилась с ошибкой: {}",
+            trimmed
+        ),
+    };
+    let toast_msg = match lang {
+        AppLanguage::En => format!("Self-update failed (see Event Log): {}", summary),
+        AppLanguage::Ru => format!("Сбой автообновления (см. журнал событий): {}", summary),
+    };
+    (log_msg, toast_msg)
+}
+
+fn consume_startup_update_applier_error(
+    runtime_root: &Path,
+    demo_mode: bool,
+    state: &mut UiAppState,
+    window: &MainWindow,
+) -> Option<String> {
+    if demo_mode {
+        return None;
+    }
+    let err = crate::backend::take_last_update_applier_error(runtime_root)?;
+    let (log_msg, toast_msg) = format_update_applier_failure_messages(&err, state.lang());
+    state.push_log(window, "warn", log_msg);
+    window.set_update_is_error(true);
+    window.set_update_status_text(SharedString::from(&toast_msg));
+    Some(toast_msg)
+}
+
 fn refresh_update_status_text(state: &UiAppState, window: &MainWindow) {
     let lang = state.lang();
     if let Some(ref info) = state.latest_update_info {
@@ -1481,6 +1534,15 @@ pub fn run_native_app() {
             );
         }
     };
+
+    if let Some(toast_msg) = {
+        let mut st = state.lock().unwrap();
+        consume_startup_update_applier_error(&runtime_root, demo_mode, &mut st, &window)
+    } {
+        if !start_in_tray {
+            show_toast(&toast_msg, true);
+        }
+    }
 
     let reject_if_demo = {
         let state = state.clone();
@@ -4105,7 +4167,7 @@ mod tests {
 
     #[test]
     fn test_should_poll_live_ram_strict_zero_background() {
-        for tab in 0..=5 {
+        for tab in 0..=4 {
             assert!(!should_poll_live_ram(false, false, false, tab));
             assert!(!should_poll_live_ram(false, false, true, tab));
             assert!(!should_poll_live_ram(true, true, false, tab));
@@ -4116,7 +4178,7 @@ mod tests {
 
         assert!(should_poll_live_ram(true, false, false, 0));
         assert!(should_poll_live_ram_with_mode(true, false, false, 0, false));
-        for tab in 1..=5 {
+        for tab in 1..=4 {
             assert!(!should_poll_live_ram(true, false, false, tab));
             assert!(!should_poll_live_ram_with_mode(true, false, false, tab, false));
             assert!(should_poll_live_ram(true, false, true, tab));
@@ -4124,6 +4186,24 @@ mod tests {
         }
         assert!(should_poll_live_ram(true, false, true, 0));
         assert!(should_poll_live_ram_with_mode(true, false, true, 0, false));
+    }
+
+    #[test]
+    fn test_slint_default_version_and_service_count_invariants() {
+        assert_eq!(APP_VERSION, "5.2.0");
+        let (window, _sw_window) = init_headless_window(960, 680);
+        assert_eq!(window.get_app_version().as_str(), APP_VERSION);
+        assert_eq!(window.get_latest_version().as_str(), APP_VERSION);
+        assert_eq!(window.get_disabled_services_count(), 200);
+        let init_status = window.get_update_status_text().to_string();
+        assert!(init_status.contains(APP_VERSION));
+        assert!(!init_status.contains("4.3.1") && !init_status.contains("5.1.2"));
+
+        for lang in [AppLanguage::Ru, AppLanguage::En] {
+            let txt = default_update_status_text(lang);
+            assert!(txt.contains(APP_VERSION));
+            assert!(!txt.contains("4.3.1") && !txt.contains("5.1.2"));
+        }
     }
 
     #[test]
@@ -4434,27 +4514,293 @@ mod tests {
     fn test_toast_overlay_stays_compact_in_bottom_right() {
         let (window, sw_window) = init_headless_window(960, 680);
         apply_fonts_to_window(&window);
-        let prefs = ThemePreferences::default_with_language(AppLanguage::Ru);
-        apply_ui_prefs_to_window(&window, &prefs);
-        window.set_active_tab(0);
-        window.set_mini_hud(false);
-        window.set_toast_text(SharedString::default());
-        let (base_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
-        window.set_toast_is_error(false);
-        window.set_toast_text(SharedString::from("Демо-режим: системные изменения отключены"));
-        let (toast_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
-        let top_diff = (0..(960usize * 520))
-            .filter(|&i| base_pixels[i] != toast_pixels[i])
-            .count();
-        assert_eq!(top_diff, 0, "toast overlay must not cover upper window");
-        let bottom_right_diff = (580usize..650)
-            .flat_map(|y| (500usize..950).map(move |x| y * 960 + x))
-            .filter(|&i| base_pixels[i] != toast_pixels[i])
-            .count();
-        assert!(
-            bottom_right_diff > 500,
-            "toast overlay must render visibly in bottom-right corner"
-        );
-        window.set_toast_text(SharedString::default());
+        window.set_app_version(SharedString::from(APP_VERSION));
+        window.set_latest_version(SharedString::from(APP_VERSION));
+        for (lang, toast_msg) in [
+            (AppLanguage::Ru, "Демо-режим: системные изменения отключены"),
+            (AppLanguage::En, "Demo mode: system changes are disabled"),
+        ] {
+            let prefs = ThemePreferences::default_with_language(lang);
+            apply_ui_prefs_to_window(&window, &prefs);
+            window.set_active_tab(0);
+            window.set_mini_hud(false);
+            window.set_toast_text(SharedString::default());
+            let (base_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
+            window.set_toast_is_error(false);
+            window.set_toast_text(SharedString::from(toast_msg));
+            let (toast_pixels, _) = render_software_frame(&window, &sw_window, 960, 680);
+            let top_diff = (0..(960usize * 520))
+                .filter(|&i| base_pixels[i] != toast_pixels[i])
+                .count();
+            assert_eq!(top_diff, 0, "toast overlay must not cover upper window ({lang:?})");
+            let left_diff = (520usize..680)
+                .flat_map(|y| (0usize..480).map(move |x| y * 960 + x))
+                .filter(|&i| base_pixels[i] != toast_pixels[i])
+                .count();
+            assert_eq!(left_diff, 0, "toast overlay must stay on the right ({lang:?})");
+            let bottom_right_diff = (580usize..650)
+                .flat_map(|y| (500usize..950).map(move |x| y * 960 + x))
+                .filter(|&i| base_pixels[i] != toast_pixels[i])
+                .count();
+            assert!(
+                bottom_right_diff > 500,
+                "toast overlay must render visibly in bottom-right corner ({lang:?})"
+            );
+            window.set_toast_text(SharedString::default());
+        }
+    }
+
+    #[test]
+    fn test_render_all_5_tabs_bilingual_themes_hud_and_modals() {
+        let (window, sw_window) = init_headless_window(960, 680);
+        apply_fonts_to_window(&window);
+        window.set_app_version(SharedString::from(APP_VERSION));
+        window.set_latest_version(SharedString::from(APP_VERSION));
+        window.set_demo_mode(true);
+        window.set_show_star_banner(true);
+        window.set_has_update(true);
+        window.set_update_release_notes(SharedString::from(
+            "- Hardened rollback & state integrity\n- Resilient configs & Win32 FFI",
+        ));
+
+        for lang in [AppLanguage::Ru, AppLanguage::En] {
+            let mut ui_state = UiAppState {
+                runtime_root: PathBuf::new(),
+                demo_mode: true,
+                demo_read_root: None,
+                theme_prefs: ThemePreferences::default_with_language(lang),
+                saved_full_size: None,
+                tuning: TuningConfig::default(),
+                latest_update_info: None,
+                processes_snap: Some(backend::build_demo_processes_snapshot(None)),
+                services_lists: Some(backend::build_demo_services_lists(None)),
+                session_started_at: None,
+                last_session_duration_secs: None,
+                clean_rollback_done: false,
+                loading_processes: false,
+                loading_services: false,
+                toggling_autostart: false,
+                cleaning_ram: false,
+                process_filter: "all".to_string(),
+                process_search: String::new(),
+                process_show_os_core: false,
+                service_filter: "all".to_string(),
+                service_search: String::new(),
+                services_search_cache: Vec::new(),
+                logs: Vec::new(),
+            };
+            ui_state.services_lists.as_mut().unwrap().wifi_active = true;
+
+            apply_language_to_window(&window, lang);
+            apply_status_to_window_lang(&window, &backend::build_demo_system_status(lang), lang);
+            apply_ram_breakdown_to_window_lang(&window, &backend::build_demo_ram_breakdown(), lang);
+            apply_tuning_to_window(&window, &ui_state.tuning);
+            apply_autostart_to_window(
+                &window,
+                &AutostartStatus {
+                    enabled: true,
+                    start_in_tray: true,
+                    task_exists: true,
+                    path_matches: false,
+                    is_elevated_task: true,
+                    current_exe_path: String::new(),
+                    registered_command: None,
+                    is_admin_session: true,
+                    warning: Some(backend::tr(
+                        lang,
+                        "Autostart task path differs from current executable.",
+                        "Путь задачи автозапуска отличается от текущего файла.",
+                    ).to_string()),
+                },
+            );
+            refresh_processes_model(&mut ui_state, &window);
+            refresh_services_model(&mut ui_state, &window);
+            window.set_show_wifi_warning(true);
+            window.set_repair_status_text(SharedString::from(backend::tr(
+                lang,
+                "Config integrity check passed.",
+                "Проверка целостности конфигов пройдена.",
+            )));
+            window.set_repair_status_is_error(false);
+            ui_state.push_log(
+                &window,
+                "success",
+                backend::tr(lang, "UI verification ready", "Проверка интерфейса готова"),
+            );
+            window.set_update_status_text(SharedString::from(default_update_status_text(lang)));
+            assert!(!window.get_app_version().contains("4.3.1"));
+            assert!(!window.get_update_status_text().contains("4.3.1"));
+            assert!(!window.get_update_status_text().contains("5.1.2"));
+
+            // All 8 themes across all 5 tabs (0..=4) at 960x680
+            for t in all_themes() {
+                let mut prefs = ThemePreferences::default_with_language(lang);
+                prefs.select_theme(t.id);
+                prefs.set_hud_mode(false);
+                apply_ui_prefs_to_window(&window, &prefs);
+                window.set_mini_hud(false);
+                for tab in 0..=4 {
+                    window.set_active_tab(tab);
+                    let _ = render_software_frame(&window, &sw_window, 960, 680);
+                }
+            }
+
+            // Min size (860x600) & Tactical HUD mode (960x680): verify all 5 tabs draw distinct views
+            for (hud, (w, h)) in [(false, (860, 600)), (true, (960, 680))] {
+                let mut prefs = ThemePreferences::default_with_language(lang);
+                prefs.select_theme(ThemeId::Dark);
+                prefs.set_hud_mode(hud);
+                apply_ui_prefs_to_window(&window, &prefs);
+                window.set_mini_hud(false);
+
+                let mut tab_frames: Vec<Vec<Rgb8Pixel>> = Vec::with_capacity(5);
+                for tab in 0..=4 {
+                    window.set_active_tab(tab);
+                    let (px, _) = render_software_frame(&window, &sw_window, w, h);
+                    tab_frames.push(px);
+                }
+                for i in 0..tab_frames.len() {
+                    for j in (i + 1)..tab_frames.len() {
+                        assert_ne!(
+                            tab_frames[i], tab_frames[j],
+                            "tabs {i} and {j} must render distinct views ({lang:?}, hud={hud}, {w}x{h})"
+                        );
+                    }
+                }
+            }
+
+            // Expanded LogConsole + Overlays (About, Tooltip, ConfirmDialog) at 860x600 & 960x680
+            window.set_active_tab(0);
+            window.set_log_expanded(true);
+            let (base_with_log, _) = render_software_frame(&window, &sw_window, 960, 680);
+            window.set_log_expanded(false);
+            let (base_collapsed, _) = render_software_frame(&window, &sw_window, 960, 680);
+            assert_ne!(base_with_log, base_collapsed);
+
+            window.set_about_visible(true);
+            let (about_860, _) = render_software_frame(&window, &sw_window, 860, 600);
+            let (about_960, _) = render_software_frame(&window, &sw_window, 960, 680);
+            assert_ne!(about_960, base_collapsed);
+            assert!(!about_860.is_empty());
+            window.set_about_visible(false);
+
+            window.set_tooltip_title(SharedString::from("Windows Search"));
+            window.set_tooltip_subtitle(SharedString::from("WSearch"));
+            window.set_tooltip_safety(SharedString::from("safe"));
+            window.set_tooltip_summary(SharedString::from(backend::tr(
+                lang,
+                "Disk indexing service paused during Gaming Mode.",
+                "Служба индексации диска приостанавливается в Gaming Mode.",
+            )));
+            window.set_tooltip_impact(SharedString::from(backend::tr(
+                lang,
+                "Restored automatically on exit.",
+                "Автоматически восстанавливается при выходе.",
+            )));
+            window.set_tooltip_meta(SharedString::from("Status: Stopped"));
+            window.set_tooltip_visible(true);
+            let (tooltip_px, _) = render_software_frame(&window, &sw_window, 960, 680);
+            assert_ne!(tooltip_px, base_collapsed);
+            window.set_tooltip_visible(false);
+
+            window.set_confirm_title(SharedString::from(backend::tr(
+                lang,
+                "Apply Win11 Debloat?",
+                "Применить Win11 Debloat?",
+            )));
+            window.set_confirm_description(SharedString::from(backend::tr(
+                lang,
+                "Original values are backed up for rollback.",
+                "Исходные значения сохраняются для отката.",
+            )));
+            window.set_confirm_visible(true);
+            let (confirm_px, _) = render_software_frame(&window, &sw_window, 960, 680);
+            assert_ne!(confirm_px, base_collapsed);
+            window.set_confirm_visible(false);
+
+            // Mini HUD at min (380x240) and preferred (388x248) across modes
+            window.set_mini_hud(true);
+            for mode in ["Normal", "Armed", "Gaming", "RestoringPending"] {
+                window.set_mode(SharedString::from(mode));
+                window.set_timer_locked(mode == "Gaming");
+                let _ = render_software_frame(&window, &sw_window, 380, 240);
+                let _ = render_software_frame(&window, &sw_window, 388, 248);
+            }
+            window.set_mini_hud(false);
+        }
+    }
+
+    #[test]
+    fn test_startup_update_applier_error_logs_and_sets_warning() {
+        let dir = std::env::temp_dir().join(format!(
+            "ugm_ui_upd_err_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let backups = dir.join("Backups");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&backups).unwrap();
+
+        let (window, _sw_window) = init_headless_window(960, 680);
+        window.set_logs(ModelRc::new(VecModel::from(Vec::<LogRowItem>::new())));
+
+        for lang in [AppLanguage::Ru, AppLanguage::En] {
+            let log_path = backups.join("last_update_error.log");
+            std::fs::write(
+                &log_path,
+                "[2026-12-31T20:00:00Z] mode=portable Portable copy failed | ExitCode=1 | StackTrace: at line 42\r\n",
+            )
+            .unwrap();
+
+            let mut ui_state = UiAppState {
+                runtime_root: dir.clone(),
+                demo_mode: false,
+                demo_read_root: None,
+                theme_prefs: ThemePreferences::default_with_language(lang),
+                saved_full_size: None,
+                tuning: TuningConfig::default(),
+                latest_update_info: None,
+                processes_snap: None,
+                services_lists: None,
+                session_started_at: None,
+                last_session_duration_secs: None,
+                clean_rollback_done: false,
+                loading_processes: false,
+                loading_services: false,
+                toggling_autostart: false,
+                cleaning_ram: false,
+                process_filter: "all".to_string(),
+                process_search: String::new(),
+                process_show_os_core: false,
+                service_filter: "all".to_string(),
+                service_search: String::new(),
+                services_search_cache: Vec::new(),
+                logs: Vec::new(),
+            };
+
+            // Demo mode must never read or delete the applier error log
+            assert!(consume_startup_update_applier_error(&dir, true, &mut ui_state, &window).is_none());
+            assert!(log_path.exists());
+            assert!(ui_state.logs.is_empty());
+
+            // Live startup consumes once, logs "warn" with full details, and populates status warning
+            let toast = consume_startup_update_applier_error(&dir, false, &mut ui_state, &window)
+                .expect("expected update applier warning message");
+            assert!(!log_path.exists());
+            assert!(toast.contains("Portable copy failed"));
+            assert!(!toast.contains("StackTrace:"));
+            assert_eq!(ui_state.logs.len(), 1);
+            assert_eq!(ui_state.logs[0].level.as_str(), "warn");
+            assert!(ui_state.logs[0].message.contains("StackTrace: at line 42"));
+            assert!(window.get_update_is_error());
+            assert_eq!(window.get_update_status_text().as_str(), toast.as_str());
+
+            // Consuming again is a no-op
+            assert!(consume_startup_update_applier_error(&dir, false, &mut ui_state, &window).is_none());
+            window.set_logs(ModelRc::new(VecModel::from(Vec::<LogRowItem>::new())));
+            window.set_update_is_error(false);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
